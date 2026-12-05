@@ -57,6 +57,8 @@ export async function init(g) {
   buildHud(status, devMode);
   game.events.on('player:attack', ({ weapon }) => game.inventory.use(weapon));
   game.events.on('weapon:upgraded', renderBar);
+  // 打贏後會顯示圖鑑，把武器欄收起來才不會蓋住
+  game.events.on('game:won', () => { bar.style.display = 'none'; });
   // 用了一次滑翔或彈跳道具：扣耐久
   game.events.on('item:used', ({ weapon }) => game.inventory.use(weapon));
   if (devMode) giveDevWeapons();
