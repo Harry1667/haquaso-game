@@ -164,6 +164,8 @@ function buildFrond() {
 const _upAxis = new THREE.Vector3(0, 1, 0);
 // 花瓣：只有六邊形一片，平放在地面方向，比小球省很多面
 export const PETAL = paint(new THREE.CircleGeometry(1, 6).rotateX(-Math.PI / 2), 1);
+// 一片平放的落葉
+export const FALLEN = paint(leafShape(0.36, 0.24).rotateX(-Math.PI / 2), 1);
 export const LEAFY = buildLeafy();
 export const BLADE = buildBlade();
 export const FROND = buildFrond();
@@ -471,24 +473,72 @@ function addVegetation(ctx, tier, style) {
 
 // ───────────── 樹：彎曲的樹幹、往外伸的樹枝、漸變的樹葉 ─────────────
 const TAPER = new THREE.CylinderGeometry(0.78, 1, 1, 7);
-const TAPER_THIN = new THREE.CylinderGeometry(0.5, 1, 1, 6);
+const TAPER_THIN = new THREE.CylinderGeometry(0.5, 1, 1, 5);
 const _up = new THREE.Vector3(0, 1, 0);
 const _dir = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 
+// 樹皮紋理：用程式畫一張灰階的直紋裂紋貼圖，乘上每根樹枝自己的顏色。左右、上下都接得起來。
+function createBarkMaterial() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#e8e8e8';
+  g.fillRect(0, 0, size, size);
+  const random = makeRandom(4242);
+  const crack = (shade, alpha, width, count) => {
+    for (let i = 0; i < count; i += 1) {
+      const x0 = random() * size;
+      const phase = random() * 6.28;
+      const wave = 2 + random() * 3;
+      const points = [];
+      for (let y = 0; y <= size; y += 8) {
+        const k = y === size ? 0 : y;
+        points.push([x0 + Math.sin(k / size * Math.PI * 4 + phase) * wave, y]);
+      }
+      g.strokeStyle = `rgba(${shade},${shade},${shade},${alpha})`;
+      g.lineWidth = width * (0.6 + random() * 0.9);
+      for (const offset of [-size, 0, size]) {
+        g.beginPath();
+        points.forEach(([x, y], index) => (index ? g.lineTo(x + offset, y) : g.moveTo(x + offset, y)));
+        g.stroke();
+      }
+    }
+  };
+  crack(235, 0.9, 5, 10); // 先鋪淺色的樹皮脊
+  crack(95, 0.9, 2.4, 24); // 再畫深色的裂縫
+  crack(60, 0.8, 1.2, 14);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.repeat.set(2, 2);
+  const material = toonMaterial({ map: texture });
+  material.userData.receiveShadow = true;
+  return material;
+}
+let barkMaterial = null;
+
 // 一段上粗下細（或下粗上細）的圓柱，從 a 連到 b。bottom 是 a 端的半徑。
+// 兩端各多伸出一點點，和相鄰的樹枝互相重疊，轉彎處才不會有縫。
 function limb(batch, geometry, a, b, bottom, color, solid = false) {
+  barkMaterial ??= createBarkMaterial();
   _dir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const length = _dir.length();
   _dir.normalize();
   _euler.setFromQuaternion(_quat.setFromUnitVectors(_up, _dir));
+  const extra = length * 0.07;
   const position = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-  const scale = [bottom, length, bottom];
+  const scale = [bottom, length + extra * 2, bottom];
   const rotation = [_euler.x, _euler.y, _euler.z];
-  if (solid) batch.solid(geometry, color, position, scale, rotation);
-  else batch.add(geometry, color, position, scale, rotation);
+  batch.add(geometry, color, position, scale, rotation, barkMaterial, true, solid ? 'solid' : '');
 }
+
+// 橘子的顏色：橘、深橘、亮橘、帶紅
+const FRUIT = [0xff7a12, 0xff8f1f, 0xff6a0a, 0xffa02e, 0xe84a10];
 
 const BARK = [[0x80583a, 0x9a6d47], [0x8f6844, 0xaa7c53], [0x73503a, 0x8f6648], [0x9a7452, 0xb48a62]];
 // 樹葉由暗到亮五個顏色；每顆葉球再由下往上漸變
@@ -579,6 +629,18 @@ export function buildTree(root, batch, geo, x, y, z, s, index, level) {
     const widths = [bottom, bottom * 0.62, bottom * 0.38];
     for (let seg = 0; seg < 3; seg += 1) limb(batch, TAPER_THIN, points[seg], points[seg + 1], widths[seg], bark[1]);
     // 從第二段中間分出一根斜向上的叉枝
+    if (level === 1) {
+      // 橘子用細蒂掛在枝上，不放進樹冠（樹冠淡出時果子不會浮在半空）
+      for (let f = 0; f < 3; f += 1) {
+        const base = points[1 + f];
+        const fx = base[0] + (random() - 0.5) * 0.4 * s;
+        const fz = base[2] + (random() - 0.5) * 0.4 * s;
+        const fy = base[1] - (0.42 + random() * 0.3) * s;
+        limb(batch, TAPER_THIN, [fx, base[1] - 0.04 * s, fz], [fx, fy + 0.1 * s, fz], 0.03 * s, 0x4f6b2a);
+        batch.add(STONE, FRUIT[Math.floor(random() * FRUIT.length)], [fx, fy, fz],
+          [0.2 * s, 0.19 * s, 0.2 * s], [random() * 3, random() * 3, random() * 3]);
+      }
+    }
     const fork = points[1];
     const forkTip = [fork[0] + Math.cos(heading + 1.1) * 0.9 * s, fork[1] + 0.95 * s, fork[2] + Math.sin(heading + 1.1) * 0.9 * s];
     limb(batch, TAPER_THIN, fork, forkTip, widths[1] * 0.6, bark[1]);
@@ -639,6 +701,90 @@ function mix3(color, factor, other) {
   const c = new THREE.Color(color);
   if (other !== undefined) c.lerp(new THREE.Color(other), 0.5);
   return c.multiplyScalar(factor).getHex();
+}
+
+// ───────────── 第二層：橘樹林的地面（落果、落葉堆、單片落葉） ─────────────
+const LEAF_COLORS = [0xe8760f, 0xd65a0e, 0xf79a1c, 0xffc23d, 0xb4400c, 0xc9501a];
+
+function addOrchard(ctx) {
+  const { batch, geo: { STONE, LEAVES }, treeSpots, random, zones } = ctx;
+  const pickOne = (list) => list[Math.floor(random() * list.length)];
+  const ground = zones[1].center.y;
+  const litter = createSway(FALLEN, { amp: 0, leaf: true });
+  for (const tree of treeSpots.filter((t) => t.level === 1)) {
+    // 樹下掉落的橘子
+    for (let i = 0; i < 3 + Math.floor(random() * 3); i += 1) {
+      const a = random() * Math.PI * 2;
+      const d = (1.1 + random() * 2.4) * tree.s;
+      const fx = tree.x + Math.cos(a) * d;
+      const fz = tree.z + Math.sin(a) * d;
+      if (!ctx.allowed(1, fx, fz)) continue;
+      batch.add(STONE, pickOne(FRUIT), [fx, ground + 0.11, fz], [0.17, 0.15, 0.17],
+        [random() * 3, random() * 3, random() * 3], undefined, false);
+    }
+    // 落葉堆：三團壓扁的葉球疊在一起
+    for (let pile = 0; pile < 2; pile += 1) {
+      const a = random() * Math.PI * 2;
+      const d = (1.6 + random() * 2.6) * tree.s;
+      const px = tree.x + Math.cos(a) * d;
+      const pz = tree.z + Math.sin(a) * d;
+      if (!ctx.allowed(1, px, pz, { pad: 0.4 })) continue;
+      for (let k = 0; k < 3; k += 1) {
+        const r = 0.5 + random() * 0.45;
+        batch.add(LEAVES, pickOne(LEAF_COLORS), [px + (random() - 0.5) * 0.7, ground + 0.03, pz + (random() - 0.5) * 0.7],
+          [r, 0.13 + random() * 0.07, r * 0.85], [0, random() * 6, 0], undefined, false);
+      }
+    }
+    // 樹下散落的單片葉子
+    for (let i = 0; i < 16; i += 1) {
+      const a = random() * Math.PI * 2;
+      const d = (0.8 + random() * 4) * tree.s;
+      const lx = tree.x + Math.cos(a) * d;
+      const lz = tree.z + Math.sin(a) * d;
+      if (!ctx.allowed(1, lx, lz)) continue;
+      const size = 0.8 + random() * 0.7;
+      batch.add(FALLEN, pickOne(LEAF_COLORS), [lx, ground + 0.025 + random() * 0.03, lz], [size, 1, size],
+        [0, random() * 6.28, (random() - 0.5) * 0.3], litter, false);
+    }
+  }
+}
+
+// ───────────── 飄落的葉子：第一、二層才有，只用 1 個物件 ─────────────
+function createFallingLeaves(ctx) {
+  const { root } = ctx;
+  const COUNT = 16;
+  const material = toonMaterial({ side: THREE.DoubleSide, vertexColors: true });
+  const mesh = new THREE.InstancedMesh(FALLEN, material, COUNT);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.name = '飄落的葉子';
+  root.add(mesh);
+  const rand = makeRandom(8128);
+  const seeds = Array.from({ length: COUNT }, (_, i) => {
+    mesh.setColorAt(i, new THREE.Color(LEAF_COLORS[i % LEAF_COLORS.length]));
+    return { x: rand() * 20, z: rand() * 20, start: rand() * 7, speed: 0.55 + rand() * 0.4, phase: rand() * 6.28, size: 1.1 + rand() * 0.7 };
+  });
+  const dummy = new THREE.Object3D();
+  let baseY = 0;
+  return (dt, position, elapsed, tier) => {
+    mesh.visible = tier <= 1;
+    if (!mesh.visible) return;
+    baseY = THREE.MathUtils.damp(baseY, position.y, 2, dt);
+    seeds.forEach((seed, i) => {
+      const dx = ((seed.x - position.x) % 20 + 30) % 20 - 10;
+      const dz = ((seed.z - position.z) % 20 + 30) % 20 - 10;
+      const fall = (seed.start + elapsed * seed.speed) % 7;
+      dummy.position.set(position.x + dx + Math.sin(elapsed * 0.9 + seed.phase) * 0.8,
+        baseY + 7 - fall, position.z + dz + Math.cos(elapsed * 0.7 + seed.phase) * 0.8);
+      dummy.rotation.set(Math.sin(elapsed * 2 + seed.phase) * 0.9, elapsed * 1.3 + seed.phase, Math.cos(elapsed * 1.7 + seed.phase) * 0.9);
+      dummy.scale.setScalar(seed.size * Math.min(1, fall * 2, (7 - fall) * 2));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  };
 }
 
 // ───────────── 飄浮的小光點：每層顏色不同；山頂是往上飄的火星 ─────────────
@@ -716,11 +862,27 @@ export function buildDecor(layout) {
     mushrooms: 14, capColors: [0xe8483a, 0xff9a2a, 0xb04fd8],
     bushes: 36, bush: [0x4d8c2c, 0x62a236, 0x75b53f],
   });
+  addVegetation(ctx, 1, {
+    groundCover: 36, cover: [0x9a8a2e, 0xa8962f, 0x8a7d2a],
+    clumps: 150, greens: [0xb8a83a, 0xd0b445, 0x9ca032, 0xc9a53a],
+    ferns: 36, ferns2: [0x7d8f2e, 0x96a336, 0x6b8428],
+    reeds: 30, reedStem: 0xc9a54a, reedHead: 0xffe2a0,
+    patches: 22, petals: [0xff9a2a, 0xffd23c, 0xfff1d6, 0xff5a3a, 0xffb347], stem: 0x7a8a2a, center: 0xb8441a,
+    blooms: 16, glowCenter: 0xffd27a,
+    bloomColors: [[0xff6a14, 0xffd08a], [0xe8382a, 0xffb090], [0xffb01f, 0xfff0a8], [0xb83cff, 0xe8c4ff]],
+    spikes: 16, spikeColors: [[0xff7a2a, 0xffd8b0], [0xe0402a, 0xffb8a0], [0xffa01f, 0xfff0b0]],
+    bulbs: 16, bulbColors: [0xffb347, 0xff6a3a, 0xffe45a, 0xff9ad0],
+    mushrooms: 12, capColors: [0xd65a1a, 0xe8a030, 0x9a4a28],
+    bushes: 26, bush: [0x7d8a2c, 0x97a336, 0xb0b43f],
+  });
+  addOrchard(ctx);
   const updateMotes = createMotes(ctx);
+  const updateLeaves = createFallingLeaves(ctx);
   return {
     update(dt, position, elapsed) {
       swayTime.value = elapsed;
       updateMotes(dt, position, elapsed);
+      updateLeaves(dt, position, elapsed, position.y < 3 ? 0 : position.y < 9 ? 1 : position.y < 16 ? 2 : 3);
     },
   };
 }

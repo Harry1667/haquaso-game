@@ -11,6 +11,28 @@ const FLAT = new THREE.PlaneGeometry();
 const STEM = new THREE.CylinderGeometry(0.6, 1, 1, 4);
 const GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
+// 擋人的方盒：用每個頂點轉過去之後的實際範圍，而不是把整個外框轉過去（那樣歪斜的石頭會多出一大圈空氣牆）。
+// 圓形的東西（石頭、圓柱）水平方向再縮一點，因為方盒的四個角本來就是空的。
+const _corner = new THREE.Vector3();
+function tightBounds(geometry, matrix) {
+  const box = new THREE.Box3();
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i += 1) {
+    box.expandByPoint(_corner.fromBufferAttribute(position, i).applyMatrix4(matrix));
+  }
+  if (geometry.type !== 'BoxGeometry') {
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    const hx = (box.max.x - box.min.x) / 2 * 0.88;
+    const hz = (box.max.z - box.min.z) / 2 * 0.88;
+    box.min.x = cx - hx;
+    box.max.x = cx + hx;
+    box.min.z = cz - hz;
+    box.max.z = cz + hz;
+  }
+  return box;
+}
+
 function createBatches(root) {
   const groups = new Map();
   const dummy = new THREE.Object3D();
@@ -35,11 +57,11 @@ function createBatches(root) {
         mesh.setColorAt(i, color);
         if (kind === 'solid') {
           if (!geometry.boundingBox) geometry.computeBoundingBox();
-          colliders.push({ bounds: geometry.boundingBox.clone().applyMatrix4(matrix) });
+          colliders.push({ bounds: tightBounds(geometry, matrix) });
         }
       });
       mesh.castShadow = shadow;
-      mesh.receiveShadow = material === toon;
+      mesh.receiveShadow = material === toon || material.userData.receiveShadow === true;
       if (kind === 'solid') cameraSolids.push(mesh);
       if (kind === 'ground') mesh.userData.terrain = 'finish';
       root.add(mesh);
@@ -96,11 +118,13 @@ export function buildScenery(scene, root, layout) {
       [-6, -41.8], [11.4, -43.2], [-1.8, -43.5], [6.9, -35], [9, -40]],
   ];
   const canopies = [];
+  const treeSpots = [];
   trees.forEach((grove, level) => {
     grove.forEach(([x, z], i) => {
       const scale = 0.85 + 0.44 * Math.sin((i + 2) * 2.2) ** 2;
       const tree = buildTree(root, batch, geo, x, zones[level].center.y, z, scale, i, level);
       canopies.push(tree);
+      treeSpots.push({ x, z, level, s: scale });
       obstacles.push({ x, z, r: tree.trunkRadius });
     });
   });
@@ -136,7 +160,7 @@ export function buildScenery(scene, root, layout) {
 
   const decor = buildDecor({
     batch, root, platforms, zones, forges, entries, trails, groundHeight, obstacles, stairs, wall, launch, landingZ,
-    geo,
+    geo, treeSpots,
   });
   const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
