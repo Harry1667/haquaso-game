@@ -329,6 +329,11 @@ function refresh() {
   const onBack = current.mode === 'back' && game.player?.backSlot;
   if (onBack && backHolder.parent !== game.player.backSlot) game.player.backSlot.add(backHolder);
   if (current.object3D) (onBack ? backHolder : holder).add(current.object3D);
+  if (onBack) {
+    // 平面圖本來是側面朝前（給手拿用），背在背上要轉成正面朝後，並往下移到背部中間，從背後才看得到
+    backHolder.rotation.y = current.is3D ? 0 : Math.PI / 2;
+    backHolder.position.y = current.is3D ? 0 : -WEAPON_LENGTH * (0.5 - GRIP_RATIO);
+  }
   renderBar();
   game.events.emit('weapon:changed', { weapon: current });
 }
