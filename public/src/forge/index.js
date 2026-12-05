@@ -19,6 +19,15 @@ const DEV_WEAPONS = [
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
+// 開場就帶在身上的四把：鎚、劍、鏢、炸彈各一。玩家（評審）一進場就能打、能切換，想要更強或不一樣的再去鍛造。
+// 網址帶 ?empty=1 可以回到「空手開始」。
+const STARTER_WEAPONS = [
+  DEV_WEAPONS[0],
+  DEV_WEAPONS[1],
+  DEV_WEAPONS[2],
+  { name: '轟隆隆爆裂彈', kind: '爆裂彈', element: '火', attackStyle: 'shoot', attack: 6, skillName: '一次炸一片', effect: 'explode', mode: 'palm', item: '鬧鐘', durability: 8 },
+];
+
 // 第二組測試道具（網址帶 ?dev=2）：七種特殊效果各一個，加一把錘子過第一關
 const DEV_SPECIALS = [
   DEV_WEAPONS[0],
@@ -92,7 +101,8 @@ export async function init(g) {
   // 盾牌擋下一次攻擊：也扣一點耐久（乙發出）
   game.events.on('player:blocked', ({ weapon }) => game.inventory.use(weapon));
   if (query.get('dev') === '2') devSet = DEV_SPECIALS;
-  if (devMode) giveDevWeapons();
+  else if (!devMode && !query.has('empty')) devSet = STARTER_WEAPONS;
+  if (devMode || devSet === STARTER_WEAPONS) giveDevWeapons();
   refresh();
 }
 

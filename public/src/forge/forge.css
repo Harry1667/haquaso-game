@@ -98,3 +98,12 @@
 }
 .f-title { display: block; font-size: 30px; font-weight: 900; color: #ffd23f; letter-spacing: 2px; }
 .f-title small { font-size: 14px; color: #fff; letter-spacing: 0; opacity: .8; }
+
+/* 類型按鈕（只是提示，不限制能畫什麼） */
+.f-kinds { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 13px; color: #a9b0c7; }
+.f-kind { font-size: 14px; padding: 6px 10px; background: #2e3350; color: #f2f2f5; }
+.f-kind.f-on { background: #ffd23f; color: #1b1b1b; }
+/* 鍛造完成的火花 */
+.f-burst { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
+.f-weaponbox.f-pop { animation: f-pop .7s cubic-bezier(.2, 1.6, .4, 1); box-shadow: 0 0 0 3px #ffd23f, 0 0 46px 10px rgba(255, 210, 63, .6); }
+@keyframes f-pop { 0% { transform: scale(.4) rotate(-10deg); filter: brightness(4); } 55% { transform: scale(1.14) rotate(3deg); filter: brightness(1.6); } 100% { transform: none; filter: none; } }

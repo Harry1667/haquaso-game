@@ -25,6 +25,89 @@ async function postJson(url, payload) {
 }
 
 // 等立體模型做完再下載。伺服器會把請求掛著，做好的瞬間就回；每次最多掛 25 秒，所以要重複問。
+// 武器圖出現的那一瞬間：從武器框炸出一圈屬性顏色的火花、一道衝擊波、一下白光。
+// 這是整個作品最該讓人「哇」的時刻，所以做得誇張一點。純 2D 畫布，蓋在整個畫面上，播完自己移除。
+const BURST_COLORS = [
+  [/雷|電/, ['#ffe24a', '#fff7b0']], [/火|炎|焰|熱|爆/, ['#ff6a2b', '#ffc24a']], [/冰|雪|霜|凍/, ['#9feaff', '#ffffff']],
+  [/水|海|潮/, ['#3a9cff', '#a8dcff']], [/風|氣/, ['#a1ffd7', '#e8fff5']], [/草|木|花|葉|植|藤/, ['#67d951', '#d6ff8a']],
+  [/毒|酸|蝕/, ['#b6f23c', '#7a3cf2']], [/暗|影|夜/, ['#8a5cff', '#2b1a55']], [/魔|咒|星|宇宙/, ['#c18aff', '#ffd0ff']],
+  [/光|聖|愛/, ['#fff3a8', '#ff9ad1']],
+];
+function celebrate(box, element) {
+  const r = box.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  const c = document.createElement('canvas');
+  c.className = 'f-burst';
+  c.width = innerWidth;
+  c.height = innerHeight;
+  document.body.appendChild(c);
+  box.classList.remove('f-pop');
+  void box.offsetWidth; // 讓動畫可以重播
+  box.classList.add('f-pop');
+  const g = c.getContext('2d');
+  const tints = [...(BURST_COLORS.find(([re]) => re.test(String(element || '')))?.[1] || ['#d9e5f5', '#ffffff']), '#ffd23f', '#ffffff'];
+  const sparks = [];
+  for (let i = 0; i < 170; i += 1) {
+    const a = Math.random() * Math.PI * 2;
+    const v = 260 + Math.random() * 760;
+    sparks.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 160, life: 0.7 + Math.random() * 0.9, age: 0, size: 2 + Math.random() * 5, color: tints[i % tints.length], star: i % 6 === 0 });
+  }
+  const started = performance.now();
+  let last = started;
+  const frame = (nowMs) => {
+    const dt = Math.min(0.05, (nowMs - last) / 1000);
+    last = nowMs;
+    const t = (nowMs - started) / 1000;
+    g.clearRect(0, 0, c.width, c.height);
+    // 白光：一開始整個畫面閃一下
+    if (t < 0.25) {
+      g.fillStyle = `rgba(255,255,255,${0.55 * (1 - t / 0.25)})`;
+      g.fillRect(0, 0, c.width, c.height);
+    }
+    // 兩道衝擊波
+    for (const delay of [0, 0.12]) {
+      const k = (t - delay) / 0.6;
+      if (k <= 0 || k >= 1) continue;
+      g.strokeStyle = tints[0];
+      g.globalAlpha = 1 - k;
+      g.lineWidth = 10 * (1 - k) + 1;
+      g.beginPath();
+      g.arc(cx, cy, r.width * 0.4 + k * Math.max(c.width, c.height) * 0.45, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.globalCompositeOperation = 'lighter';
+    let alive = 0;
+    for (const s of sparks) {
+      s.age += dt;
+      if (s.age >= s.life) continue;
+      alive += 1;
+      s.vx *= 1 - 2.2 * dt;
+      s.vy = s.vy * (1 - 2.2 * dt) + 620 * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      const fade = 1 - s.age / s.life;
+      g.globalAlpha = fade;
+      g.fillStyle = s.color;
+      g.beginPath();
+      if (s.star) {
+        // 四角星
+        const q = s.size * 2.4 * fade + 1;
+        g.moveTo(s.x, s.y - q); g.lineTo(s.x + q * 0.28, s.y - q * 0.28); g.lineTo(s.x + q, s.y); g.lineTo(s.x + q * 0.28, s.y + q * 0.28);
+        g.lineTo(s.x, s.y + q); g.lineTo(s.x - q * 0.28, s.y + q * 0.28); g.lineTo(s.x - q, s.y); g.lineTo(s.x - q * 0.28, s.y - q * 0.28);
+      } else {
+        g.arc(s.x, s.y, s.size * fade + 0.5, 0, Math.PI * 2);
+      }
+      g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    if (alive > 0 || t < 0.8) requestAnimationFrame(frame);
+    else c.remove();
+  };
+  requestAnimationFrame(frame);
+}
+
 // 回傳 { model }：一個只在這個分頁有效的模型網址。
 async function waitModelJob(id) {
   const deadline = Date.now() + 180000;
@@ -92,10 +175,10 @@ export function createForgePanel(opts) {
 
       <div class="f-view" data-view="input">
         <div class="f-tabs">
-          <button type="button" data-tab="cam" class="f-on">📷 用鏡頭拍</button>
-          <button type="button" data-tab="draw">✏️ 自己畫</button>
+          <button type="button" data-tab="draw" class="f-on">✏️ 自己畫</button>
+          <button type="button" data-tab="cam">📷 用鏡頭拍</button>
         </div>
-        <div class="f-mode" data-mode="cam">
+        <div class="f-mode" data-mode="cam" hidden>
           <div class="f-camwrap">
             <video autoplay playsinline muted></video>
             <div class="f-count" hidden></div>
@@ -107,7 +190,13 @@ export function createForgePanel(opts) {
             <input type="file" accept="image/*" ${isTouch ? 'capture="environment"' : ''} hidden>
           </div>
         </div>
-        <div class="f-mode" data-mode="draw" hidden>
+        <div class="f-mode" data-mode="draw">
+          <div class="f-kinds"><span>不知道畫什麼？選一種：</span>
+            <button type="button" class="f-kind" data-kind="刀劍">🗡️ 刀劍</button>
+            <button type="button" class="f-kind" data-kind="鎚子">🔨 鎚子</button>
+            <button type="button" class="f-kind" data-kind="炸彈">💣 炸彈</button>
+            <button type="button" class="f-kind" data-kind="槍">🔫 槍</button>
+          </div>
           <div class="f-drawwrap"><canvas width="800" height="600"></canvas></div>
           <div class="f-tools">
             <span class="f-swatches"></span>
@@ -163,7 +252,7 @@ export function createForgePanel(opts) {
 
   let busy = false; // 讀圖或畫圖進行中（轉立體模型在背景，不算）
   let stream = null;
-  let mode = 'cam';
+  let mode = 'draw'; // 預設用畫的：手邊不一定有東西可以拍
 
   const showError = (msg) => {
     $('.f-error').textContent = msg || '';
@@ -289,6 +378,7 @@ export function createForgePanel(opts) {
       $('.f-wimg').src = imageUrl;
       $('.f-wimg').hidden = false;
       $('.f-forging').hidden = true;
+      if (!drawFailed) celebrate($('.f-weaponbox'), info.element);
 
       const weapon = opts.onWeapon(info, imageUrl);
       // 背景請 AI 看武器圖判斷怎麼拿（尖端朝哪、握在哪、弓弦在哪一側）；失敗就照預設的拿法
@@ -300,6 +390,7 @@ export function createForgePanel(opts) {
       opts.onStage?.('done', { info, weapon });
       clearCanvas();
       hintInput.value = '';
+      for (const k of el.querySelectorAll('.f-kind')) k.classList.remove('f-on');
       if (drawFailed) {
         setStatus(`已放進武器欄。武器圖畫不出來（${drawFailed}），先用圖示代替。`);
       } else if (opts.canModel3d) {
@@ -425,6 +516,13 @@ export function createForgePanel(opts) {
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
+    if (b.dataset.kind) {
+      // 類型按鈕只是幫忙填「這是什麼」，再按一次取消；想畫別的東西照樣可以
+      const on = !b.classList.contains('f-on');
+      for (const k of el.querySelectorAll('.f-kind')) k.classList.toggle('f-on', on && k === b);
+      hintInput.value = on ? b.dataset.kind : '';
+      return;
+    }
     if (b.dataset.tab) {
       setMode(b.dataset.tab);
       return;

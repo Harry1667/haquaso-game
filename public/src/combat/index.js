@@ -31,6 +31,14 @@ const MONSTER_DEFS = [
   },
 ];
 
+// 第一層是給人熟悉操作、打得爽的：怪的血和攻擊力打折
+const ZONE_EASE = { tier1: { hp: 0.6, damage: 0.5 } };
+function easedDef(def, zoneId) {
+  const ease = ZONE_EASE[zoneId];
+  if (!ease || !def) return def;
+  return { ...def, hp: Math.round(def.hp * ease.hp), damage: Math.round(def.damage * ease.damage) };
+}
+
 const ZONE_ROSTERS = {
   tier1: ['skeleton', 'skeleton'],
   tier2: ['flyer', 'flyer', 'skeleton'],
@@ -155,7 +163,7 @@ async function spawnZone(zone) {
       - Math.hypot(b.x - zone.center.x, b.z - zone.center.z))
     : zone.spawns;
   const monsters = await Promise.all(roster.map((type, i) => createMonster(
-    type === 'boss' ? BOSS_DEF : MONSTER_DEFS.find((def) => def.type === type), zone, spawns[i], i,
+    type === 'boss' ? BOSS_DEF : easedDef(MONSTER_DEFS.find((def) => def.type === type), zone.id), zone, spawns[i], i,
   )));
   game.monsters.push(...monsters);
 }
