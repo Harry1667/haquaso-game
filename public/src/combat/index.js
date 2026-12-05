@@ -17,29 +17,29 @@ import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statu
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
 const MONSTER_DEFS = [
   {
-    type: 'skeleton', name: '骷髏兵', hp: 50, weak: 'smash', resist: 'slash', hover: 0,
+    type: 'skeleton', name: '骷髏兵', hp: 40, weak: 'smash', resist: 'slash', hover: 0,
     hint: '骨頭怕被敲碎，刀劍砍不太動',
     speed: 2.0, attackRange: 1.6, windup: 0.45, damage: 8, cooldown: 1.3, impactAt: 0.45,
   },
   {
-    type: 'flyer', name: '吵死人飛蟲', hp: 50, weak: 'shoot', resist: 'smash', hover: 2.0,
+    type: 'flyer', name: '吵死人飛蟲', hp: 40, weak: 'shoot', resist: 'smash', hover: 2.0,
     hint: '飛得很高，敲不太到，要用射的',
     speed: 2.4, attackRange: 1.7, windup: 0.5, damage: 7, cooldown: 1.6, impactAt: 0.5,
   },
   {
-    type: 'ghost', name: '期末考幽靈', hp: 50, weak: 'magic', resist: 'shoot', hover: 0.4,
+    type: 'ghost', name: '期末考幽靈', hp: 40, weak: 'magic', resist: 'shoot', hover: 0.4,
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
   {
     // 怕斬擊的怪：讓「劍」有非它不可的場合
-    type: 'blob', name: '黏答答綠團子', hp: 50, weak: 'slash', resist: 'smash', hover: 0,
+    type: 'blob', name: '黏答答綠團子', hp: 40, weak: 'slash', resist: 'smash', hover: 0,
     hint: '軟軟的很有彈性，敲下去會彈回來，要用砍的',
     speed: 1.8, attackRange: 1.5, windup: 0.5, damage: 8, cooldown: 1.5, impactAt: 0.45,
   },
 ];
 
-// 血量的算法：用對武器（攻擊 5 左右、打中弱點兩倍）大約五下打死一隻，一把耐久 20 的武器剛好打四隻。
+// 血量的算法：用對武器（攻擊 5～6、打中弱點兩倍，一下 10～12）四下打死一隻，一把耐久 20 的武器可以打五隻。
 // 第一層是給人熟悉操作的：怪的攻擊力打對折，血量不打折。
 const ZONE_EASE = { tier1: { hp: 1, damage: 0.5 } };
 function easedDef(def, zoneId) {
