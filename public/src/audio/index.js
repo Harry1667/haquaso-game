@@ -1291,7 +1291,6 @@ export async function init(g) {
     notes([62, 69], 0.15, 0.045);
   }, 0.3));
   game.events.on('gate:hit', () => interaction('gate-hit', 0.12));
-  game.events.on('player:falling', () => { impactPlayer.play('scream', { gain: 0.5 }); });
   game.events.on('player:fell', () => {
     resetMotion();
     utilityAudio.reset();
