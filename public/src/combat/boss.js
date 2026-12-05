@@ -1,5 +1,6 @@
 // 乙：熔渣魔。程序化卡通岩甲、熔爐核心與動作表現；戰鬥數值維持原設定。
 import * as THREE from 'three';
+import { takeBlind } from './status.js';
 import { STYLE_LABEL } from '../core/rules.js';
 import { burst, ring, shake } from './fx.js';
 import { showTip, showBossAnnouncement } from './hud.js';
@@ -502,7 +503,7 @@ function releaseAttack(m, game) {
     shake(0.45);
     state.timer = 0.35;
     // 扣血可能同步觸發敗北與清理；本次攻擊的狀態必須先寫完。
-    if (hit) p.takeDamage(20);
+    if (hit && !takeBlind(m)) p.takeDamage(20);
   } else if (state.attack === 'bombs') {
     const start = m.position.clone().add(new THREE.Vector3(Math.sin(state.yaw) * 1.7, 2.15, Math.cos(state.yaw) * 1.7));
     for (let i = 0; i < state.landings.length; i += 1) {
@@ -548,7 +549,7 @@ function updateActiveAttack(m, dt, game) {
       disposeMesh(bomb.mesh);
       state.bombs.splice(i, 1);
       // 先移除落地彈，再扣血；死亡監聽者會同步清空其餘彈體。
-      if (hit) p.takeDamage(13);
+      if (hit && !takeBlind(m)) p.takeDamage(13);
       if (!p.alive || state.phase !== 'active') return true;
     }
     return state.bombs.length === 0;
@@ -561,7 +562,7 @@ function updateActiveAttack(m, dt, game) {
   const distance = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
   if (!wave.hit && distance >= previous - WAVE_HALF_WIDTH && distance <= wave.radius + WAVE_HALF_WIDTH) {
     wave.hit = true;
-    if (p.position.y - m.zone.center.y < WAVE_HEIGHT) p.takeDamage(18);
+    if (p.position.y - m.zone.center.y < WAVE_HEIGHT && !takeBlind(m)) p.takeDamage(18);
     if (!p.alive || state.phase !== 'active') return true;
   }
   return wave.radius > wave.max;

@@ -42,7 +42,19 @@ export const ELEMENTS = Object.freeze([
   profile('草', 0x62d64a, 0xd7f582, 5, /草|木|花|葉|植|grass|plant|wood/i),
   profile('鋼', 0xc8d9ed, 0xffffff, 6, /鋼|鐵|金屬|銀|steel|metal|iron/i),
   profile('冰', 0x8bdfff, 0xe8fbff, 7, /冰|雪|霜|凍|ice|frost/i),
-  profile('魔法', 0xb879ff, 0xffb7ef, 8, /魔|暗|影|咒|毒|magic|dark|shadow|poison/i),
+  profile('毒', 0x9be33a, 0x7a3fd0, 8, /毒|poison|toxic/i),
+  profile('酸', 0xd6f03a, 0xfaffb0, 2, /酸|蝕|acid/i),
+  profile('暗', 0x6a3fc4, 0x1d1238, 8, /暗|影|夜|dark|shadow/i),
+  profile('光', 0xfff3a8, 0xffffff, 3, /光|閃耀|聖|light|holy/i),
+  profile('音', 0xff8fd0, 0xfff0fa, 4, /音|聲|響|sound|sonic/i),
+  profile('土', 0xb98a52, 0xe6cfa0, 6, /土|岩|石|沙|砂|earth|rock|sand/i),
+  profile('時', 0x4fd8c8, 0xe0fffa, 4, /時間|時空|鐘|錶|time/i),
+  profile('黏', 0xff9ec4, 0xfff0c8, 2, /甜|糖|黏|膠|蜜|sweet|sticky/i),
+  profile('星', 0x7f8cff, 0xfff6c0, 8, /星|宇宙|隕|銀河|star|cosmic/i),
+  profile('幸運', 0xffc928, 0xfff4b8, 6, /幸運|好運|財|錢|幣|luck|fortune/i),
+  profile('愛', 0xff6f9c, 0xffd8e6, 8, /愛|療|癒|暖心|love|heal/i),
+  profile('輕巧', 0x9fe4ff, 0xffffff, 4, /輕|巧|swift|nimble/i),
+  profile('魔法', 0xb879ff, 0xffb7ef, 8, /魔|咒|magic/i),
 ]);
 const GENERIC = profile('通用', 0xffffff, 0xe4eaff, 0, /$^/);
 const BARE = profile('無', 0xfff4d6, 0xfff4d6, 0, /$^/);

@@ -205,3 +205,6 @@
   .c-end { padding-top: 20px; padding-bottom: 24px; }
   .c-end.c-won h1 { font-size: 32px; }
 }
+
+/* 屬性狀態的字（燃燒、麻痺、碎冰……） */
+.c-dmg.c-status { color: #fff; font-size: 20px; font-weight: 900; text-shadow: 0 0 8px #6cf, 0 2px 3px #000; animation: c-pop 0.9s ease-out forwards; }

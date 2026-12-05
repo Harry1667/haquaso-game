@@ -8,6 +8,7 @@ import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
+import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statusTimeScale, isRooted, isFeared, takeBlind } from './status.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
@@ -87,6 +88,12 @@ export async function init(g) {
       showTip('怪物載入失敗，請重新整理頁面。', 10);
     });
   });
+  initStatus({
+    showText,
+    damage: statusDamage,
+    monsters: () => game.monsters,
+    healPlayer: (amount) => { if (game.player.alive) game.player.hp = Math.min(game.player.maxHp, game.player.hp + amount); },
+  });
   game.events.on('player:attack', onPlayerAttack);
   game.events.on('player:died', () => decideOutcome('lost'));
   game.events.on('game:won', () => decideOutcome('won', false));
@@ -99,12 +106,16 @@ export async function init(g) {
 }
 
 export function update(dt) {
+  updateStatusClock(dt);
   for (const m of game.monsters) {
     if (m.gone) continue;
-    m.model.mixer.update(dt);
+    // 屬性狀態：倒數用真實時間；麻痺、冰凍、減速則是把這隻怪自己的時間放慢或停住
+    if (m.alive) updateStatus(m, dt);
+    const own = m.alive ? dt * statusTimeScale(m) : dt;
+    m.model.mixer.update(own);
     updateFlash(m, dt);
     updateKnockback(m, dt);
-    if (m.alive) updateMonster(m, dt);
+    if (m.alive) updateMonster(m, own);
     else updateCorpse(m, dt);
   }
   separateMonsters();
@@ -247,6 +258,16 @@ function updateMonster(m, dt) {
   if (m.type === 'flyer') updateAltitude(m, dt);
   else if (m.hover > 0) m.body.position.y = m.hover + Math.sin(game.time * 1.8 + m.bobPhase) * 0.12; // 幽靈飄浮
 
+  // 恐懼：放下手邊的動作，背對主角逃開
+  if (isFeared(m)) {
+    m.swoop = null;
+    setState(m, 'chase');
+    const away = dist || 1;
+    moveToward(m, m.position.x - (dx / away) * 4, m.position.z - (dz / away) * 4, m.def.speed * 1.3, dt, 0);
+    m.model.play('move');
+    return;
+  }
+
   switch (m.state) {
     case 'hurt':
       if (m.timer <= 0) setState(m, 'chase');
@@ -262,7 +283,7 @@ function updateMonster(m, dt) {
       if (m.timer <= 0) {
         const reach = m.def.attackRange + p.radius;
         if (p.alive && playerInHeight(m) && dist <= reach && angleTo(m, dx, dz) <= MONSTER_HIT_HALF_ANGLE) {
-          p.takeDamage(m.def.damage);
+          if (!takeBlind(m)) p.takeDamage(m.def.damage);
         }
         setState(m, 'recover', m.recoverTime);
       }
@@ -333,6 +354,7 @@ function moveToward(m, tx, tz, speed, dt, stopDist) {
   const dz = tz - m.position.z;
   const d = Math.hypot(dx, dz);
   if (d <= stopDist) return false;
+  if (isRooted(m)) return false; // 被纏住：走不動，但還能轉身和攻擊
   let dirX = dx / d;
   let dirZ = dz / d;
   // 避開障礙物：前方有樹或石頭時，往旁邊繞（幽靈沒有實體，直接穿過去）
@@ -517,7 +539,7 @@ function updateSwoop(m, dt) {
   // 衝到底才判定
   const p = game.player;
   const dist = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
-  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius) p.takeDamage(m.def.damage);
+  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius && !takeBlind(m)) p.takeDamage(m.def.damage);
   m.model.play('attack', { restart: true });
   setState(m, 'grounded', GROUNDED_TIME);
 }
@@ -653,15 +675,30 @@ function hitMonster(m, weapon, point, dir) {
   flat.normalize();
   // 一般怪物照共用規則；魔王把所有非弱點方式都視為抵抗，仍沿用相同取整規則。
   const target = m.type === 'boss' ? { weak: m.weak, resist: weapon.attackStyle } : m;
-  const { damage, multiplier } = calcDamage(weapon, target);
+  // 屬性效果會改這一下的傷害（破甲、暴擊、碎冰、標記引爆、腐蝕）
+  const { damage, multiplier, notes } = beforeHit(m, weapon, calcDamage(weapon, target));
   m.hp = Math.max(0, m.hp - damage);
   if (m.type === 'boss' && m.hp > 0) syncBossWeakness(m);
   playHitFx(m, weapon, multiplier, at, flat);
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
+  for (const note of notes) showText(m, note, 'c-status');
+  if (m.hp <= 0) {
+    killMonster(m, weapon);
+    return;
+  }
+  reactToHit(m, multiplier, weapon);
+  afterHit(m, weapon, damage, flat); // 放在擊退之後：風的吹飛要蓋過一般的擊退
+}
+
+// 屬性狀態造成的傷害（燃燒、中毒、流星、連擊的第二下）：不算一次命中，不觸發弱點和硬直
+function statusDamage(m, amount, weapon, text) {
+  if (!m.alive || outcome) return;
+  m.hp = Math.max(0, m.hp - amount);
+  if (m.type === 'boss' && m.hp > 0) syncBossWeakness(m);
+  showText(m, `${text} -${amount}`, 'c-status');
   if (m.hp <= 0) killMonster(m, weapon);
-  else reactToHit(m, multiplier, weapon);
 }
 
 // 連續被擋住兩下：提示玩家換武器，並告訴他這隻怕什麼
@@ -748,8 +785,10 @@ function showText(m, text, cls) {
   const el = document.createElement('div');
   el.className = `c-dmg ${cls}`;
   el.textContent = text;
-  el.style.left = `${s.x}px`;
-  el.style.top = `${s.y}px`;
+  // 狀態的字往上、左右錯開，才不會和傷害數字疊在一起
+  const status = cls === 'c-status';
+  el.style.left = `${s.x + (status ? (Math.random() * 2 - 1) * 46 : 0)}px`;
+  el.style.top = `${s.y - (status ? 34 + Math.random() * 22 : 0)}px`;
   root.appendChild(el);
   setTimeout(() => el.remove(), 900);
 }
