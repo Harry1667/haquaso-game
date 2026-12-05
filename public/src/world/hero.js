@@ -3,22 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLAYER_ACTIONS } from '../core/rules.js';
 import { applyToonMaterial } from './toon.js';
 
-const MODEL_URL = '/assets/models/hero/Knight.glb';
-const MODEL_SCALE = 1.7 / 2.47;
-const CLIPS = {
-  idle: 'Idle',
-  run: 'Running_A',
-  attack_smash: '2H_Melee_Attack_Chop',
-  attack_slash: '1H_Melee_Attack_Slice_Horizontal',
-  attack_shoot: 'Throw',
-  attack_magic: 'Spellcast_Shoot',
-  hit: 'Hit_A',
-  die: 'Death_A',
-  roll: 'Dodge_Forward',
-  jump: 'Jump_Start',
-  fall: 'Jump_Idle',
-  glide: 'Jump_Idle',
-};
+const MODEL_URL = '/assets/models/hero/Apprentice.glb';
+const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
+// 鍛造學徒的動作名稱已經和遊戲用的名稱一樣
+const CLIPS = Object.fromEntries(PLAYER_ACTIONS.map((name) => [name, name]));
 
 // 命中時間以動畫的進度（0～1）表示，換模型時跟著調整。
 const ATTACKS = {
