@@ -27,7 +27,7 @@
 .c-intro-chapter { display: flex; align-items: center; justify-content: center; gap: 18px; color: #e2c18c; font-size: 16px; letter-spacing: .12em; }
 .c-intro-number { font-size: 48px; font-weight: 300; letter-spacing: 0; }
 .c-intro-story { margin: 28px auto 36px; max-width: 21em; font-size: clamp(25px, 4vw, 40px); font-weight: 650;
-  line-height: 1.85; text-wrap: pretty; }
+  line-height: 1.85; text-wrap: balance; }
 .c-intro-progress { display: flex; gap: 9px; justify-content: center; margin-bottom: 20px; }
 .c-intro-progress i { width: 26px; height: 3px; background: #74675b; border-radius: 2px; }
 .c-intro-progress .c-intro-lit { background: #f6cf83; }
@@ -36,7 +36,8 @@
 .c-intro-skip { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); right: max(20px, env(safe-area-inset-right));
   min-width: 72px; min-height: 44px; border: 1px solid #b69c76; border-radius: 8px; background: #191c2c; color: #eed9b7; font-size: 16px !important; }
 .c-intro-skip[hidden] { display: none; }
-.c-intro-help-title { margin: 0 0 24px; font-size: clamp(28px, 4vw, 42px); }
+.c-intro-help-title { margin: 18px auto 24px; max-width: 24em; font-size: clamp(20px, 2.8vw, 28px); font-weight: 650;
+  line-height: 1.7; text-wrap: pretty; }
 .c-intro-controls { display: grid; grid-template-columns: 1.3fr 1fr; gap: 22px; text-align: left; margin-bottom: 28px; }
 .c-intro-controls section { min-width: 0; border: 1px solid #897454; padding: 18px 20px; border-radius: 12px; background: #151b2cbb; }
 .c-intro-controls h2 { margin: 0 0 14px; font-size: 19px; color: #f6cf83; }

@@ -20,7 +20,8 @@ const JUMP_HEIGHT = 1.3;
 const BOUNCE_HEIGHT = 5;
 const PAD_BOUNCE_HEIGHT = 6;
 const CLIMB_SPEED = 2.5;
-const FLIGHT_SPEED = 4;
+const FLIGHT_SPEED = 4; // 噴射時往上的速度
+const FLIGHT_FORWARD_SPEED = 8; // 噴射時水平移動的速度（比走路快，才飛得過去）
 const FLIGHT_DURATION = 2.2;
 const GLIDE_SPEED = 7;
 const GLIDE_SINK = 1.6;
@@ -32,6 +33,16 @@ const ROLL_COOLDOWN = 0.8;
 const MELEE_STEP_DISTANCE = 0.5;
 const ACTION_FADE = 0.12;
 const HIT_COLOR = new THREE.Color(0xff2929);
+// 掉落重生：安全落腳點四周這麼遠都要有地面，重生後這段時間再掉不扣血、這段時間不吃移動輸入。
+const SAFE_MARGIN = 1.8;
+const SAFE_DROP = 1.5;
+const FALL_GRACE = 1.5;
+const RESPAWN_LOCK = 0.5;
+// 紀錄點：離鍛造爐這麼近就記錄；第一次踏上新的一層補一次「致命傷改成回紀錄點」的機會。
+const CHECKPOINT_RANGE = 3.5;
+const REVIVE_HP_RATIO = 0.5;
+const REVIVE_INVULNERABLE = 2;
+const SAFE_RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
 const ITEM_HINTS = {
   place: '按攻擊鍵把道具放在地上，再踩上去',
   climb: '面對岩壁按攻擊鍵架梯子，再按住前進攀爬',
@@ -50,6 +61,8 @@ let zoneLabel;
 let hint;
 let tips;
 let hintTime = 0;
+let toast;
+let toastTime = 0;
 
 export async function init(g) {
   game = g;
@@ -89,6 +102,10 @@ export function update(dt) {
     hintTime = Math.max(0, hintTime - dt);
     hint.hidden = hintTime === 0;
   }
+  if (toastTime > 0) {
+    toastTime = Math.max(0, toastTime - dt);
+    toast.hidden = toastTime === 0;
+  }
 }
 
 function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions, bodyMaterials }, startIndex) {
@@ -109,6 +126,14 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   const exhaust = new THREE.Vector3();
   const cameraMove = { forward: 0, side: 0 };
   const lastGrounded = object3D.position.clone();
+  // 最後一個「離邊緣夠遠」的落腳點，以及當時所在的層；掉落重生優先回這裡。
+  const lastSafe = { position: object3D.position.clone(), zone: game.world.zones[startIndex] };
+  // 紀錄點：每一層的入口（就在鍛造爐旁）。踏上新的一層或走近鍛造爐時更新。
+  const checkpoint = { position: mountain.entries[startIndex].clone(), zone: game.world.zones[startIndex] };
+  let reviveReady = true;
+  let fallGrace = 0;
+  let respawnLock = 0;
+  let invulnerable = 0;
   const entered = new Set();
   const originalColors = new Map([...bodyMaterials].map((mat) => [mat, [mat.color.clone(), mat.emissive.clone()]]));
   let verticalSpeed = 0;
@@ -141,6 +166,54 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     if (entered.has(zone)) return;
     entered.add(zone);
     game.events.emit('zone:entered', { zone });
+  }
+
+  // 四周一圈都有地面、而且沒有往下的落差，才算離邊緣夠遠。
+  function isSafeSpot(x, y, z) {
+    for (const [cx, cz] of SAFE_RING) {
+      const floor = game.world.groundHeight(x + cx * SAFE_MARGIN, z + cz * SAFE_MARGIN);
+      if (!(floor >= y - SAFE_DROP)) return false;
+    }
+    return true;
+  }
+
+  function setCheckpoint(zone, refill = false) {
+    // 只有第一次踏上某一層才補復活機會，來回走不能一直補。
+    if (refill) reviveReady = true;
+    if (checkpoint.zone === zone) return;
+    checkpoint.zone = zone;
+    checkpoint.position.copy(mountain.entries[game.world.zones.indexOf(zone)]);
+    showToast(`已記錄紀錄點：${zone.name}`);
+  }
+
+  function updateCheckpoint() {
+    if (!p.grounded) return;
+    const { x, y, z } = p.position;
+    if (isSafeSpot(x, y, z)) {
+      lastSafe.position.copy(p.position);
+      lastSafe.zone = p.zone;
+    }
+    for (const forge of game.world.forges) {
+      if (Math.hypot(x - forge.x, y - forge.y, z - forge.z) <= CHECKPOINT_RANGE) setCheckpoint(forge.zone);
+    }
+  }
+
+  // 把主角放到指定位置並清掉所有移動狀態，不會帶著原本的速度衝出去。
+  function placeAt(position, zone) {
+    p.position.copy(position);
+    lastGrounded.copy(position);
+    p.zone = zone;
+    verticalSpeed = 0;
+    velocity.set(0, 0, 0);
+    p.grounded = true;
+    glide = false;
+    flying = false;
+    climb = null;
+    flightFuel = FLIGHT_DURATION;
+    poseEquipment(0, 0);
+    attack = null;
+    roll = null;
+    respawnLock = RESPAWN_LOCK;
   }
 
   function faceToward(position) {
@@ -275,17 +348,14 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   }
 
   function respawn() {
-    p.position.copy(lastGrounded);
-    verticalSpeed = 0;
-    velocity.set(0, 0, 0);
-    p.grounded = true;
-    glide = false;
-    flying = false;
-    flightFuel = FLIGHT_DURATION;
-    poseEquipment(0, 0);
-    attack = null;
-    roll = null;
-    p.takeDamage(10);
+    // 最後安全落腳點和主角最後站的是同一層就回那裡；否則（例如飛上新的一層、還沒站穩就掉下去）回紀錄點。
+    const target = lastSafe.zone !== p.zone && checkpoint.zone === p.zone ? checkpoint : lastSafe;
+    const protectedFall = fallGrace > 0;
+    placeAt(target.position, target.zone);
+    fallGrace = FALL_GRACE;
+    // 剛重生的保護時間內再掉一次不扣血。
+    if (!protectedFall) p.takeDamage(10);
+    // 這次扣血若觸發了「回紀錄點」，位置已經改到紀錄點，照樣通知鏡頭。
     game.events.emit('player:fell', {});
   }
 
@@ -296,7 +366,9 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     p.zone = zone;
     if (zone.id === 'tier3') mountain.openGate(1);
     if (zone.id === 'tier4') mountain.openGate(2);
+    const first = !entered.has(zone);
     announceZone(zone);
+    if (first) setCheckpoint(zone, true);
   }
 
   function locomotion(moving) {
@@ -393,6 +465,22 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     },
     takeDamage(amount) {
       if (!p.alive || (roll && roll.elapsed < ROLL_INVULNERABLE)) return;
+      if (invulnerable > 0 && amount > 0) return;
+      if (reviveReady && amount > 0 && p.hp - amount <= 0) {
+        // 致命傷：每個紀錄點有一次機會，改成回到紀錄點並回復一部分血，不發 player:died。
+        reviveReady = false;
+        invulnerable = REVIVE_INVULNERABLE;
+        p.hp = Math.ceil(p.maxHp * REVIVE_HP_RATIO);
+        placeAt(checkpoint.position, checkpoint.zone);
+        fallGrace = FALL_GRACE;
+        p.lockTarget = null;
+        flashTime = 0.15;
+        flash(true);
+        showToast(`鍛造精靈把你拉回紀錄點「${checkpoint.zone.name}」（每一層只救一次）`, 4);
+        game.events.emit('player:hurt', { amount, hp: p.hp });
+        p.playAction('hit');
+        return;
+      }
       p.hp = Math.max(0, p.hp - amount);
       if (amount > 0) {
         flashTime = 0.15;
@@ -421,6 +509,10 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         return null;
       }
 
+      // 保護時間只在站著時倒數：重生後 1.5 秒內離開地面的那一次掉落，落到底才判定也不扣血。
+      if (p.grounded) fallGrace = Math.max(0, fallGrace - dt);
+      respawnLock = Math.max(0, respawnLock - dt);
+      invulnerable = Math.max(0, invulnerable - dt);
       const { input } = game;
       const weapon = game.inventory?.current;
       const hasRocket = weapon?.use === 'bounce' && weapon.mode === 'back';
@@ -428,8 +520,9 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       const keySide = Number(input.held('KeyD')) - Number(input.held('KeyA'));
       const stickX = input.stick?.x ?? 0;
       const stickY = input.stick?.y ?? 0;
-      const forward = keyForward + stickY;
-      const side = keySide + stickX;
+      // 剛被放回場上的半秒不吃移動輸入，按著的方向鍵不會讓主角立刻又衝出去。
+      const forward = respawnLock > 0 ? 0 : keyForward + stickY;
+      const side = respawnLock > 0 ? 0 : keySide + stickX;
       const strength = Math.min(1, Math.hypot(forward, side));
       const moving = strength > 0;
       let lockPull = 0;
@@ -465,18 +558,20 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
 
       const jumpPressed = input.pressed('Space');
       const jumpHeld = input.held('Space');
-      if (flying && !jumpHeld) {
-        flying = false;
-        flightFuel = 0;
-      }
+      // 放開空白鍵只是熄火，剩下的燃料留著；落地才會加滿
+      if (flying && !jumpHeld) flying = false;
       const canJump = p.grounded && !attack && !roll && jumpPressed;
-      if (canJump && hasRocket && jumpHeld) {
+      // 在地上或空中都能點火：空中再按一次空白鍵，只要還有燃料就再噴一次
+      const canIgnite = hasRocket && jumpPressed && !flying && !attack && !roll && flightFuel > 0.05;
+      if (canIgnite) {
+        // 從地上起飛才算用一次道具；空中再點火用的是同一趟的燃料
+        if (p.grounded) game.events.emit('item:used', { weapon });
         flying = true;
+        glide = false;
         exhaustCooldown = 0;
         p.grounded = false;
         verticalSpeed = 0;
         p.playAction('fly');
-        game.events.emit('item:used', { weapon });
       }
       const jump = canJump && !hasRocket;
       if (jump) {
@@ -497,7 +592,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         glideOnBack = weapon.mode === 'back';
         game.events.emit('item:used', { weapon });
       }
-      const moveSpeed = flying ? FLIGHT_SPEED : MOVE_SPEED;
+      const moveSpeed = flying ? FLIGHT_FORWARD_SPEED : MOVE_SPEED;
       const airborne = !p.grounded && !flying;
       // 空中沒有輸入時保留起跳的水平速度；有輸入時只用三成的加速度修正。
       if (!airborne || moving) {
@@ -574,6 +669,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         return null;
       }
       updateZone();
+      updateCheckpoint();
 
       // 以動畫時間為準，跨過命中點只發一次。
       if (attack && !attack.emitted && action.time >= attack.hitAt) {
@@ -653,17 +749,25 @@ function revealHint(message) {
   hintTime = 2;
 }
 
+function showToast(message, seconds = 2.5) {
+  toast.textContent = message;
+  toast.hidden = false;
+  toastTime = seconds;
+}
+
 function buildHud() {
   const root = document.getElementById('hud-world');
   root.innerHTML = `
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
     <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
-    <div class="w-hint" role="status" hidden></div>`;
+    <div class="w-hint" role="status" hidden></div>
+    <div class="w-toast" role="status" hidden></div>`;
   hpFill = root.querySelector('.w-hp-fill');
   zoneLabel = root.querySelector('.w-zone');
   zoneLabel.textContent = player.zone.name;
   hint = root.querySelector('.w-hint');
+  toast = root.querySelector('.w-toast');
   fuel = root.querySelector('.w-fuel');
   fuelBar = fuel.querySelector('progress');
   initTouchControls(game, root, cameraRig.drag);

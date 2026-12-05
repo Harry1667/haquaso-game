@@ -128,10 +128,10 @@ export function buildScenery(scene, root, layout) {
   const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
   boulder.updateWorldMatrix(true, true);
-  const boulderColliders = boulder.children.filter((part) => part.isMesh).map((part) => ({
-    bounds: new THREE.Box3().setFromObject(part), gate: boulder, part,
-  }));
-  colliders.push(...boulderColliders);
+  // 裂石的碰撞要貼合看得到的石頭：每一顆（橢球）沿高度切成薄層，每層各用一個剛好包住的方盒。
+  // 整顆只用一個方盒會把歪斜的橢球包得太鬆，主角還沒踏上石階就被擋住，像隱形牆。
+  colliders.push(...boulder.children.filter((part) => part.isMesh && part.geometry === LEAVES)
+    .flatMap((part) => sliceEllipsoid(part, boulder)));
   const sight = new THREE.Line3();
   const nearest = new THREE.Vector3();
   function fadeCanopies(eye, camera, dt) {
@@ -147,10 +147,6 @@ export function buildScenery(scene, root, layout) {
   let elapsed = 0;
   function update(dt, position) {
     elapsed += dt;
-    if (boulder.visible) {
-      boulder.updateWorldMatrix(true, true);
-      for (const { bounds, part } of boulderColliders) bounds.setFromObject(part);
-    }
     environment(elapsed, position);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
@@ -293,6 +289,44 @@ const anvilGeometry = (() => {
   shape.closePath();
   return new THREE.ShapeGeometry(shape);
 })();
+
+// 把一顆半徑 1 的球（已縮放、旋轉成橢球）沿高度切層，回傳每層的方形障礙。
+// 取樣點在外接球面上，所以碰撞範圍只會比看得到的多面體大一點點，不會讓主角卡進石頭。
+const SLICE_HEIGHT = 0.4;
+function sliceEllipsoid(part, gate) {
+  const slices = new Map();
+  const point = new THREE.Vector3();
+  const samples = 1500;
+  for (let i = 0; i < samples; i += 1) {
+    // 黃金角螺旋：球面上均勻分布的點。
+    const y = 1 - 2 * (i + 0.5) / samples;
+    const ring = Math.sqrt(1 - y * y);
+    const angle = i * Math.PI * (3 - Math.sqrt(5));
+    point.set(ring * Math.cos(angle), y, ring * Math.sin(angle)).applyMatrix4(part.matrixWorld);
+    const layer = Math.floor(point.y / SLICE_HEIGHT);
+    if (!slices.has(layer)) slices.set(layer, new THREE.Box3());
+    slices.get(layer).expandByPoint(point);
+  }
+  const layers = [...slices.keys()].sort((a, b) => a - b);
+  return layers.map((layer) => {
+    const bounds = slices.get(layer);
+    // 橢球在一層裡最寬的地方可能落在層的上下緣：把相鄰兩層的水平範圍也併進來，寧可略大不要有縫。
+    for (const near of [layer - 1, layer + 1]) {
+      const other = slices.get(near);
+      if (!other) continue;
+      bounds.min.x = Math.min(bounds.min.x, other.min.x);
+      bounds.max.x = Math.max(bounds.max.x, other.max.x);
+      bounds.min.z = Math.min(bounds.min.z, other.min.z);
+      bounds.max.z = Math.max(bounds.max.z, other.max.z);
+    }
+    return bounds;
+  }).map((bounds, index) => {
+    const box = bounds.clone();
+    box.min.y = layers[index] * SLICE_HEIGHT;
+    box.max.y = (layers[index] + 1) * SLICE_HEIGHT;
+    return { bounds: box, gate };
+  });
+}
 
 function addBoulder(root, position) {
   const boulder = new THREE.Group();

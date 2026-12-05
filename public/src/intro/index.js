@@ -1,11 +1,12 @@
 // 開場只控制自己的畫面、暫停與公開輸入介面，不改動世界或鍛造模組。
+// 整段最多三次點擊就能動：標題 → 一張故事卡 → 一張「怎麼鍛造＋操作」卡。
 const STORIES = [
-  '魔王熔渣魔，一夜之間吞掉了世界上所有的武器。',
-  '劍、弓、法杖……全都成了牠身上的熔渣。',
-  '只剩一個鍛造學徒，空著手，站在山腳下。',
-  '鍛造精靈轉頭看向螢幕外的你：『把你身邊的東西借我——什麼都可以！』',
+  '魔王熔渣魔把世界上的武器全吞了。你是鍛造學徒，只能空著手上山。',
 ];
-const CHAPTERS = ['武器消失的夜晚', '山頂的熔爐', '空手的學徒', '輪到你了'];
+const CHAPTERS = ['武器消失的夜晚'];
+// 第二張故事（鍛造精靈與鍛造爐）和操作說明併在最後一張。
+const FORGE_STORY = '鍛造精靈能把「螢幕外的世界」的東西變成神兵：走到發橘光的鍛造爐按 F，拍照或畫圖。';
+const CARD_COUNT = STORIES.length + 1;
 let game;
 let overlay;
 let card;
@@ -66,27 +67,29 @@ function render() {
     card.innerHTML = `
       <div class="c-intro-chapter"><span class="c-intro-number">0${step + 1}</span><span>${CHAPTERS[step]}</span></div>
       <h1 id="c-intro-heading" class="c-intro-story"></h1>
-      <div class="c-intro-progress" aria-label="故事第 ${step + 1} 張，共 4 張">${STORIES.map((_, i) => `<i class="${i <= step ? 'c-intro-lit' : ''}"></i>`).join('')}</div>
+      <div class="c-intro-progress" aria-label="第 ${step + 1} 張，共 ${CARD_COUNT} 張">${Array.from({ length: CARD_COUNT }, (_, i) => `<i class="${i <= step ? 'c-intro-lit' : ''}"></i>`).join('')}</div>
       <button class="c-intro-next" type="button" data-action="next">點一下或按任意鍵繼續 <span aria-hidden="true">→</span></button>`;
     card.querySelector('h1').textContent = STORIES[step];
   } else {
     card.innerHTML = `
-      <p class="c-intro-eyebrow">冒險準備</p><h1 id="c-intro-heading" class="c-intro-help-title">把日常，帶上山。</h1>
+      <div class="c-intro-chapter"><span class="c-intro-number">0${CARD_COUNT}</span><span>輪到你了</span></div>
+      <h1 id="c-intro-heading" class="c-intro-help-title"></h1>
       <div class="c-intro-controls">
         <section><h2>鍵盤與滑鼠</h2><dl>
           <div><dt>W A S D</dt><dd>移動</dd></div>
-          <div><dt>Space</dt><dd>跳；空中按住可使用滑翔道具</dd></div>
-          <div><dt>Shift</dt><dd>翻滾閃避</dd></div>
-          <div><dt>J ／滑鼠左鍵</dt><dd>攻擊</dd></div>
+          <div><dt>滑鼠</dt><dd>轉視角</dd></div>
+          <div><dt>Space ／ Shift</dt><dd>跳 ／ 翻滾</dd></div>
+          <div><dt>J ／ 左鍵</dt><dd>攻擊</dd></div>
           <div><dt>F</dt><dd>在鍛造爐旁鍛造</dd></div>
-          <div><dt>1–8</dt><dd>切換武器或道具</dd></div>
+          <div><dt>1–8</dt><dd>換武器或道具</dd></div>
         </dl></section>
-        <section><h2>手機與平板</h2><p>左搖桿移動，右邊按鈕攻擊。</p><p>點「跳」起跳，按住可滑翔；另有翻滾與鎖定按鈕。</p><p>點下方裝備切換，靠近鍛造爐後點鍛造按鈕。</p></section>
+        <section><h2>手機與平板</h2><p>左搖桿移動，右半邊拖曳轉視角。</p><p>右邊按鈕攻擊、跳、翻滾；靠近鍛造爐點鍛造按鈕。</p></section>
       </div>
       <button class="c-intro-primary" type="button" data-action="play">出發，上山！<span aria-hidden="true"> →</span></button>`;
+    card.querySelector('h1').textContent = FORGE_STORY;
   }
   overlay.dataset.stage = step < 0 ? 'title' : step < STORIES.length ? 'story' : 'controls';
-  overlay.querySelector('.c-intro-skip').hidden = step < 0 || step >= STORIES.length;
+  overlay.querySelector('.c-intro-skip').hidden = step < 0;
   card.classList.remove('c-intro-enter');
   void card.offsetWidth;
   card.classList.add('c-intro-enter');
@@ -127,7 +130,7 @@ function onKeyDown(event) {
   if (event.repeat || ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(event.code)) return;
   if (step < 0 && !['Enter', 'Space'].includes(event.code)) return;
   if (document.activeElement?.dataset.action === 'skip' && ['Enter', 'Space'].includes(event.code)) {
-    step = STORIES.length; render();
+    finish(event.code);
   } else advance(event.code);
 }
 
@@ -150,7 +153,8 @@ export async function init(g) {
   card = overlay.querySelector('.c-intro-card');
   overlay.addEventListener('click', (event) => {
     if (event.target.closest('[data-action="skip"]')) {
-      step = STORIES.length; lastAdvance = performance.now(); render();
+      // 跳過：一鍵直接開始遊戲（操作說明在遊戲裡左上角也看得到）。
+      finish();
     } else if (step >= 0 && step < STORIES.length || event.target.closest('[data-action="next"], [data-action="play"]')) advance();
   });
   window.addEventListener('keydown', onKeyDown, true);

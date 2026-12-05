@@ -290,8 +290,10 @@ function checkGap({ game, tick, advance }) {
   checkpoint.copy(player.position);
   input.press('Space');
   advance(2);
-  assert(respawn && respawn.distanceTo(checkpoint) < 0.001 && player.hp === originalHp - 10 && !bridge.open,
-    '普通跳應墜崖、回到最後的落腳點並扣 10 HP');
+  // 重生點是「離邊緣夠遠的最後落腳點」，會比起跳點往內退一點。
+  assert(respawn && respawn.distanceTo(checkpoint) < 4 && Number.isFinite(world.groundHeight(respawn.x, respawn.z))
+    && player.hp === originalHp - 10 && !bridge.open,
+    '普通跳應墜崖、回到最後的安全落腳點並扣 10 HP');
 
   player.position.copy(start);
   tick();

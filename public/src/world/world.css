@@ -30,6 +30,12 @@
   font-size: 15px; font-weight: 750; box-shadow: 0 2px 10px #170e17a6; }
 /* 武器欄上方的武器名稱（forge 的 .f-name）約佔離底部 106–126px，提示框放在它上面。 */
 .w-hint-item { top: auto; bottom: 144px; box-sizing: border-box; text-align: center; }
+/* 紀錄點與復活的提示，放在一般提示下面，兩者同時出現也不重疊。 */
+.w-toast { position: absolute; top: 31%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85vw;
+  box-sizing: border-box; padding: 7px 16px; border: 1px solid #ffd23f; border-radius: 8px; background: #2e1c1be6;
+  color: #ffe9a8; font-size: 15px; font-weight: 750; text-align: center; pointer-events: none;
+  box-shadow: 0 2px 10px #170e17a6; }
+.w-toast[hidden] { display: none; }
 .w-fuel { position: absolute; left: 20px; top: 118px; padding: 4px 8px; border: 1px solid #b58250;
   border-radius: 8px; background: #2e1c1b; color: #fff0c8; font-size: 12px; font-weight: 750; }
 .w-fuel label { display: flex; align-items: center; gap: 7px; }
