@@ -105,7 +105,8 @@ const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」
      (c) 畫了特效或裝飾（火焰、閃電、寶石、花紋等）。
      三件都做到給 6 到 8 分，再加上明顯花了心思的細節給 9 到 10 分；做到兩件給 5 分；只做到一件給 3 到 4 分。
      只有一兩筆、看不出是什麼的亂畫給 1 到 2 分。寫在旁邊的字不算分：畫的內容再誇張（核彈、無敵神劍），亂畫一樣是低分。
-   - 畫面裡沒有明顯的物品（只有人、只有背景、太模糊）→ 攻擊力 1，武器叫「空氣」，理由裡請玩家把東西拿近一點。
+   - 畫面裡沒有明顯的物品（只有人、只有人臉或自拍、只有背景、太模糊）→ 攻擊力 1，武器叫「空氣」，source 填「看不出來」，理由裡請玩家把東西拿到鏡頭前。
+   - item 只能寫你在畫面裡真的看到、指得出位置的東西。看不到就是沒有：不可以因為「關卡需要某種武器」或「之前鍛造過某樣東西」就說畫面裡有它。人的臉、頭髮、眼鏡、衣服、身體不算物品，除非玩家明顯把它拿在手上對著鏡頭。
 4. attack_style 只能四選一，代表這把武器主要怎麼打：
    smash（敲、砸、鈍擊）、slash（砍、刺、切）、shoot（射、丟、遠程）、magic（魔法、光、電、聲波等能量）。
 5. 絕對不評論人的長相、身材。只看物品。
@@ -153,7 +154,7 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
         {
           role: 'user',
           content: [
-            { type: 'text', text: `請把這張照片裡的東西鍛造成武器。${hintText}${NEED_TEXT[need] || ''}${knownItemsText()}` },
+            { type: 'text', text: `請把這張照片裡的東西鍛造成武器。先老實看清楚畫面裡有什麼物品；沒有物品（例如只有人臉）就照規則回「空氣」。${hintText}${NEED_TEXT[need] || ''}${knownItemsText()}` },
             { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } },
           ],
         },
@@ -316,7 +317,7 @@ const writeCached = (key, ext, dataUrl) => fs.writeFile(cacheFile(key, ext), Buf
 // 告訴讀圖的 AI 哪些東西做過了，同一種東西就會用同樣的名稱，才對得上快取
 function knownItemsText() {
   const list = Object.values(cacheIndex).slice(-60).map((e) => `${e.item}→${e.kind}`);
-  return list.length ? `以下物品之前鍛造過（格式：物品→武器種類）：${list.join('；')}。如果照片裡是其中同一種東西、這次的用途也相同，item 和 weapon_kind 請用一模一樣的字；不是就照常判斷。` : '';
+  return list.length ? `以下物品之前鍛造過（格式：物品→武器種類）：${list.join('；')}。這份清單只用來統一用字：先自己判斷照片裡是什麼，判斷完如果剛好是清單裡同一種東西、用途也相同，item 和 weapon_kind 才改用一模一樣的字。照片裡沒有的東西絕對不可以從清單裡挑一個來填。` : '';
 }
 
 // ---------- 限流 ----------

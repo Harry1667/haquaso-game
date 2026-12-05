@@ -109,10 +109,21 @@ export function update() {
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
   if (input.pressed('KeyF')) toggleForge();
   else if (input.pressed('Escape')) panel.close();
+  faceFlatToCamera();
   if (game.paused) return;
   for (let i = 0; i < MAX_WEAPONS; i += 1) {
     if (input.pressed(`Digit${i + 1}`)) game.inventory.select(i);
   }
+}
+
+// 還是平面圖的武器（沒有立體模型）從側邊看只剩一條線，像是消失了。
+// 每一格讓那片圖繞著握柄的軸轉向鏡頭，任何角度都看得到。
+const flatLocal = new THREE.Vector3();
+function faceFlatToCamera() {
+  const flat = game.inventory?.current?.object3D?.userData.flat;
+  if (!flat?.parent || !game.camera) return;
+  flat.parent.worldToLocal(flatLocal.copy(game.camera.position));
+  flat.rotation.y = Math.atan2(flatLocal.x - flat.position.x, flatLocal.z - flat.position.z);
 }
 
 // ---------- 武器 ----------
@@ -373,6 +384,15 @@ function buildHud(status, devMode) {
     onToggle(open) {
       game.paused = open;
       game.events.emit(open ? 'forge:open' : 'forge:close', {});
+      if (!open) {
+        // 關掉面板後焦點如果還留在輸入框或按鈕上，鍵盤會被當成在打字、主角不會動，所以把焦點還給遊戲畫面
+        document.activeElement?.blur?.();
+        const canvas = game.renderer?.domElement;
+        // 電腦上順便把滑鼠鎖回畫面（關面板的那一下點擊或按鍵就是瀏覽器要求的使用者操作）；不支援或被拒絕就算了
+        if (canvas && !matchMedia('(pointer: coarse)').matches) {
+          try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* 不支援指標鎖定 */ }
+        }
+      }
       renderBar();
     },
     toast,
