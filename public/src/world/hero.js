@@ -8,7 +8,7 @@ const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
 // run 的腳趾骨在觸地區間（第 3～6 格，30 FPS）向後移 0.54 公尺。
 export const RUN_REFERENCE_SPEED = 5.4;
 export const JUMP_START_TIME = 0.2;
-const OPTIONAL_CLIPS = { climb: 'idle', fly: 'fall' };
+const OPTIONAL_CLIPS = { climb: 'idle', fly: 'fall', attack_bow: 'attack_shoot' };
 const LOOPING_ACTIONS = ['idle', 'run', 'fall', 'glide', 'climb', 'fly'];
 
 // 命中時間以動畫的進度（0～1）表示，換模型時跟著調整。
@@ -17,6 +17,7 @@ const ATTACKS = {
   attack_slash: { hitFraction: 0.24, timeScale: 1.5 },
   attack_shoot: { hitFraction: 0.54, timeScale: 2.2 },
   attack_magic: { hitFraction: 0.30, timeScale: 1.3 },
+  attack_bow: { hitFraction: 0.64, timeScale: 1.1 }, // 拉弓：放箭在 0.45 秒（全長 0.7 秒）
 };
 
 export async function loadHero() {

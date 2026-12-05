@@ -9,7 +9,7 @@ import { createForgePanel } from './panel.js';
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
 const DEV_WEAPONS = [
   { name: '酸雷爆擊錘', kind: '戰錘', element: '雷', attackStyle: 'smash', attack: 6, skillName: '檸檬落雷', imageUrl: '/assets/weapons/dev-hammer.png', modelUrl: '/assets/weapons/dev-hammer.glb' },
-  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/models/_test/rodin-sword-z.glb' },
+  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/weapons/dev-sword.glb' },
   { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
   // 兩個測試道具（沒有圖檔，用符號代替）
   { name: '乘風滑翔傘', kind: '滑翔傘', element: '風', attackStyle: 'smash', attack: 1, skillName: '御風而行', use: 'glide', item: '雨傘', durability: 8 },
@@ -126,6 +126,8 @@ function faceFlatToCamera() {
   flat.rotation.y = Math.atan2(flatLocal.x - flat.position.x, flatLocal.z - flat.position.z);
 }
 
+const LAUNCHER = /弓|弩|槍|砲|炮|銃|吹箭/;
+
 // ---------- 武器 ----------
 // 把鍛造結果（或測試資料）整理成遊戲裡的武器物件
 export function makeWeapon(data) {
@@ -136,6 +138,8 @@ export function makeWeapon(data) {
     kind: data.kind,
     element: data.element,
     attackStyle: data.attackStyle,
+    // 射擊類分兩種：弓、弩、彈弓、槍是「拿在手上發射」（拉弓動作、射出箭矢）；其他是把武器本身丟出去
+    attackAnim: data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`) ? 'attack_bow' : undefined,
     attack: data.attack,
     durability,
     maxDurability: durability,

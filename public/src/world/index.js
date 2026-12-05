@@ -520,7 +520,8 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
               const target = findAttackTarget(p, weapon.attackStyle);
               if (target) faceToward(target.position);
             }
-            p.playAction(`attack_${weapon.attackStyle}`);
+            // 弓、弩這類「東西留在手上、射出去的是箭」的武器，forge 會標 attackAnim
+            p.playAction(weapon.attackAnim || `attack_${weapon.attackStyle}`);
           }
         } else if (p.grounded && rollCooldown === 0 && (input.pressed('ShiftLeft') || input.pressed('ShiftRight'))) {
           if (moving) desiredFacing.copy(direction);

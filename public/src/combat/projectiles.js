@@ -121,6 +121,29 @@ function loadWeaponTexture(url) {
   return textureCache.get(url);
 }
 
+// 箭矢的圖：一顆發亮的菱形箭頭（畫面上是對稱的，不用管飛行方向）
+let boltTexture = null;
+function getBoltTexture() {
+  if (boltTexture) return boltTexture;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  const glow = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  glow.addColorStop(0, 'rgba(255,255,255,1)');
+  glow.addColorStop(0.35, 'rgba(255,255,255,.55)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.moveTo(32, 12); ctx.lineTo(40, 32); ctx.lineTo(32, 52); ctx.lineTo(24, 32);
+  ctx.closePath();
+  ctx.fill();
+  boltTexture = new THREE.CanvasTexture(c);
+  boltTexture.colorSpace = THREE.SRGBColorSpace;
+  return boltTexture;
+}
+
 // 發射一個飛行物
 export function fire(weapon, origin, facing) {
   const style = weapon.attackStyle === 'magic' ? 'magic' : 'shoot';
@@ -141,7 +164,14 @@ export function fire(weapon, origin, facing) {
   p.sprite.visible = style === 'shoot';
   p.glow.visible = p.core.visible = style === 'magic';
   p.sprite.material.rotation = 0;
-  if (style === 'shoot') {
+  // 弓、弩、槍：武器留在手上，飛出去的是一發箭矢（不旋轉）
+  p.launched = style === 'shoot' && Boolean(weapon.attackAnim);
+  if (p.launched) {
+    const mat = p.sprite.material;
+    mat.map = getBoltTexture();
+    mat.color.set(profile?.primary || 0xfff2c4);
+    mat.needsUpdate = true;
+  } else if (style === 'shoot') {
     // 旋轉的武器圖。圖還沒載好先用預設圖，載好再換。
     const mat = p.sprite.material;
     mat.map = getFallbackTexture();
@@ -203,7 +233,7 @@ export function updateProjectiles(dt) {
     p.traveled += step;
 
     // 外觀：武器圖旋轉、魔法球脈動，後面拖一點粒子
-    if (p.style === 'shoot') p.sprite.material.rotation -= dt * 16;
+    if (p.style === 'shoot') { if (!p.launched) p.sprite.material.rotation -= dt * 16; }
     else p.glow.scale.setScalar(1.2 + Math.sin(p.age * 30) * 0.15);
     p.trailTime += dt;
     while (p.trailTime >= TRAIL_INTERVAL) {
