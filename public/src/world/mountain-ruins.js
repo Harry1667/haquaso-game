@@ -16,6 +16,8 @@ const RUNE_COLORS = [0x7ff0ff, 0xc59bff, 0x8affd0];
 // 兩種發光材質：符文（亮）和地面光圈（暗），update 時一起慢慢呼吸。
 const RUNE_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 const RING_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+// 火把、火盆、提燈的火光：忽明忽暗
+const FLAME_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
 export function addRuinsDecor(ctx, tier) {
   const { batch, geo: { BOX, STONE, LEAVES }, zones, random, allowed, obstacles } = ctx;
@@ -256,11 +258,13 @@ export function addRuinsDecor(ctx, tier) {
   }
 
   addFineDetails(ctx, tier, { columns, runes, archPosts });
+  addProps(ctx, tier, structures);
 
   // 呼吸的光：符文亮度慢慢起伏，地面光圈跟著但更淡
   return (elapsed) => {
     RUNE_GLOW.color.setScalar(0.95 + 0.3 * Math.sin(elapsed * 1.5));
     RING_GLOW.color.setScalar(0.2 + 0.08 * Math.sin(elapsed * 1.5 + 0.6));
+    FLAME_GLOW.color.setScalar(0.9 + 0.22 * Math.sin(elapsed * 9) + 0.12 * Math.sin(elapsed * 14.3 + 1.7));
   };
 }
 
@@ -439,7 +443,11 @@ function addStructures(ctx, tier) {
   const R = zones[tier].radius;
   const ground = zones[tier].center.y;
   const flag = createSway(BANNER, { amp: 0.12, speed: 1.9, leaf: true });
+  const ivy = createSway(FALLEN, { amp: 0.05, speed: 1.5, leaf: true });
   const BANNERS = [0x6a3a8c, 0x2f7f86, 0x8c3a58, 0x4b4f9a];
+  const IVY = [0x4f8f62, 0x68a874, 0x3f7a55, 0x7ab986];
+  const detail = makeRng(777); // 牆面細節用另一串亂數，不影響建築本身的位置
+  const info = { circle: null, obelisks: [], doors: [], hall: null };
   const free = (x, z, pad = 0) => allowed(tier, x, z, { solid: true, pad });
   // 較寬鬆的判斷：給大型建築用，和 free 一樣躲開出生點、爐子、通道，但不要求離每個障礙 1.2 公尺
   const { wall, launch } = ctx;
@@ -489,6 +497,90 @@ function addStructures(ctx, tier) {
       if (windows && h > 2 && i % 3 === 1) {
         batch.add(BOX, 0x241d2e, [cx, ground + h * 0.58, cz], [secLen * 0.38, 0.75, thick + 0.05], [0, yaw, 0], undefined, false);
         batch.add(BOX, mix(tone, 1.2), [cx, ground + h * 0.58 + 0.42, cz], [secLen * 0.5, 0.1, thick + 0.1], [0, yaw, 0], undefined, false);
+      }
+      // ── 牆面的紋路細節（全部用 detail 這串亂數） ──
+      const half = secLen / 2;
+      const face = thick / 2 + 0.012;
+      // 磚塊色差：幾塊顏色深淺不同的磚貼在牆面上，兩面都看得到
+      for (let k = 0; k < Math.min(4, Math.floor(h / COURSE)); k += 1) {
+        if (detail() < 0.45) continue;
+        const along = (detail() - 0.5) * (secLen - 0.5);
+        const bw = 0.3 + detail() * 0.35;
+        batch.add(BOX, mix(tone, 0.72 + detail() * 0.55), [cx + dx * along, ground + (Math.floor(detail() * (h / COURSE - 0.5)) + 0.5) * COURSE + 0.01, cz + dz * along],
+          [bw, COURSE * 0.88, thick + 0.024], [0, yaw, 0], undefined, false);
+      }
+      // 突出的磚頭和被風化掉的缺口
+      if (detail() < 0.7) {
+        const along = (detail() - 0.5) * (secLen - 0.4);
+        batch.add(BOX, mix(tone, 1.1 + detail() * 0.2), [cx + dx * along, ground + Math.max(0.2, detail() * h), cz + dz * along],
+          [0.34, 0.2, thick + 0.1], [0, yaw, 0], undefined, false);
+      }
+      // 雨水留下的黑色水痕，從牆頂往下垂
+      for (let k = 0; k < 2; k += 1) {
+        if (detail() < 0.5 || h < 0.8) continue;
+        const along = (detail() - 0.5) * (secLen - 0.3);
+        const len = h * (0.3 + detail() * 0.45);
+        batch.add(BOX, mix(tone, 0.5), [cx + dx * along, ground + h - len / 2, cz + dz * along],
+          [0.05 + detail() * 0.07, len, thick + 0.022], [0, yaw, 0], undefined, false);
+      }
+      // 斜裂縫
+      if (detail() < 0.6 && h > 0.7) {
+        const along = (detail() - 0.5) * (secLen - 0.4);
+        batch.add(BOX, mix(tone, 0.35), [cx + dx * along, ground + h * (0.3 + detail() * 0.4), cz + dz * along],
+          [0.035, 0.4 + detail() * 0.5, thick + 0.03], [0, yaw, (detail() - 0.5) * 1.3], undefined, false);
+      }
+      // 牆腳的青苔帶（兩面）和藤蔓葉
+      if (detail() < 0.65) {
+        const along = (detail() - 0.5) * (secLen - 0.3);
+        batch.add(BOX, pickOne(MOSS), [cx + dx * along, ground + 0.17, cz + dz * along], [0.5 + detail() * 0.5, 0.3 + detail() * 0.2, thick + 0.03],
+          [0, yaw, 0], undefined, false);
+      }
+      for (let k = 0; k < 3; k += 1) {
+        if (detail() < 0.4 || h < 0.9) continue;
+        const side = detail() < 0.5 ? -1 : 1;
+        const along = (detail() - 0.5) * secLen;
+        const size = 1.1 + detail() * 0.9;
+        batch.add(FALLEN, pickOne(IVY), [cx + dx * along - dz * side * face, ground + 0.15 + detail() * h * 0.7, cz + dz * along + dx * side * face],
+          [size, size, size], [0, yaw + (side > 0 ? 0 : Math.PI) + (detail() - 0.5) * 0.8, Math.PI / 2 + (detail() - 0.5)], ivy, false);
+      }
+      // 牆頂橫帶和小齒（高牆才有）
+      if (h > 2) {
+        batch.add(BOX, mix(tone, 1.14), [cx, ground + h - 0.38, cz], [secLen, 0.16, thick + 0.07], [0, yaw, 0], undefined, false);
+        for (let k = 0; k < 4; k += 1) {
+          const along = (k + 0.5) / 4 * secLen - half;
+          batch.add(BOX, mix(tone, 0.95), [cx + dx * along, ground + h - 0.5, cz + dz * along], [0.12, 0.1, thick + 0.13],
+            [0, yaw, 0], undefined, false);
+        }
+      }
+      // 壁龕：牆上凹進去的一格，下面有小檯面
+      if (h > 2.2 && i % 3 === 0) {
+        batch.add(BOX, 0x261e30, [cx, ground + h * 0.5, cz], [0.5, 0.85, thick + 0.045], [0, yaw, 0], undefined, false);
+        batch.add(BOX, mix(tone, 1.25), [cx, ground + h * 0.5 - 0.47, cz], [0.62, 0.07, thick + 0.16], [0, yaw, 0], undefined, false);
+        batch.add(BOX, mix(tone, 1.2), [cx, ground + h * 0.5 + 0.47, cz], [0.62, 0.09, thick + 0.1], [0, yaw, 0], undefined, false);
+        batch.add(SPIRE, 0x7ff0ff, [cx, ground + h * 0.5 - 0.3, cz], [0.07, 0.24, 0.07], [0, 0, 0], RUNE_GLOW, false);
+      }
+      // 壁上火把：托架加上跳動的火光
+      if (h > 1.8 && i % 4 === 2) {
+        const side = detail() < 0.5 ? -1 : 1;
+        const tx = cx - dz * side * (thick / 2 + 0.14);
+        const tz = cz + dx * side * (thick / 2 + 0.14);
+        batch.add(BOX, 0x2e2638, [tx, ground + h * 0.55, tz], [0.1, 0.1, 0.3], [0, yaw + Math.PI / 2, 0], undefined, false);
+        batch.add(BOX, 0x4a3b3b, [tx, ground + h * 0.55 + 0.13, tz], [0.11, 0.24, 0.11], [0, yaw, 0], undefined, false);
+        batch.add(SPIRE, 0xff8a3c, [tx, ground + h * 0.55 + 0.42, tz], [0.12, 0.34, 0.12], [0, yaw, 0], FLAME_GLOW, false);
+        batch.add(SPIRE, 0xffd27a, [tx, ground + h * 0.55 + 0.36, tz], [0.06, 0.2, 0.06], [0, yaw, 0], FLAME_GLOW, false);
+      }
+      // 牆頂崩掉的碎塊
+      if (detail() < 0.65 && h > 0.6) {
+        const along = (detail() - 0.5) * (secLen - 0.3);
+        batch.add(BOX, mix(tone, 0.9 + detail() * 0.3), [cx + dx * along, ground + h + 0.14, cz + dz * along],
+          [0.3 + detail() * 0.3, 0.22, thick * 0.75], [0, yaw + detail() * 0.4, (detail() - 0.5) * 0.7], undefined, false);
+      }
+      // 每隔一節立一根壁柱，讓牆面有凹凸
+      if (h > 1.8 && i % 2 === 0 && i > 0) {
+        const px = cx - dx * half;
+        const pz = cz - dz * half;
+        batch.add(BOX, mix(tone, 1.12), [px, ground + (h - 0.1) / 2, pz], [0.22, h - 0.1, thick + 0.16], [0, yaw, 0], undefined, false);
+        batch.add(BOX, mix(tone, 1.25), [px, ground + h - 0.05, pz], [0.3, 0.1, thick + 0.22], [0, yaw, 0], undefined, false);
       }
       // 牆腳的碎磚
       for (const side of [-1, 1]) {
@@ -586,6 +678,7 @@ function addStructures(ctx, tier) {
       const [kx, kz] = W(dxl, -hd + 1.3);
       batch.add(SPIRE, 0xc59bff, [kx, ground + 1.05, kz], [0.1, 0.45, 0.1], [(random() - 0.5) * 0.3, 0, (random() - 0.5) * 0.3], RUNE_GLOW, false);
     }
+    info.hall = { x: cx, z: cz, yaw, hw, hd };
     // 後牆上掛一面大旗
     const [gx, gz] = W(0, -hd + 0.31);
     batch.add(BANNER, 0x6a3a8c, [gx, ground + 3.0, gz], [1.2, 1.7, 1], [0, yaw, Math.PI], flag, false);
@@ -618,6 +711,7 @@ function addStructures(ctx, tier) {
       stub(g2[0], g2[1], 3.0, yaw, tone);
       batch.add(BOX, mix(tone, 1.1), [mid[0], ground + 3.15, mid[1]], [2.6, 0.38, 0.8], [0, yaw, 0.015], undefined, false);
       batch.add(BOX, mix(tone, 0.7), [mid[0], ground + 2.8, mid[1]], [1.2, 0.22, 0.5], [0, yaw, 0], undefined, false);
+      info.doors.push({ x: mid[0], z: mid[1], y: ground + 2.8 });
     } else {
       wallRun(start, end, tall ? 2.7 : 1.5, tall ? 1.1 : 0.6, tall ? 0.55 : 0.45, tone);
     }
@@ -669,6 +763,7 @@ function addStructures(ctx, tier) {
     for (const frac of [0.3, 0.55, 0.8]) {
       batch.add(BOX, color, [px, ground + 0.7 + h * frac, pz], [0.9, 0.07, 0.9], [0, yaw, 0], RUNE_GLOW, false);
     }
+    info.obelisks.push({ x: px, z: pz, color });
     obelisks += 1;
   }
 
@@ -691,7 +786,211 @@ function addStructures(ctx, tier) {
         [0, -ang, 0], RUNE_GLOW, false);
     }
     batch.add(DISC, 0x7ff0ff, [px, ground + 0.06, pz], [0.18, 0.02, 0.18], [0, 0, 0], RUNE_GLOW, false);
+    info.circle = { x: px, z: pz };
     break;
   }
-  return null;
+  return info;
+}
+
+// ───────────── 擺設：陶罐、雕像、乾涸的噴泉、火盆、石椅、提燈、浮空碎片、地上的符文線 ─────────────
+function addProps(ctx, tier, info) {
+  const { batch, geo: { BOX, STONE, SPIRE, LEAVES }, zones, allowed, obstacles, wall, launch } = ctx;
+  const random = makeRng(31415);
+  const pickOne = (list) => list[Math.floor(random() * list.length)];
+  const { x: zx, z: zz } = zones[tier].center;
+  const R = zones[tier].radius;
+  const ground = zones[tier].center.y;
+  const spawns = zones[tier].spawns;
+  // 和建築用同一套放置條件：避開步道、出生點、爐子、通道
+  const roomy = (x, z, pad = 0.1) => allowed(tier, x, z, { pad })
+    && !spawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 1.9)
+    && !(z > -58.5 && Math.abs(x - wall.x) < wall.width / 2 + 2.2)
+    && !(z < -66 && Math.abs(x - launch.x) < launch.width / 2 + 2.4);
+  const find = (rMin, rMax, pad, tries = 80) => {
+    for (let i = 0; i < tries; i += 1) {
+      const a = random() * Math.PI * 2;
+      const r = R * (rMin + random() * (rMax - rMin));
+      const x = zx + Math.cos(a) * r;
+      const z = zz + Math.sin(a) * r;
+      if (roomy(x, z, pad)) return [x, z, a];
+    }
+    return null;
+  };
+  const URN = [0x8a5f6a, 0x7a5a78, 0x6a4f6e, 0x94707a];
+
+  // 1. 陶罐：底、肚、頸、口；有的倒了、有的碎成幾片
+  for (let i = 0; i < 14; i += 1) {
+    const spot = find(0.3, 1.0, 0.0);
+    if (!spot) continue;
+    const [x, z] = spot;
+    const color = pickOne(URN);
+    const size = 0.8 + random() * 0.6;
+    const broken = random() < 0.3;
+    if (random() < 0.3) {
+      // 倒在地上的罐子
+      batch.add(STONE, color, [x, ground + 0.2 * size, z], [0.3 * size, 0.28 * size, 0.28 * size], [0, random() * 6, 0.2], undefined, true);
+      batch.add(COLUMN, color, [x + 0.3 * size, ground + 0.16 * size, z], [0.12 * size, 0.2 * size, 0.12 * size], [0, 0, Math.PI / 2], undefined, true);
+    } else {
+      batch.add(COLUMN, mix(color, 0.8), [x, ground + 0.05 * size, z], [0.16 * size, 0.1 * size, 0.16 * size], [0, 0, 0], undefined, true);
+      batch.solid(STONE, color, [x, ground + 0.3 * size, z], [0.3 * size, broken ? 0.2 * size : 0.32 * size, 0.3 * size], [0, random() * 6, 0]);
+      if (!broken) {
+        batch.add(COLUMN, color, [x, ground + 0.6 * size, z], [0.12 * size, 0.16 * size, 0.12 * size], [0, 0, 0], undefined, true);
+        batch.add(COLUMN, mix(color, 1.15), [x, ground + 0.69 * size, z], [0.18 * size, 0.04 * size, 0.18 * size], [0, 0, 0], undefined, true);
+        batch.add(BOX, 0x6a4f6e, [x, ground + 0.4 * size, z], [0.62 * size, 0.03, 0.62 * size], [0, random() * 6, 0], undefined, false);
+      }
+      obstacles.push({ x, z, r: 0.3 * size });
+    }
+    // 碎片
+    for (let k = 0; k < 4; k += 1) {
+      const s2 = 0.05 + random() * 0.07;
+      batch.add(BOX, color, [x + (random() - 0.5) * 0.9, ground + s2 * 0.3, z + (random() - 0.5) * 0.9], [s2 * 1.6, s2 * 0.4, s2],
+        [random() * 0.5, random() * 6, random() * 0.5], undefined, false);
+    }
+  }
+
+  // 2. 雕像：基座、長袍身、肩、頭，一手舉著發光的珠子；有的頭掉了
+  for (let i = 0; i < 3; i += 1) {
+    const spot = find(0.55, 0.95, 0.4);
+    if (!spot) continue;
+    const [x, z] = spot;
+    const yaw = Math.atan2(zx - x, zz - z); // 面向平台中央
+    const headless = i === 1;
+    const tone = pickOne(STONE_TONES);
+    obstacles.push({ x, z, r: 0.75 });
+    batch.solid(BOX, mix(tone, 0.85), [x, ground + 0.2, z], [1.1, 0.4, 1.1], [0, yaw, 0]);
+    batch.solid(BOX, mix(tone, 1.0), [x, ground + 0.55, z], [0.8, 0.3, 0.8], [0, yaw, 0]);
+    batch.solid(COLUMN, tone, [x, ground + 0.7 + 0.65, z], [0.36, 1.3, 0.3], [0, yaw, 0]);
+    // 長袍的皺褶
+    for (let k = 0; k < 6; k += 1) {
+      const psi = yaw + (k * Math.PI * 2) / 6;
+      batch.add(BOX, mix(tone, k % 2 ? 0.85 : 1.1), [x + Math.sin(psi) * 0.3, ground + 1.3, z + Math.cos(psi) * 0.26], [0.05, 1.0, 0.05], [0, psi, 0], undefined, false);
+    }
+    batch.add(BOX, mix(tone, 1.1), [x, ground + 1.95, z], [0.7, 0.18, 0.34], [0, yaw, 0], undefined, true);
+    if (headless) {
+      batch.add(STONE, tone, [x + Math.sin(yaw + 1) * 1.0, ground + 0.16, z + Math.cos(yaw + 1) * 1.0], [0.17, 0.19, 0.17], [0.4, 0, 0.3], undefined, true);
+    } else {
+      batch.add(STONE, mix(tone, 1.08), [x, ground + 2.2, z], [0.17, 0.2, 0.17], [0, yaw, 0], undefined, true);
+      batch.add(BOX, mix(tone, 0.9), [x, ground + 2.4, z], [0.34, 0.07, 0.34], [0, yaw, 0], undefined, true);
+    }
+    // 舉起的手臂和發光的珠子
+    const rx = x + Math.cos(yaw) * 0.42;
+    const rz = z - Math.sin(yaw) * 0.42;
+    batch.add(BOX, tone, [rx, ground + 2.15, rz], [0.14, 0.5, 0.14], [0, yaw, -0.25], undefined, true);
+    batch.add(STONE, i === 2 ? 0xc59bff : 0x7ff0ff, [rx + 0.1, ground + 2.5, rz], [0.11, 0.11, 0.11], [0, 0, 0], RUNE_GLOW, false);
+    batch.add(LEAVES, pickOne(MOSS), [x, ground + 0.78, z + 0.1], [0.5, 0.1, 0.4], [0, yaw, 0], undefined, false);
+  }
+
+  // 3. 乾涸的噴泉：兩層水盆加中柱，盆底有一層微微發光的水
+  const fountain = find(0.45, 0.85, 1.4, 120);
+  if (fountain) {
+    const [x, z] = fountain;
+    obstacles.push({ x, z, r: 1.45 });
+    batch.solid(COLUMN, 0x6a5876, [x, ground + 0.22, z], [1.5, 0.44, 1.5], [0, 0, 0]);
+    batch.add(COLUMN, 0x84708f, [x, ground + 0.46, z], [1.5, 0.06, 1.5], [0, 0, 0], undefined, true);
+    batch.add(DISC, 0x2f6f7a, [x, ground + 0.455, z], [1.22, 0.04, 1.22], [0, 0, 0], RING_GLOW, false);
+    batch.solid(COLUMN, 0x75627f, [x, ground + 0.95, z], [0.24, 1.0, 0.24], [0, 0, 0]);
+    batch.add(COLUMN, 0x84708f, [x, ground + 1.5, z], [0.6, 0.14, 0.6], [0, 0, 0], undefined, true);
+    batch.add(DISC, 0x2f6f7a, [x, ground + 1.58, z], [0.46, 0.03, 0.46], [0, 0, 0], RING_GLOW, false);
+    batch.add(SPIRE, 0x7ff0ff, [x, ground + 1.86, z], [0.09, 0.3, 0.09], [0, 0, 0], RUNE_GLOW, false);
+    for (let k = 0; k < 8; k += 1) {
+      const psi = (k * Math.PI) / 4;
+      batch.add(BOX, 0x8e7a99, [x + Math.cos(psi) * 1.5, ground + 0.5, z + Math.sin(psi) * 1.5], [0.14, 0.14, 0.3], [0, -psi, 0], undefined, true);
+    }
+    batch.add(LEAVES, pickOne(MOSS), [x + 1.2, ground + 0.5, z + 0.3], [0.4, 0.08, 0.3], [0, 0.4, 0], undefined, false);
+  }
+
+  // 4. 火盆：魔法陣四周各一座，火光跳動
+  const brazier = (x, z) => {
+    obstacles.push({ x, z, r: 0.3 });
+    batch.solid(COLUMN, 0x4a3d58, [x, ground + 0.45, z], [0.12, 0.9, 0.12], [0, 0, 0]);
+    batch.add(COLUMN, 0x5a4a66, [x, ground + 0.12, z], [0.26, 0.24, 0.26], [0, 0, 0], undefined, true);
+    batch.add(COLUMN, 0x6a5876, [x, ground + 0.95, z], [0.34, 0.2, 0.34], [0, 0, 0], undefined, true);
+    batch.add(DISC, 0x2a2233, [x, ground + 1.06, z], [0.3, 0.02, 0.3], [0, 0, 0], undefined, false);
+    batch.add(SPIRE, 0xff8a3c, [x, ground + 1.35, z], [0.2, 0.55, 0.2], [0, 0, 0], FLAME_GLOW, false);
+    batch.add(SPIRE, 0xffd27a, [x, ground + 1.25, z], [0.11, 0.34, 0.11], [0, 0, 0], FLAME_GLOW, false);
+  };
+  if (info.circle) {
+    for (let k = 0; k < 4; k += 1) {
+      const ang = Math.PI / 4 + (k * Math.PI) / 2;
+      const bx = info.circle.x + Math.cos(ang) * 3.05;
+      const bz = info.circle.z + Math.sin(ang) * 3.05;
+      if (roomy(bx, bz, 0)) brazier(bx, bz);
+    }
+    // 浮在魔法陣上方的碎片，緩緩圍成一圈（靜止的，只是擺好）
+    for (let k = 0; k < 9; k += 1) {
+      const ang = (k * Math.PI * 2) / 9 + random() * 0.3;
+      const rad = 0.6 + random() * 1.6;
+      const y = 1.2 + random() * 1.5;
+      batch.add(BOX, pickOne(STONE_TONES), [info.circle.x + Math.cos(ang) * rad, ground + y, info.circle.z + Math.sin(ang) * rad],
+        [0.16 + random() * 0.2, 0.1 + random() * 0.12, 0.14 + random() * 0.14], [random() * 3, random() * 6, random() * 3], undefined, true);
+      if (k % 3 === 0) {
+        batch.add(STONE, 0x7ff0ff, [info.circle.x + Math.cos(ang) * rad * 0.5, ground + y + 0.45, info.circle.z + Math.sin(ang) * rad * 0.5],
+          [0.05, 0.05, 0.05], [0, 0, 0], RUNE_GLOW, false);
+      }
+    }
+    // 地上的符文線：從魔法陣中心連到每一座方尖碑，沿線有幾個發光節點
+    for (const ob of info.obelisks) {
+      const dx = ob.x - info.circle.x;
+      const dz = ob.z - info.circle.z;
+      const length = Math.hypot(dx, dz);
+      const ux = dx / length;
+      const uz = dz / length;
+      const from = 2.6;
+      const to = length - 1.1;
+      if (to <= from) continue;
+      batch.add(BOX, ob.color, [info.circle.x + ux * (from + to) / 2, ground + 0.045, info.circle.z + uz * (from + to) / 2],
+        [to - from, 0.012, 0.05], [0, Math.atan2(-uz, ux), 0], RING_GLOW, false);
+      for (let t = from + 0.7; t < to - 0.3; t += 1.6) {
+        batch.add(BOX, ob.color, [info.circle.x + ux * t, ground + 0.06, info.circle.z + uz * t], [0.2, 0.02, 0.2],
+          [0, Math.atan2(-uz, ux) + 0.78, 0], RUNE_GLOW, false);
+      }
+    }
+  }
+
+  // 5. 石椅：兩個石墩加一塊長板，有的板子斷了、斜在地上
+  for (let i = 0; i < 4; i += 1) {
+    const spot = find(0.4, 0.95, 0.2);
+    if (!spot) continue;
+    const [x, z, a] = spot;
+    const yaw = a + Math.PI / 2;
+    const tone = pickOne(STONE_TONES);
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    obstacles.push({ x, z, r: 0.8 });
+    for (const side of [-1, 1]) {
+      batch.solid(BOX, mix(tone, 0.85), [x + cos * side * 0.6, ground + 0.2, z - sin * side * 0.6], [0.3, 0.4, 0.5], [0, yaw, 0]);
+    }
+    if (i % 2) {
+      batch.solid(BOX, tone, [x, ground + 0.47, z], [1.6, 0.14, 0.46], [0, yaw, 0]);
+    } else {
+      batch.add(BOX, tone, [x + sin * 0.2, ground + 0.22, z + cos * 0.2], [1.4, 0.14, 0.46], [0.5, yaw + 0.3, 0.1], undefined, false);
+    }
+    batch.add(BOX, mix(tone, 1.15), [x, ground + 0.55, z], [1.7, 0.03, 0.5], [0, yaw, 0], undefined, false);
+  }
+
+  // 6. 提燈：吊在門洞石梁下面，鏈子加一盞暖黃的燈
+  for (const door of info.doors) {
+    for (const off of [-0.8, 0.8]) {
+      const lx = door.x;
+      const lz = door.z;
+      batch.add(BOX, 0x3a3042, [lx, door.y - 0.2, lz], [0.025, 0.4, 0.025], [0, 0, 0], undefined, false);
+      batch.add(BOX, 0x2e2638, [lx, door.y - 0.5, lz], [0.2, 0.05, 0.2], [0, 0, 0], undefined, false);
+      batch.add(BOX, 0xffc060, [lx, door.y - 0.65, lz], [0.15, 0.2, 0.15], [0, 0, 0], FLAME_GLOW, false);
+      batch.add(BOX, 0x2e2638, [lx, door.y - 0.8, lz], [0.2, 0.04, 0.2], [0, 0, 0], undefined, false);
+      break;
+    }
+  }
+  // 神殿前也掛兩盞
+  if (info.hall) {
+    const { x, z, yaw, hw, hd } = info.hall;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    for (const side of [-1, 1]) {
+      const lx = x + cos * side * (hw - 0.8) + sin * (hd - 0.4);
+      const lz = z - sin * side * (hw - 0.8) + cos * (hd - 0.4);
+      batch.add(BOX, 0x3a3042, [lx, ground + 2.6, lz], [0.025, 0.6, 0.025], [0, 0, 0], undefined, false);
+      batch.add(BOX, 0xffc060, [lx, ground + 2.2, lz], [0.15, 0.22, 0.15], [0, yaw, 0], FLAME_GLOW, false);
+      batch.add(BOX, 0x2e2638, [lx, ground + 2.07, lz], [0.2, 0.04, 0.2], [0, yaw, 0], undefined, false);
+    }
+  }
 }
