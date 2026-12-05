@@ -6,6 +6,8 @@ import { createCameraRig } from './camera.js';
 import { JUMP_START_TIME, loadHero, RUN_REFERENCE_SPEED } from './hero.js';
 import { canPlace, createProps } from './props.js';
 import { initTouchControls } from './touch.js';
+import { createHudTips } from './hud-tips.js';
+import { findBlocking, slideAlong } from './slide.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -46,6 +48,7 @@ let fuel;
 let fuelBar;
 let zoneLabel;
 let hint;
+let tips;
 let hintTime = 0;
 
 export async function init(g) {
@@ -79,6 +82,7 @@ export function update(dt) {
   const move = player.update(dt);
   mountain.update(dt, player);
   cameraRig.update(dt, move);
+  tips.update(dt);
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {
@@ -100,6 +104,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   const velocityChange = new THREE.Vector3();
   const previousPosition = new THREE.Vector3();
   const wallRay = new THREE.Raycaster();
+  const slideNormal = { x: 0, z: 0 };
   const glideDirection = new THREE.Vector3();
   const exhaust = new THREE.Vector3();
   const cameraMove = { forward: 0, side: 0 };
@@ -164,13 +169,6 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     mixer.update(dt);
   }
 
-  function distanceToBounds(x, z, { min, max }) {
-    const dx = Math.max(min.x - x, x - max.x);
-    const dz = Math.max(min.z - z, z - max.z);
-    if (dx < 0 && dz < 0) return Math.max(dx, dz);
-    return Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
-  }
-
   function canMoveTo(x, z) {
     const { position } = p;
     const feet = position.y;
@@ -193,12 +191,17 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         if (wallRay.intersectObject(mountain.rockMass, false).length) return false;
       }
     }
-    for (const { bounds, gate } of mountain.colliders) {
-      if ((gate && !gate.visible) || feet >= bounds.max.y || feet + 1.7 <= bounds.min.y) continue;
-      const distance = distanceToBounds(x, z, bounds);
-      // 若重設位置時已重疊，允許原地側移或往外走。
-      if (distance < PLAYER_RADIUS && distance < distanceToBounds(position.x, position.z, bounds) - 1e-6) return false;
-    }
+    return !findBlocking(mountain.colliders, x, z, position.x, position.z, feet, PLAYER_RADIUS);
+  }
+
+  // 整步被方形障礙擋住時，沿著障礙滑過去（細節和不穿牆的保證見 slide.js）；沒滑動回傳 false。
+  function slideAlongObstacles(dx, dz) {
+    const { position } = p;
+    const slide = slideAlong(mountain.colliders, position.x, position.z, dx, dz, position.y, PLAYER_RADIUS,
+      canMoveTo, slideNormal);
+    if (!slide) return false;
+    position.x += slide.x;
+    position.z += slide.z;
     return true;
   }
 
@@ -222,7 +225,8 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         if (canMoveTo(position.x + dx, position.z + dz)) {
           position.x += dx;
           position.z += dz;
-        } else {
+        } else if (!slideAlongObstacles(dx, dz)) {
+          // 不是被方形障礙擋住（例如岩壁、斷崖）：照舊試著只走單一軸。
           if (dx && canMoveTo(position.x + dx, position.z)) position.x += dx;
           if (dz && canMoveTo(position.x, position.z + dz)) position.z += dz;
         }
@@ -652,7 +656,6 @@ function buildHud() {
   root.innerHTML = `
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
-    <div class="w-keys">WASD 移動　滑鼠 轉鏡頭（點畫面鎖定游標，Esc 放開）　Q / E 轉鏡頭　C 鏡頭回正　Space 跳／滑翔　Shift 翻滾　Tab 鎖定　J 或左鍵 攻擊　1–8 換武器　F 鍛造</div>
     <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
     <div class="w-hint" role="status" hidden></div>`;
   hpFill = root.querySelector('.w-hp-fill');
@@ -662,4 +665,6 @@ function buildHud() {
   fuel = root.querySelector('.w-fuel');
   fuelBar = fuel.querySelector('progress');
   initTouchControls(game, root, cameraRig.drag);
+  // 要在觸控控制之後建立：它要看 w-touch-enabled 判斷是不是觸控裝置。
+  tips = createHudTips(game, root, cameraRig);
 }
