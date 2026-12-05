@@ -28,6 +28,8 @@ export function addCliffsAndIslets(ctx) {
   const seaY = ctx.seaY ?? -5.5;
   const baseY = seaY - 3;
   const random = makeRng(1357);
+  const r2 = makeRng(8642); // 第二批新增的細節用獨立亂數，不動前面已定好的排列
+  const pick2 = (list) => list[Math.floor(r2() * list.length)];
   const pickOne = (list) => list[Math.floor(random() * list.length)];
   const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
   const add = (geometry, color, position, scale, rotation = [0, 0, 0], material) => batch.add(geometry, color, position, scale, rotation, material, false);
@@ -259,6 +261,122 @@ export function addCliffsAndIslets(ctx) {
         }
       }
     }
+
+    // ── 第二批岩壁細節 ──
+    // 7. 水線：一圈白色浪花沫、貼著岩壁的藤壺／珊瑚小石（第四層是冒著蒸氣的黑石）
+    for (let i = 0; i < count; i += 1) {
+      if (!open(i, 0.5)) continue;
+      for (let n = 0; n < 3; n += 1) {
+        const t = r2();
+        const p = point(i, t, seaD);
+        const [nx, nz] = normal(p);
+        const yaw = Math.atan2(nx, nz);
+        add(BOX, k === 3 ? 0x6a5a7a : 0xeafaff, [p[0] + nx * 0.5, seaY + 0.04, p[2] + nz * 0.5], [1.4 + r2() * 1.2, 0.04, 0.6], [0, yaw + 1.57, 0]);
+        const s = 0.25 + r2() * 0.4;
+        add(STONE, k === 3 ? pick2([0x2a2133, 0x3a2f48]) : pick2([0x9a8a78, 0xc8b8a0, 0xe08a7a, 0xd8a8c0]), [p[0] + nx * 0.2, seaY + s * 0.2, p[2] + nz * 0.2], [s * 1.3, s * 0.6, s], [0, r2() * 6, 0]);
+        if (k === 3 && r2() < 0.5) add(STONE, 0xd8d0e0, [p[0] + nx * 0.4, seaY + 1.2 + r2(), p[2] + nz * 0.4], [0.5, 0.4, 0.5]);
+      }
+    }
+    // 8. 石壁上的小平台：長著草（第四層是枯骨尖刺）
+    for (let n = 0; n < 6 + k; n += 1) {
+      const i = Math.floor(r2() * count);
+      if (!open(i, 0.5)) continue;
+      const p = point(i, r2(), 1.3 + r2() * Math.max(0.3, seaD - 1.9));
+      const [nx, nz] = normal(p);
+      const yaw = Math.atan2(nx, nz);
+      const w = 0.7 + r2() * 0.9;
+      add(BOX, stoneOf(k, true), [p[0] + nx * 0.35, p[1], p[2] + nz * 0.35], [w, 0.14, 0.8], [0, yaw, 0]);
+      for (let g = 0; g < 4; g += 1) {
+        const ox = (r2() - 0.5) * w;
+        if (k === 3) add(SPIRE, 0x1c1426, [p[0] + nx * 0.4 + Math.cos(yaw) * ox, p[1] + 0.3, p[2] + nz * 0.4 - Math.sin(yaw) * ox], [0.07, 0.6, 0.07], [(r2() - 0.5) * 0.4, 0, (r2() - 0.5) * 0.4]);
+        else add(BLADE, pick2(IVY[k]), [p[0] + nx * 0.4 + Math.cos(yaw) * ox, p[1] + 0.07, p[2] + nz * 0.4 - Math.sin(yaw) * ox], [0.12, 0.4 + r2() * 0.4, 0.3], [0, r2() * 6, 0], bladeMat);
+      }
+      if (k < 3 && r2() < 0.5) add(STONE, pick2([0xff8ab0, 0xffd23c, 0xffffff, 0xb48cff]), [p[0] + nx * 0.5, p[1] + 0.2, p[2] + nz * 0.5], [0.15, 0.12, 0.15]);
+    }
+    // 9. 洞口：一個黑洞，石框，裡面透出火光（第四層透出熔岩光）
+    let caves = 0;
+    for (let attempt = 0; attempt < 30 && caves < 2; attempt += 1) {
+      const i = Math.floor(r2() * count);
+      if (!open(i, 0.5)) continue;
+      const p = point(i, 0.2 + r2() * 0.6, Math.min(seaD - 0.35, 2.0 + r2() * 0.5));
+      const [nx, nz] = normal(p);
+      const yaw = Math.atan2(nx, nz);
+      caves += 1;
+      const at = (lx, d, y) => [p[0] + Math.cos(yaw) * lx + nx * d, p[1] + y, p[2] - Math.sin(yaw) * lx + nz * d];
+      add(BOX, 0x0d0a14, at(0, 0.1, 0), [1.3, 1.5, 0.2], [0, yaw, 0]);
+      add(BOX, 0x0d0a14, at(0, 0.1, 0.9), [0.9, 0.5, 0.2], [0, yaw, 0]);
+      add(BOX, stoneOf(k, true), at(-0.75, 0.2, 0), [0.22, 1.7, 0.3], [0, yaw, 0]);
+      add(BOX, stoneOf(k, true), at(0.75, 0.2, 0), [0.22, 1.7, 0.3], [0, yaw, 0]);
+      add(BOX, stoneOf(k, true), at(0, 0.2, 1.0), [1.9, 0.24, 0.3], [0, yaw, 0]);
+      add(BOX, k === 3 ? 0xff5a1a : 0xffc060, at(0, 0.18, -0.55), [0.5, 0.18, 0.05], [0, yaw, 0], k === 3 ? LAVA_GLOW : FLAME_GLOW);
+      add(BOX, stoneOf(k, false), at(0, 0.7, -0.78), [1.7, 0.1, 0.9], [0, yaw, 0]);
+    }
+    // 10. 邊緣下面倒掛的石筍（鐘乳石）
+    for (let n = 0; n < 14; n += 1) {
+      const i = Math.floor(r2() * count);
+      if (!open(i, 0.5)) continue;
+      const p = point(i, r2(), 1.08 + r2() * 0.35);
+      const [nx, nz] = normal(p);
+      const h = 0.5 + r2() * 1.1;
+      add(SPIRE, stoneOf(k, r2() < 0.5), [p[0] + nx * 0.25, p[1] - h / 2, p[2] + nz * 0.25], [0.14 + r2() * 0.1, h, 0.14 + r2() * 0.1], [Math.PI, 0, 0]);
+    }
+    // 11. 垂直的岩柱稜線（像柱狀節理）
+    for (let n = 0; n < 6; n += 1) {
+      const i = Math.floor(r2() * count);
+      if (!open(i, 0.5)) continue;
+      const t = r2();
+      const a = point(i, t, 1.15);
+      const b = point(i, t, Math.max(1.6, seaD - 0.1));
+      const [nx, nz] = normal(a);
+      segment(batch, BOX, stoneOf(k, r2() < 0.5), [a[0] + nx * 0.18, a[1], a[2] + nz * 0.18], [b[0] + nx * 0.18, b[1], b[2] + nz * 0.18], 0.28, undefined, false);
+    }
+    // 12. 繩梯（第四層是鐵鍊梯）：兩條邊加一格格橫木，從邊緣垂下
+    if (k !== 2 || r2() < 2) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const i = Math.floor(r2() * count);
+        if (!open(i, 0.5)) continue;
+        const t = 0.35 + r2() * 0.3;
+        const dEnd = Math.min(seaD - 0.4, 2.3);
+        const a = point(i, t, 1.0);
+        const [nx0] = normal(a);
+        void nx0;
+        const yaw = Math.atan2(normal(a)[0], normal(a)[1]);
+        const side = (d, off) => {
+          const p = point(i, t, d);
+          const [nx, nz] = normal(p);
+          return [p[0] + nx * 0.22 + Math.cos(yaw) * off, p[1], p[2] + nz * 0.22 - Math.sin(yaw) * off];
+        };
+        const steps = 9;
+        const rope = k === 3 ? 0x4a4258 : 0xb09a72;
+        for (const off of [-0.32, 0.32]) {
+          let prev = side(1.0, off);
+          for (let s = 1; s <= steps; s += 1) {
+            const cur = side(1.0 + (dEnd - 1.0) * s / steps, off);
+            segment(batch, BOX, rope, prev, cur, 0.045, undefined, false);
+            prev = cur;
+          }
+        }
+        for (let s = 1; s <= steps; s += 1) {
+          const l = side(1.0 + (dEnd - 1.0) * s / steps, -0.32);
+          const r = side(1.0 + (dEnd - 1.0) * s / steps, 0.32);
+          segment(batch, BOX, k === 3 ? 0x6a5a7a : 0x8a6a4a, l, r, 0.06, undefined, false);
+        }
+        break;
+      }
+    }
+    // 13. 提燈串（第四層是懸掛的小火盆）：沿邊緣下方一排
+    {
+      const i = Math.floor(r2() * count);
+      for (let attempt = 0; attempt < 12 && !open(i, 0.5); attempt += 1) void attempt;
+      if (open(i, 0.5)) {
+        for (let s = 0; s <= 6; s += 1) {
+          const p = point(i, 0.05 + s * 0.15, 1.06 + Math.sin(s / 6 * Math.PI) * 0.1);
+          const [nx, nz] = normal(p);
+          add(BOX, 0x4a3a2e, [p[0] + nx * 0.14, p[1] + 0.1, p[2] + nz * 0.14], [0.03, 0.2, 0.03]);
+          add(k === 3 ? SPIRE : BOX, k === 3 ? 0xff6a1a : pick2([0xffc060, 0xff8a5a, 0xffe08a]), [p[0] + nx * 0.14, p[1] - 0.12, p[2] + nz * 0.14], k === 3 ? [0.14, 0.34, 0.14] : [0.17, 0.22, 0.17], [k === 3 ? Math.PI : 0, 0, 0], FLAME_GLOW);
+        }
+      }
+    }
   }
 
   // ───────────── 平台外緣的圍欄：第一、二層是木樁繩欄，第四層是黑曜石尖刺牆 ─────────────
@@ -378,18 +496,64 @@ export function addCliffsAndIslets(ctx) {
     },
   ];
 
+
+  // 第二批小島建物：每層一種
+  const ISLET_EXTRA = [
+    // 第一層：小木屋（斜頂）、煙囪、籬笆
+    (x, y, z, R) => {
+      const hx = x - R * 0.2;
+      const hz = z + R * 0.35;
+      add(BOX, 0xc8a070, [hx, y + 0.6, hz], [1.5, 1.2, 1.3]);
+      add(SPIRE, 0xb0503a, [hx, y + 1.7, hz], [1.35, 1.0, 1.2], [0, 0.78, 0]);
+      add(BOX, 0x6a4a3a, [hx + 0.5, y + 1.8, hz - 0.2], [0.25, 0.7, 0.25]);
+      add(BOX, 0xffc060, [hx, y + 0.65, hz + 0.66], [0.3, 0.3, 0.05], [0, 0, 0], FLAME_GLOW);
+      for (let n = 0; n < 5; n += 1) add(TRUNK, 0x8a6a4a, [x + R * 0.55 + (n - 2) * 0.3 * 0, y + 0.35, z - R * 0.4 + n * 0.45], [0.06, 0.7, 0.06]);
+    },
+    // 第二層：水井、長椅、木桶
+    (x, y, z, R) => {
+      add(CYL, 0x9a8a78, [x - R * 0.35, y + 0.35, z + R * 0.3], [0.55, 0.7, 0.55]);
+      add(CYL, 0x1a4a6a, [x - R * 0.35, y + 0.72, z + R * 0.3], [0.38, 0.02, 0.38]);
+      add(BOX, 0x6a4a32, [x - R * 0.35 - 0.5, y + 1.0, z + R * 0.3], [0.08, 1.2, 0.08]);
+      add(BOX, 0x6a4a32, [x - R * 0.35 + 0.5, y + 1.0, z + R * 0.3], [0.08, 1.2, 0.08]);
+      add(BOX, 0xb0503a, [x - R * 0.35, y + 1.65, z + R * 0.3], [1.4, 0.12, 0.7], [0, 0, 0.1]);
+      add(BOX, 0x8a5a3a, [x + R * 0.3, y + 0.28, z - R * 0.35], [1.2, 0.1, 0.4]);
+      add(CYL, 0x7a4a2a, [x + R * 0.5, y + 0.3, z + R * 0.2], [0.28, 0.6, 0.28]);
+    },
+    // 第三層：半塌的小拱門加火盆、符文方尖碑
+    (x, y, z, R) => {
+      add(BOX, 0x7a6785, [x + R * 0.3 - 0.8, y + 1.1, z - R * 0.35], [0.5, 2.2, 0.5]);
+      add(BOX, 0x7a6785, [x + R * 0.3 + 0.8, y + 0.7, z - R * 0.35], [0.5, 1.4, 0.5]);
+      add(BOX, 0x84708f, [x + R * 0.3 - 0.4, y + 2.35, z - R * 0.35], [1.4, 0.3, 0.5], [0, 0, 0.12]);
+      add(SPIRE, 0x5a4a68, [x - R * 0.4, y + 1.1, z - R * 0.2], [0.45, 2.2, 0.45]);
+      add(BOX, 0x7ff0ff, [x - R * 0.4, y + 1.4, z - R * 0.2 + 0.2], [0.07, 0.7, 0.04], [0, 0, 0], RUNE_GLOW);
+      add(BOX, 0x4a3d58, [x + R * 0.1, y + 0.3, z + R * 0.5], [0.5, 0.6, 0.5]);
+      add(SPIRE, 0xffb040, [x + R * 0.1, y + 0.85, z + R * 0.5], [0.3, 0.6, 0.3], [0, 0, 0], FLAME_GLOW);
+    },
+    // 第四層：迷你魔塔——黑塔身、橘色尖頂、洋紅環
+    (x, y, z, R) => {
+      const tx = x + R * 0.25;
+      const tz = z - R * 0.25;
+      add(BOX, 0x241a32, [tx, y + 1.2, tz], [0.9, 2.4, 0.9]);
+      add(SPIRE, 0xff6a1a, [tx, y + 3.0, tz], [0.9, 1.2, 0.9], [0, 0.78, 0], FLAME_GLOW);
+      add(BOX, 0xff2d9a, [tx, y + 1.0, tz], [1.0, 0.07, 1.0], [0, 0, 0], ARCANE_GLOW);
+      add(BOX, 0xff2d9a, [tx, y + 1.9, tz], [1.0, 0.07, 1.0], [0, 0.4, 0], ARCANE_GLOW);
+      add(BOX, 0x120c18, [tx, y + 0.5, tz + 0.46], [0.3, 0.7, 0.05]);
+      for (let n = 0; n < 3; n += 1) add(SPIRE, 0x1c1426, [x - R * 0.5 + n * 0.35, y + 0.6, z + R * 0.3], [0.15, 1.2 - n * 0.2, 0.15], [0.1 * n, 0, 0]);
+    },
+  ];
+
   for (let k = 0; k < 4; k += 1) {
     const { x: cx, y: cy, z: cz } = zones[k].center;
     const R = zones[k].radius;
     let made = 0;
-    for (let attempt = 0; attempt < 80 && made < 3; attempt += 1) {
+    for (let attempt = 0; attempt < 300 && made < 5; attempt += 1) {
       const side = made % 2 ? 1 : -1;
-      const x = cx + side * (R + 7 + random() * 9);
-      const z = cz + (random() - 0.5) * 18;
+      const x = cx + side * (R + 6 + random() * 14);
+      const z = cz + (random() - 0.5) * 30;
       const y = cy + (random() - 0.4) * 5;
-      const r = 3 + random() * 1.8;
-      if (Math.abs(x) > 40) continue;
-      if (placed.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 4 && Math.abs(o.y - y) < 14)) continue;
+      const r = 2 + random() * 2.8;
+      if (Math.abs(x) > 46) continue;
+      if (placed.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 3 && Math.abs(o.y - y) < 10)) continue;
       // 小島周圍一圈都不能壓到任何平台或斜坡
       let clear = true;
       for (let a = 0; a < 12 && clear; a += 1) {
@@ -438,9 +602,19 @@ export function addCliffsAndIslets(ctx) {
       // 旗
       add(BOX, 0x4a3a2e, [x - r * 0.4, y + 1.6, z - r * 0.4], [0.08, 2.6, 0.08]);
       add(BANNER, pickOne([0x6a3a8c, 0x2f7f86, 0x8c3a58, 0xc0504a]), [x - r * 0.4 + 0.3, y + 2.7, z - r * 0.4], [0.7, 1.1, 1], [0, Math.PI / 2, Math.PI], flag);
+      // 第二批：每座小島再加一組小建物、環繞的小浮石和垂下的發光點
+      ISLET_EXTRA[k](x, y + 0.3, z, r);
+      for (let n = 0; n < 3; n += 1) {
+        const a = r2() * 6.28;
+        const d = r + 1.2 + r2() * 1.6;
+        const s = 0.3 + r2() * 0.5;
+        add(STONE, mix(SIDE_STONE[k][0], 0x000000, 0.1), [x + Math.cos(a) * d, y + (r2() - 0.5) * 2.5, z + Math.sin(a) * d], [s, s * 0.8, s], [r2() * 3, r2() * 6, 0]);
+        if (r2() < 0.5) add(STONE, soil, [x + Math.cos(a) * d, y + s * 0.5 + (r2() - 0.5) * 0.0, z + Math.sin(a) * d], [s * 0.7, 0.12, s * 0.7]);
+      }
     }
   }
   addTierDetails(ctx, { add, pickOne, random, mix });
+  addMoreGround(ctx, { add, mix });
 }
 
 // ───────────── 第三、四層地面的更多細節（都不擋路、沒有碰撞）─────────────
@@ -528,6 +702,141 @@ function addTierDetails(ctx, { add, pickOne, random, mix }) {
   scatter(3, 22, 0.2, (x, y, z) => {
     const h = 0.2 + random() * 0.35;
     add(SPIRE, pickOne([0xff2d9a, 0xb0207a, 0x7a2cff]), [x, y + h / 2, z], [0.07, h, 0.07], [(random() - 0.5) * 0.5, 0, (random() - 0.5) * 0.5], ARCANE_GLOW);
+  });
+  void mix;
+}
+
+// ───────────── 所有層地面的更多細節 + 第三層加碼 ─────────────
+function addMoreGround(ctx, { add, mix }) {
+  const { allowed, zones, groundHeight, geo: { BOX, STONE, SPIRE, TRUNK } } = ctx;
+  const random = makeRng(97531);
+  const pickOne = (list) => list[Math.floor(random() * list.length)];
+  const sway = createSway(BLADE, { amp: 0.09, speed: 2.1, gradient: [[0.6, 0.66, 0.5], [1.18, 1.14, 0.8]], leaf: true });
+  const scatter = (tier, count, pad, make) => {
+    const { x: cx, z: cz } = zones[tier].center;
+    const R = zones[tier].radius;
+    let made = 0;
+    for (let attempt = 0; attempt < count * 14 && made < count; attempt += 1) {
+      const a = random() * 6.28;
+      const r = R * Math.sqrt(random());
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      if (!allowed(tier, x, z, { pad })) continue;
+      made += 1;
+      make(x, groundHeight(x, z), z);
+    }
+  };
+  // ── 第一層：紅蘑菇、踏腳石、倒木、花圈、長草、野莓叢 ──
+  scatter(0, 26, 0.1, (x, y, z) => {
+    const h = 0.12 + random() * 0.18;
+    add(TRUNK, 0xf2ead8, [x, y + h / 2, z], [0.04, h, 0.04]);
+    add(STONE, 0xd8402a, [x, y + h + 0.02, z], [0.14, 0.08, 0.14]);
+    add(STONE, 0xffffff, [x + 0.04, y + h + 0.07, z], [0.03, 0.02, 0.03]);
+  });
+  scatter(0, 16, 0.2, (x, y, z) => {
+    add(CYL, pickOne([0x9a9a8a, 0x8a8a7a, 0xaaa898]), [x, y + 0.03, z], [0.3 + random() * 0.15, 0.06, 0.3 + random() * 0.15]);
+  });
+  scatter(0, 4, 0.8, (x, y, z) => {
+    const yaw = random() * 6.28;
+    add(TRUNK, 0x6a4a32, [x, y + 0.2, z], [0.2, 1.8, 0.2], [0, yaw, Math.PI / 2]);
+    add(STONE, 0x4f8c3a, [x, y + 0.34, z], [0.5, 0.15, 0.3], [0, yaw, 0]);
+  });
+  scatter(0, 8, 0.4, (x, y, z) => {
+    const c = pickOne([0xffd23c, 0xff8ab0, 0xffffff, 0xb48cff]);
+    for (let n = 0; n < 7; n += 1) add(STONE, c, [x + Math.cos(n * 0.9) * 0.4, y + 0.1, z + Math.sin(n * 0.9) * 0.4], [0.1, 0.08, 0.1]);
+    add(STONE, 0xffe27a, [x, y + 0.1, z], [0.12, 0.09, 0.12]);
+  });
+  scatter(0, 20, 0.2, (x, y, z) => {
+    add(BLADE, pickOne([0x5c9a2b, 0x78b53a, 0x93c944]), [x, y, z], [0.12, 0.45 + random() * 0.4, 0.3], [0, random() * 6, 0], sway);
+  });
+  scatter(0, 6, 0.4, (x, y, z) => {
+    add(STONE, 0x3f7a2a, [x, y + 0.22, z], [0.4, 0.3, 0.4], [0, random() * 6, 0]);
+    for (let n = 0; n < 5; n += 1) add(STONE, 0xc02a3a, [x + (random() - 0.5) * 0.5, y + 0.3 + random() * 0.15, z + (random() - 0.5) * 0.5], [0.06, 0.06, 0.06]);
+  });
+  // ── 第二層：橘子籃、樹墩、橘色蘑菇、乾草堆、小燈柱 ──
+  scatter(1, 8, 0.4, (x, y, z) => {
+    add(BOX, 0x8a5a3a, [x, y + 0.14, z], [0.5, 0.28, 0.4], [0, random() * 6, 0]);
+    for (let n = 0; n < 5; n += 1) add(STONE, 0xff7a12, [x + (random() - 0.5) * 0.3, y + 0.3, z + (random() - 0.5) * 0.25], [0.11, 0.1, 0.11]);
+  });
+  scatter(1, 6, 0.5, (x, y, z) => {
+    const r = 0.22 + random() * 0.15;
+    add(TRUNK, 0x6a4a32, [x, y + 0.14, z], [r, 0.28, r]);
+    add(CYL, 0xc89a6a, [x, y + 0.29, z], [r * 0.95, 0.03, r * 0.95]);
+  });
+  scatter(1, 24, 0.1, (x, y, z) => {
+    const h = 0.1 + random() * 0.2;
+    add(TRUNK, 0xf2e0c8, [x, y + h / 2, z], [0.04, h, 0.04]);
+    add(STONE, pickOne([0xff8a2a, 0xe8760f, 0xffb347]), [x, y + h + 0.02, z], [0.15, 0.08, 0.15]);
+  });
+  scatter(1, 4, 0.6, (x, y, z) => {
+    add(STONE, 0xe0c060, [x, y + 0.3, z], [0.7, 0.6, 0.6], [0, random() * 6, 0]);
+    add(BOX, 0x6a4a32, [x + 0.1, y + 0.6, z], [0.04, 0.9, 0.04], [0, 0, 0.3]);
+  });
+  scatter(1, 6, 0.4, (x, y, z) => {
+    add(BOX, 0x6a4a32, [x, y + 0.5, z], [0.07, 1.0, 0.07]);
+    add(BOX, 0xffc060, [x, y + 1.08, z], [0.17, 0.22, 0.17], [0, 0, 0], FLAME_GLOW);
+  });
+  scatter(1, 20, 0.15, (x, y, z) => {
+    add(BLADE, pickOne([0xb0a840, 0x8a9a3a, 0xc9b44a]), [x, y, z], [0.1, 0.4 + random() * 0.4, 0.3], [0, random() * 6, 0], sway);
+  });
+  // ── 第三層加碼：斷像、燭台群、符文沙圈、鎖鏈、傾倒的石棺、地裂 ──
+  scatter(2, 6, 0.6, (x, y, z) => {
+    add(BOX, 0x7a6785, [x, y + 0.2, z], [0.7, 0.4, 0.7]);
+    add(BOX, 0x84708f, [x, y + 0.6, z], [0.4, 0.5, 0.3], [0.2, random() * 6, 0.1]);
+    add(STONE, 0x8a7a98, [x + 0.3, y + 0.15, z + 0.3], [0.22, 0.2, 0.2], [random(), random() * 6, 0]);
+  });
+  scatter(2, 9, 0.4, (x, y, z) => {
+    for (let n = 0; n < 4; n += 1) {
+      const px = x + (random() - 0.5) * 0.6;
+      const pz = z + (random() - 0.5) * 0.6;
+      const h = 0.1 + random() * 0.2;
+      add(CYL, 0xe8dcc0, [px, y + h / 2, pz], [0.05, h, 0.05]);
+      add(STONE, 0xffc060, [px, y + h + 0.05, pz], [0.04, 0.07, 0.04], [0, 0, 0], FLAME_GLOW);
+    }
+  });
+  scatter(2, 6, 0.8, (x, y, z) => {
+    const r = 0.7 + random() * 0.4;
+    add(CYL, 0x3a2f48, [x, y + 0.02, z], [r, 0.03, r]);
+    add(CYL, 0x7ff0ff, [x, y + 0.045, z], [r * 0.92, 0.01, r * 0.92], [0, 0, 0], RUNE_GLOW);
+    add(CYL, 0x3a2f48, [x, y + 0.06, z], [r * 0.84, 0.02, r * 0.84]);
+    add(BOX, 0xc59bff, [x, y + 0.075, z], [r * 1.4, 0.01, 0.05], [0, random() * 3, 0], RUNE_GLOW);
+  });
+  scatter(2, 5, 0.5, (x, y, z) => {
+    const yaw = random() * 6.28;
+    add(BOX, 0x6a5a7a, [x, y + 0.2, z], [1.4, 0.4, 0.6], [0, yaw, 0.05]);
+    add(BOX, 0x84708f, [x + Math.cos(yaw) * 0.9, y + 0.3, z - Math.sin(yaw) * 0.9], [0.7, 0.1, 0.55], [0.2, yaw + 0.4, 0.3]);
+  });
+  scatter(2, 10, 0.2, (x, y, z) => {
+    const yaw = random() * 6.28;
+    add(BOX, 0x0d0a14, [x, y + 0.012, z], [0.07, 0.02, 0.8 + random() * 1.0], [0, yaw, 0]);
+    add(BOX, 0x7ff0ff, [x, y + 0.025, z], [0.025, 0.01, 0.5], [0, yaw, 0], RUNE_GLOW);
+  });
+  scatter(2, 8, 0.3, (x, y, z) => {
+    const yaw = random() * 6.28;
+    for (let n = 0; n < 5; n += 1) add(STONE, 0x6a6a74, [x + Math.cos(yaw) * n * 0.18, y + 0.04, z - Math.sin(yaw) * n * 0.18], [0.1, 0.04, 0.07], [0, yaw + n, 0]);
+  });
+  scatter(2, 8, 0.3, (x, y, z) => {
+    add(BOX, 0x9a9aa8, [x, y + 0.03, z], [0.5, 0.05, 0.32], [0, random() * 6, 0.05]);
+    add(BOX, 0x3a2f48, [x + 0.12, y + 0.06, z], [0.03, 0.03, 0.3], [0, random() * 6, 0]);
+  });
+  // ── 第四層加碼：斷旗杆、碎盔甲、焦黑樹根、發光地縫 ──
+  scatter(3, 8, 0.4, (x, y, z) => {
+    const yaw = random() * 6.28;
+    add(BOX, 0x3a3046, [x, y + 0.05, z], [0.06, 0.06, 1.2], [0.1, yaw, 0]);
+    add(BOX, 0x8c1a3a, [x, y + 0.04, z], [0.5, 0.02, 0.4], [0, yaw + 0.3, 0]);
+  });
+  scatter(3, 8, 0.3, (x, y, z) => {
+    add(STONE, 0x6a6a78, [x, y + 0.12, z], [0.22, 0.16, 0.22], [0.3, random() * 6, 0.2]);
+    add(BOX, 0xff5a1a, [x, y + 0.2, z + 0.08], [0.12, 0.02, 0.03], [0, 0, 0], LAVA_GLOW);
+  });
+  scatter(3, 8, 0.3, (x, y, z) => {
+    const yaw = random() * 6.28;
+    for (let n = 0; n < 4; n += 1) add(SPIRE, 0x1a1222, [x + Math.cos(yaw + n) * 0.2, y + 0.15, z + Math.sin(yaw + n) * 0.2], [0.07, 0.5 + random() * 0.3, 0.07], [Math.cos(yaw + n) * 0.9, 0, Math.sin(yaw + n) * 0.9]);
+  });
+  scatter(3, 10, 0.2, (x, y, z) => {
+    const yaw = random() * 6.28;
+    add(BOX, 0xff5a1a, [x, y + 0.015, z], [0.05, 0.015, 0.9 + random() * 0.8], [0, yaw, 0], LAVA_GLOW);
+    add(BOX, 0xffc060, [x, y + 0.025, z], [0.02, 0.01, 0.5], [0, yaw, 0], LAVA_GLOW);
   });
   void mix;
 }
