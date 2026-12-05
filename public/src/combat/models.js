@@ -148,5 +148,11 @@ export async function createMonsterModel(type) {
       return currentKey;
     },
     duration: (key) => (actions[key] ? actions[key].getClip().duration : 0),
+    // 目前動作播到哪裡（0～1）
+    progress: () => (current ? Math.min(1, current.time / current.getClip().duration) : 1),
+    // 改變目前動作的播放速度（擊殺慢動作用）
+    setSpeed(scale) {
+      if (current) current.setEffectiveTimeScale(scale);
+    },
   };
 }
