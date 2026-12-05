@@ -7,26 +7,34 @@ import { initFx, updateFx, burst, ring, shake, hitstop, elementColor } from './f
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
+import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
 const MONSTER_DEFS = [
   {
-    type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0, pos: [7, -5],
+    type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0,
     hint: '骨頭怕被敲碎，刀劍砍不太動',
     speed: 2.0, attackRange: 1.6, windup: 0.45, damage: 8, cooldown: 1.3, impactAt: 0.45,
   },
   {
-    type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0, pos: [-8, -7],
+    type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0,
     hint: '飛得很高，敲不太到，要用射的',
     speed: 2.4, attackRange: 1.7, windup: 0.5, damage: 7, cooldown: 1.6, impactAt: 0.5,
   },
   {
-    type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4, pos: [0, -14],
+    type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4,
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
 ];
+
+const ZONE_ROSTERS = {
+  tier1: ['skeleton', 'skeleton'],
+  tier2: ['flyer', 'flyer', 'skeleton'],
+  tier3: ['ghost', 'ghost', 'flyer'],
+  tier4: ['boss'],
+};
 
 const MELEE_RANGE = 2.6; // 近戰打得到的距離
 const MELEE_HALF_ANGLE = (70 * Math.PI) / 180; // 近戰的左右範圍
@@ -50,14 +58,16 @@ const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
-const WIN_DELAY = 3.6; // 要等擊殺特效（定格、慢動作、化成光點）播完 // 最後一隻倒下後，過多久顯示勝利畫面（秒）
 const LOSE_DELAY = 1.8;
 
 let game;
 let root;
 let outcome = ''; // '' | 'won' | 'lost'：勝負一決定就不再改
 let endScreen = null;
-const stats = { startAt: 0, broken: 0, weakHits: 0, resistStreak: 0 };
+let pendingWin = null;
+const stats = { startAt: 0, broken: 0, killed: 0, weakHits: 0, resistStreak: 0 };
+const spawnedZones = new Set();
+let startTier = 1;
 const tmp = new THREE.Vector3();
 
 export async function init(g) {
@@ -67,14 +77,24 @@ export async function init(g) {
   initFx(game);
   initKillcam(game, root);
   initProjectiles(game, hitMonster);
+  game.monsters = [];
+  startTier = Number(game.player.zone.id.slice(4));
+  // 模型可以預先下載，實際怪物必須等甲發出第一次進層事件才建立。
   await preloadModels([...new Set(MONSTER_DEFS.map((d) => d.type))]);
-  game.monsters = await Promise.all(MONSTER_DEFS.map(createMonster));
+  game.events.on('zone:entered', ({ zone }) => {
+    spawnZone(zone).catch((error) => {
+      console.error(`[combat] ${zone.id} 生怪失敗：`, error);
+      showTip('怪物載入失敗，請重新整理頁面。', 10);
+    });
+  });
   game.events.on('player:attack', onPlayerAttack);
   game.events.on('player:died', () => decideOutcome('lost'));
+  game.events.on('game:won', () => decideOutcome('won', false));
+  game.events.on('game:lost', () => decideOutcome('lost', false));
   game.events.on('weapon:broken', () => {
     stats.broken += 1;
   });
-  stats.startAt = performance.now();
+  stats.startAt = game.time;
   showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
 }
 
@@ -92,38 +112,64 @@ export function update(dt) {
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
+  // 等真正化成光點，暫停鍛造或切分頁也不會讓圖鑑搶在擊殺特效之前。
+  if (pendingWin && game.monsters.filter((m) => m.type === 'boss').every((m) => m.gone)) {
+    const { seconds } = pendingWin;
+    pendingWin = null;
+    game.events.emit('game:won', {});
+    finishOutcome('won', seconds);
+  }
   // 結束畫面出現後，R 鍵重來（R 是保留給乙的按鍵）
   if (endScreen && game.input.pressed('KeyR')) restart();
 }
 
 // ---------- 怪物 ----------
-async function createMonster(def, i) {
+async function spawnZone(zone) {
+  if (outcome || spawnedZones.has(zone.id) || Number(zone.id.slice(4)) < startTier) return;
+  const roster = ZONE_ROSTERS[zone.id];
+  if (!roster) throw new Error(`沒有 ${zone.id} 的怪物配置`);
+  spawnedZones.add(zone.id);
+  // 魔王選最靠近平台中央的出生點，六公尺寬的身體才不會壓在崖邊。
+  const spawns = zone.id === 'tier4'
+    ? [...zone.spawns].sort((a, b) => Math.hypot(a.x - zone.center.x, a.z - zone.center.z)
+      - Math.hypot(b.x - zone.center.x, b.z - zone.center.z))
+    : zone.spawns;
+  const monsters = await Promise.all(roster.map((type, i) => createMonster(
+    type === 'boss' ? BOSS_DEF : MONSTER_DEFS.find((def) => def.type === type), zone, spawns[i], i,
+  )));
+  game.monsters.push(...monsters);
+}
+
+async function createMonster(def, zone, spawn, i) {
   const object3D = new THREE.Group();
-  const model = await createMonsterModel(def.type);
+  const model = def.type === 'boss' ? createBossModel() : await createMonsterModel(def.type);
   // 飛行怪的模型往上抬，object3D 本身留在地面（monster.position 是地面上的投影點）
   const body = new THREE.Group();
   body.position.y = def.hover;
   body.add(model.root);
   object3D.add(body);
-  object3D.position.set(def.pos[0], 0, def.pos[1]);
-  object3D.rotation.y = Math.random() * Math.PI * 2;
+  object3D.position.set(spawn.x, zone.center.y, spawn.z);
+  object3D.rotation.y = def.type === 'boss'
+    ? Math.atan2(game.player.position.x - spawn.x, game.player.position.z - spawn.z)
+    : Math.random() * Math.PI * 2;
   game.scene.add(object3D);
 
-  const size = MODEL_DEFS[def.type].targetHeight;
+  const size = def.targetHeight || MODEL_DEFS[def.type].targetHeight;
   const m = {
     // ----- 對外介面（docs/CONTRACT.md）-----
-    id: `m${i}`,
+    id: `${zone.id}-${def.type}-${i}`,
     type: def.type,
     name: def.name,
     object3D,
     position: object3D.position, // 腳底的位置（飛行怪也是地面上的投影點）
-    radius: 0.8,
+    radius: def.radius || 0.8,
     height: size + def.hover, // 頭頂大約多高（名牌、鎖定鏡頭用）
     hp: def.hp,
     maxHp: def.hp,
     weak: def.weak,
     resist: def.resist,
     alive: true,
+    zone,
     // ----- 乙內部使用 -----
     def,
     hint: def.hint,
@@ -167,8 +213,29 @@ function angleTo(m, dx, dz) {
   return Math.acos(Math.min(1, Math.max(-1, dot)));
 }
 
+// 主角跳起或站在接往下一層的坡道時，不能只靠水平距離判定命中。
+function playerInHeight(m) {
+  const feet = game.player.position.y;
+  return feet < m.position.y + m.height && feet + 1.7 > m.position.y + m.body.position.y;
+}
+
 function updateMonster(m, dt) {
   const p = game.player;
+  m.position.y = m.zone.center.y;
+  if (m.type === 'boss') {
+    if (!outcome) updateBoss(m, dt, game);
+    return;
+  }
+  // 離開這一層就取消前搖和俯衝，回出生點待機，不能隔層傷害主角。
+  if (!p.alive || p.zone !== m.zone || outcome) {
+    setState(m, 'return');
+    m.swoop = null;
+    if (m.type === 'flyer') updateAltitude(m, dt);
+    const moved = moveToward(m, m.home.x, m.home.z, m.def.speed, dt, 0.3);
+    m.model.play(moved ? 'move' : 'idle');
+    if (!moved) setState(m, 'idle');
+    return;
+  }
   m.cooldown = Math.max(0, m.cooldown - dt);
   m.timer -= dt;
 
@@ -194,7 +261,7 @@ function updateMonster(m, dt) {
       // 前搖：動作已經在播，時間到才判定。主角這時已經走開就打不到。
       if (m.timer <= 0) {
         const reach = m.def.attackRange + p.radius;
-        if (p.alive && dist <= reach && angleTo(m, dx, dz) <= MONSTER_HIT_HALF_ANGLE) {
+        if (p.alive && playerInHeight(m) && dist <= reach && angleTo(m, dx, dz) <= MONSTER_HIT_HALF_ANGLE) {
           p.takeDamage(m.def.damage);
         }
         setState(m, 'recover', m.recoverTime);
@@ -273,6 +340,7 @@ function moveToward(m, tx, tz, speed, dt, stopDist) {
     let ax = 0;
     let az = 0;
     for (const o of game.world.obstacles) {
+      if (Math.abs(game.world.groundHeight(o.x, o.z) - m.zone.center.y) > 1) continue;
       const ox = m.position.x - o.x;
       const oz = m.position.z - o.z;
       const od = Math.hypot(ox, oz);
@@ -309,6 +377,7 @@ function moveToward(m, tx, tz, speed, dt, stopDist) {
 function keepInBounds(m) {
   if (m.type !== 'ghost') {
     for (const o of game.world.obstacles) {
+      if (Math.abs(game.world.groundHeight(o.x, o.z) - m.zone.center.y) > 1) continue;
       const ox = m.position.x - o.x;
       const oz = m.position.z - o.z;
       const od = Math.hypot(ox, oz);
@@ -319,12 +388,15 @@ function keepInBounds(m) {
       }
     }
   }
-  const limit = game.world.radius - m.radius;
-  const r = Math.hypot(m.position.x, m.position.z);
+  const { center, radius: limit } = m.zone;
+  const dx = m.position.x - center.x;
+  const dz = m.position.z - center.z;
+  const r = Math.hypot(dx, dz);
   if (r > limit) {
-    m.position.x *= limit / r;
-    m.position.z *= limit / r;
+    m.position.x = center.x + dx * limit / r;
+    m.position.z = center.z + dz * limit / r;
   }
+  m.position.y = center.y;
 }
 
 // 怪物之間不要疊在一起，也不要擠進主角身體裡
@@ -334,6 +406,7 @@ function separateMonsters() {
     for (let j = i + 1; j < list.length; j += 1) {
       const a = list[i];
       const b = list[j];
+      if (a.zone !== b.zone) continue;
       const dx = b.position.x - a.position.x;
       const dz = b.position.z - a.position.z;
       const d = Math.hypot(dx, dz);
@@ -350,6 +423,22 @@ function separateMonsters() {
   }
   const p = game.player;
   for (const m of list) {
+    keepInBounds(m);
+    if (m.zone !== p.zone) continue;
+    if (m.type === 'boss') {
+      // 魔王留在原地，把主角推出熔渣本體，避免躲在震波起點內不用跳。
+      const dx = p.position.x - m.position.x;
+      const dz = p.position.z - m.position.z;
+      const distance = Math.hypot(dx, dz);
+      const min = m.radius + p.radius;
+      if (distance < min && p.position.y < m.position.y + m.height && p.position.y + 1.7 > m.position.y) {
+        const nx = distance > 0.0001 ? dx / distance : -p.facing.x;
+        const nz = distance > 0.0001 ? dz / distance : -p.facing.z;
+        p.position.x = m.position.x + nx * min;
+        p.position.z = m.position.z + nz * min;
+      }
+      continue;
+    }
     // 飛在高處的飛蟲在主角頭上，不用推開
     if (m.type === 'flyer' && m.body.position.y > FLYER_MELEE_MAX_Y) continue;
     const dx = m.position.x - p.position.x;
@@ -428,7 +517,7 @@ function updateSwoop(m, dt) {
   // 衝到底才判定
   const p = game.player;
   const dist = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
-  if (p.alive && dist <= m.def.attackRange + p.radius) p.takeDamage(m.def.damage);
+  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius) p.takeDamage(m.def.damage);
   m.model.play('attack', { restart: true });
   setState(m, 'grounded', GROUNDED_TIME);
 }
@@ -451,6 +540,8 @@ function reactToHit(m, multiplier) {
     return;
   }
   m.flash = { t: FLASH_TIME, color: new THREE.Color(multiplier > 1 ? 0xffd23f : 0xffffff) };
+  // 魔王攻擊不被硬直中斷，預告出現後必須有一致、可預測的落招時間。
+  if (m.type === 'boss') return;
   const attacking = ['windup', 'recover', 'swoop'].includes(m.state);
   // 攻擊中只有打中弱點才會被打斷，普通命中硬吃
   if (attacking && multiplier <= 1) return;
@@ -499,7 +590,9 @@ function killMonster(m, weapon) {
   m.state = 'dead';
   m.model.play('die', { restart: true });
   m.label.el.remove();
-  const isLast = game.monsters.every((x) => !x.alive);
+  const isLast = m.type === 'boss';
+  if (isLast) clearBossAttack(m);
+  stats.killed += 1;
   playKill(m, weapon, isLast); // 定格、慢動作特寫、倒地、化成光點（killcam.js）
   game.events.emit('monster:died', { monster: m });
   if (isLast) decideOutcome('won');
@@ -516,13 +609,14 @@ function updateCorpse(m, dt) {
 // ---------- 主角攻擊 ----------
 // 近戰：揮到的那一刻判定範圍內的怪。遠程：發射飛行物，碰到才算（projectiles.js）。
 function onPlayerAttack({ weapon, origin, facing }) {
+  if (outcome || !game.player.alive) return;
   if (!MELEE_STYLES.includes(weapon.attackStyle)) {
     fire(weapon, origin, facing);
     return;
   }
   const inReach = [];
   for (const m of game.monsters) {
-    if (!m.alive) continue;
+    if (!m.alive || m.zone !== game.player.zone) continue;
     const dx = m.position.x - origin.x;
     const dz = m.position.z - origin.z;
     const dist = Math.hypot(dx, dz);
@@ -530,10 +624,11 @@ function onPlayerAttack({ weapon, origin, facing }) {
     // 夾角：怪物的方向和主角面向的方向差多少
     const angle = dist < 0.001 ? 0 : Math.acos(Math.min(1, Math.max(-1, (dx * facing.x + dz * facing.z) / dist)));
     if (angle > MELEE_HALF_ANGLE) continue;
-    if (m.type === 'flyer' && m.body.position.y > FLYER_MELEE_MAX_Y) {
+    if (m.type === 'flyer' && m.position.y + m.body.position.y - origin.y > FLYER_MELEE_MAX_Y) {
       showText(m, '太高了！打不到', 'c-miss');
       continue;
     }
+    if (origin.y > m.position.y + m.height || origin.y + 2 < m.position.y + m.body.position.y) continue;
     inReach.push({ m, dist });
   }
   // 近戰打到範圍內的每一隻
@@ -545,13 +640,16 @@ function onPlayerAttack({ weapon, origin, facing }) {
 
 // 打中一隻怪。point：打到的位置（沒有就用怪物身體中間），dir：攻擊的方向（水平）
 function hitMonster(m, weapon, point, dir) {
-  if (!m.alive) return;
-  const at = point || new THREE.Vector3(m.position.x, m.height - m.size * 0.5, m.position.z);
+  if (!m.alive || outcome || m.zone !== game.player.zone) return;
+  const at = point || new THREE.Vector3(m.position.x, m.position.y + m.height - m.size * 0.5, m.position.z);
   const flat = new THREE.Vector3(dir ? dir.x : 0, 0, dir ? dir.z : 1);
   if (flat.lengthSq() < 0.0001) flat.set(0, 0, 1);
   flat.normalize();
-  const { damage, multiplier } = calcDamage(weapon, m);
+  // 一般怪物照共用規則；魔王把所有非弱點方式都視為抵抗，仍沿用相同取整規則。
+  const target = m.type === 'boss' ? { weak: m.weak, resist: weapon.attackStyle } : m;
+  const { damage, multiplier } = calcDamage(weapon, target);
   m.hp = Math.max(0, m.hp - damage);
+  if (m.type === 'boss' && m.hp > 0) syncBossWeakness(m);
   playHitFx(m, weapon, multiplier, at, flat);
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
@@ -585,8 +683,8 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     burst(at, color, { count: 50, speed: 8, up: 2 });
     burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
     ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
-    ring(new THREE.Vector3(m.position.x, 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
-    m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
+    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
     shake(0.55);
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
@@ -597,7 +695,7 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     shake(0.12);
   } else {
     burst(at, color, { count: 24, speed: 5 });
-    m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
+    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
     shake(0.25);
   }
 }
@@ -605,18 +703,18 @@ function playHitFx(m, weapon, multiplier, at, dir) {
 // ---------- 畫面上的資訊 ----------
 // 怪物頭上（名牌）或身上某個高度在螢幕上的位置。y 沒給就是頭頂上方。
 function toScreen(m, y = m.height + 0.6) {
-  tmp.set(m.position.x, y, m.position.z).project(game.camera);
+  tmp.set(m.position.x, m.position.y + y, m.position.z).project(game.camera);
   return { x: (tmp.x * 0.5 + 0.5) * innerWidth, y: (-tmp.y * 0.5 + 0.5) * innerHeight, visible: tmp.z < 1 };
 }
 
 // 名牌：玩家正在看的那隻（鎖定的，或最近的）多顯示一行「為什麼」
 function updateLabels() {
   const p = game.player;
-  let focus = p.lockTarget && p.lockTarget.alive ? p.lockTarget : null;
+  let focus = p.lockTarget?.alive && p.lockTarget.zone === p.zone ? p.lockTarget : null;
   if (!focus) {
     let best = FOCUS_RANGE;
     for (const m of game.monsters) {
-      if (!m.alive) continue;
+      if (!m.alive || m.zone !== p.zone) continue;
       const d = Math.hypot(m.position.x - p.position.x, m.position.z - p.position.z);
       if (d < best) {
         best = d;
@@ -665,22 +763,31 @@ function showDamage(m, damage, multiplier) {
   setTimeout(() => el.remove(), 1100);
 }
 
-// 勝負一決定就發事件，畫面晚一點出現（讓死亡動作播完）
-function decideOutcome(result) {
+// 先固定勝負防止重複結算；魔王的勝利事件等擊殺特效真正播完。
+function decideOutcome(result, announce = true) {
   if (outcome) return;
   outcome = result;
-  const seconds = (performance.now() - stats.startAt) / 1000;
-  if (result === 'won') game.events.emit('game:won', {});
+  const seconds = game.time - stats.startAt;
+  for (const m of game.monsters) if (m.type === 'boss') clearBossAttack(m);
+  if (result === 'won') {
+    if (announce) pendingWin = { seconds };
+    else finishOutcome(result, seconds);
+    return;
+  }
   setTimeout(() => {
-    if (result === 'lost') game.events.emit('game:lost', {});
-    endScreen = showEndScreen({
-      won: result === 'won',
-      seconds,
-      broken: stats.broken,
-      weakHits: stats.weakHits,
-      remaining: game.monsters.filter((m) => m.alive),
-    }, restart);
-  }, (result === 'won' ? WIN_DELAY : LOSE_DELAY) * 1000);
+    if (announce) game.events.emit('game:lost', {});
+    finishOutcome(result, seconds);
+  }, LOSE_DELAY * 1000);
+}
+
+function finishOutcome(result, seconds) {
+  endScreen = showEndScreen({
+    won: result === 'won',
+    seconds,
+    forged: game.inventory?.forged || [],
+    killed: stats.killed,
+    remaining: game.monsters.filter((m) => m.alive),
+  }, restart);
 }
 
 // 重來：主角的復活由甲負責、武器欄由丙負責，目前最穩的做法是重新載入頁面
