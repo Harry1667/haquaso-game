@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { calcDamage, MELEE_STYLES, STYLE_LABEL } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
+import { initFx, updateFx, burst, elementColor } from './fx.js';
+import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
@@ -26,8 +28,6 @@ const MONSTER_DEFS = [
 
 const MELEE_RANGE = 2.6; // 近戰打得到的距離
 const MELEE_HALF_ANGLE = (70 * Math.PI) / 180; // 近戰的左右範圍
-const RANGED_RANGE = 14;
-const RANGED_HALF_ANGLE = (25 * Math.PI) / 180;
 const AGGRO_RANGE = 9; // 主角進到這個距離內，怪物開始追
 const DEAGGRO_RANGE = 14; // 主角跑到這麼遠，怪物就放棄
 const LEASH_RANGE = 15; // 怪物離原位這麼遠，就放棄追、走回去
@@ -52,6 +52,8 @@ const tmp = new THREE.Vector3();
 export async function init(g) {
   game = g;
   root = document.getElementById('hud-combat');
+  initFx(game);
+  initProjectiles(game, hitMonster);
   await preloadModels([...new Set(MONSTER_DEFS.map((d) => d.type))]);
   game.monsters = await Promise.all(MONSTER_DEFS.map(createMonster));
   game.events.on('player:attack', onPlayerAttack);
@@ -67,7 +69,9 @@ export function update(dt) {
     else updateCorpse(m, dt);
   }
   separateMonsters();
+  updateProjectiles(dt);
   for (const m of game.monsters) updateLabel(m);
+  updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
 }
 
 // ---------- 怪物 ----------
@@ -488,35 +492,40 @@ function updateCorpse(m, dt) {
 }
 
 // ---------- 主角攻擊 ----------
+// 近戰：揮到的那一刻判定範圍內的怪。遠程：發射飛行物，碰到才算（projectiles.js）。
 function onPlayerAttack({ weapon, origin, facing }) {
-  const melee = MELEE_STYLES.includes(weapon.attackStyle);
-  const range = melee ? MELEE_RANGE : RANGED_RANGE;
-  const halfAngle = melee ? MELEE_HALF_ANGLE : RANGED_HALF_ANGLE;
+  if (!MELEE_STYLES.includes(weapon.attackStyle)) {
+    fire(weapon, origin, facing);
+    return;
+  }
   const inReach = [];
   for (const m of game.monsters) {
     if (!m.alive) continue;
     const dx = m.position.x - origin.x;
     const dz = m.position.z - origin.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > range + m.radius) continue;
+    if (dist > MELEE_RANGE + m.radius) continue;
     // 夾角：怪物的方向和主角面向的方向差多少
     const angle = dist < 0.001 ? 0 : Math.acos(Math.min(1, Math.max(-1, (dx * facing.x + dz * facing.z) / dist)));
-    if (angle > halfAngle) continue;
-    if (melee && m.type === 'flyer' && m.body.position.y > FLYER_MELEE_MAX_Y) {
+    if (angle > MELEE_HALF_ANGLE) continue;
+    if (m.type === 'flyer' && m.body.position.y > FLYER_MELEE_MAX_Y) {
       showText(m, '太高了！打不到', 'c-miss');
       continue;
     }
     inReach.push({ m, dist });
   }
-  if (!inReach.length) return;
-  // 近戰打到範圍內的每一隻；遠程只打最近的一隻
-  inReach.sort((a, b) => a.dist - b.dist);
-  const targets = melee ? inReach : inReach.slice(0, 1);
-  for (const { m } of targets) hitMonster(m, weapon);
+  // 近戰打到範圍內的每一隻
+  for (const { m } of inReach) {
+    const dir = new THREE.Vector3(m.position.x - origin.x, 0, m.position.z - origin.z).normalize();
+    hitMonster(m, weapon, null, dir);
+  }
 }
 
-function hitMonster(m, weapon) {
+// 打中一隻怪。point：打到的位置（沒有就用怪物身體中間），dir：攻擊的方向
+function hitMonster(m, weapon, point, dir) {
   if (!m.alive) return;
+  const at = point || new THREE.Vector3(m.position.x, m.height - m.size * 0.5, m.position.z);
+  burst(at, elementColor(weapon.element), { count: 22, speed: 5 });
   const { damage, multiplier } = calcDamage(weapon, m);
   m.hp = Math.max(0, m.hp - damage);
   showDamage(m, damage, multiplier);
