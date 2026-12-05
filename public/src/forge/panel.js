@@ -239,7 +239,7 @@ export function createForgePanel(opts) {
     showError('');
     setView('wait');
     try {
-      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim() });
+      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '' });
       // 畫面裡沒有東西：不要浪費一次畫圖，請玩家重來
       if (info.weapon_name === '空氣' || (info.source === '看不出來' && info.attack <= 1)) {
         showError(`鍛造師：「${info.reason || '我沒看到東西，拿近一點再試一次。'}」`);
@@ -252,7 +252,7 @@ export function createForgePanel(opts) {
       let imageUrl;
       let drawFailed = '';
       try {
-        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, ticket: info.ticket, style: 'cel' });
+        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, use: info.use, ticket: info.ticket, style: 'cel' });
         imageUrl = r.image;
       } catch (err) {
         // 畫不出來不影響遊戲：改用攻擊方式的圖示，武器照樣能用
@@ -314,7 +314,9 @@ export function createForgePanel(opts) {
     $('.f-chips').innerHTML =
       `<span class="f-chip">${esc(info.weapon_kind)}</span>` +
       `<span class="f-chip">${esc(info.element)}屬性</span>` +
-      `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>` +
+      (info.use === 'glide' ? '<span class="f-chip f-chipstyle">🪂 滑翔道具：跳起來後按住空白鍵</span>'
+        : info.use === 'bounce' ? '<span class="f-chip f-chipstyle">🌀 彈跳道具：拿著它跳得特別高</span>'
+        : `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>`) +
       `<span class="f-from">原本是：${esc(info.item)}（${esc(info.source)}）</span>`;
     $('.f-pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<i class="${i < info.attack ? 'f-on' : ''}"></i>`).join('');
     $('.f-attack b').textContent = info.attack;

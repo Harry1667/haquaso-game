@@ -85,7 +85,7 @@ game.input.stick                  // { x, y }，虛擬搖桿，各 -1 到 1；x 
 | Tab | 鎖定怪物 | 甲 |
 | Space | 跳；在空中按住＝滑翔（手上拿滑翔道具時） | 甲 |
 | Shift | 翻滾（閃避） | 甲 |
-| 1 到 5 | 換武器 | 丙 |
+| 1 到 6 | 換武器 | 丙 |
 | F | 開關鍛造台 | 丙 |
 | R | 保留給乙 | 乙 |
 
@@ -177,7 +177,7 @@ monster.zone      // 這隻怪屬於哪一層（zone 物件）。怪物只在自
 ## game.inventory 與武器（丙提供）
 
 ```js
-inventory.weapons    // 武器陣列，最多 5 把
+inventory.weapons    // 武器陣列，最多 6 把
 inventory.index      // 目前選的是第幾把
 inventory.current    // 目前的武器。身上沒有武器時是「拳頭」，永遠不會是 null
 inventory.add(weapon)   // 加一把，滿了回傳 false

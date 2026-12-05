@@ -11,6 +11,9 @@ const DEV_WEAPONS = [
   { name: '酸雷爆擊錘', kind: '戰錘', element: '雷', attackStyle: 'smash', attack: 6, skillName: '檸檬落雷', imageUrl: '/assets/weapons/dev-hammer.png', modelUrl: '/assets/weapons/dev-hammer.glb' },
   { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/weapons/dev-sword.glb' },
   { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
+  // 兩個測試道具（沒有圖檔，用符號代替）
+  { name: '乘風滑翔傘', kind: '滑翔傘', element: '風', attackStyle: 'smash', attack: 1, skillName: '御風而行', use: 'glide', item: '雨傘', durability: 8 },
+  { name: '彈力爆發靴', kind: '彈簧靴', element: '鋼', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', item: '彈簧', durability: 8 },
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
@@ -54,6 +57,8 @@ export async function init(g) {
   buildHud(status, devMode);
   game.events.on('player:attack', ({ weapon }) => game.inventory.use(weapon));
   game.events.on('weapon:upgraded', renderBar);
+  // 用了一次滑翔或彈跳道具：扣耐久
+  game.events.on('item:used', ({ weapon }) => game.inventory.use(weapon));
   if (devMode) giveDevWeapons();
   refresh();
 }
@@ -61,6 +66,7 @@ export async function init(g) {
 function giveDevWeapons() {
   for (const data of DEV_WEAPONS) {
     if (game.inventory.weapons.length >= MAX_WEAPONS) break;
+    if (game.inventory.weapons.some((w) => w.name === data.name)) continue;
     game.inventory.add(makeWeapon(data));
   }
 }
@@ -70,10 +76,9 @@ function addForgedWeapon(info, imageUrl) {
   const inv = game.inventory;
   const weapon = makeWeapon({
     name: info.weapon_name, kind: info.weapon_kind, element: info.element, attackStyle: info.attack_style,
-    attack: info.attack, skillName: info.skill_name, imageUrl,
+    attack: info.attack, skillName: info.skill_name, imageUrl, use: info.use, item: info.item,
   });
   weapon.skillDesc = info.skill_desc;
-  weapon.item = info.item; // 原本是什麼東西
   if (inv.weapons.length >= MAX_WEAPONS) {
     const drop = inv.weapons.reduce((a, b) => (b.durability < a.durability ? b : a));
     inv.remove(drop);
@@ -81,6 +86,8 @@ function addForgedWeapon(info, imageUrl) {
   }
   inv.add(weapon);
   inv.select(inv.weapons.indexOf(weapon));
+  if (weapon.use === 'glide') toast('🪂 滑翔道具：拿在手上，跳起來後按住空白鍵就能飄');
+  else if (weapon.use === 'bounce') toast('🌀 彈跳道具：拿在手上跳，會跳得特別高');
   return weapon;
 }
 
@@ -95,7 +102,7 @@ function toast(text) {
 export function update() {
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
-  if (input.pressed('KeyF')) panel.toggle();
+  if (input.pressed('KeyF')) toggleForge();
   else if (input.pressed('Escape')) panel.close();
   if (game.paused) return;
   for (let i = 0; i < MAX_WEAPONS; i += 1) {
@@ -117,7 +124,9 @@ export function makeWeapon(data) {
     durability,
     maxDurability: durability,
     skillName: data.skillName || '',
-    imageUrl: data.imageUrl,
+    use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 彈跳道具
+    item: data.item || '', // 原本是什麼東西
+    imageUrl: data.imageUrl || symbolImage(USE_ICON[data.use] || STYLE_ICON[data.attackStyle]),
     modelUrl: data.modelUrl || '',
     is3D: false, // 立體模型載入完成後變成 true
     modelPending: false, // 立體模型正在後端製作中
@@ -126,6 +135,53 @@ export function makeWeapon(data) {
   nextId += 1;
   weapon.object3D = buildWeaponObject(weapon);
   return weapon;
+}
+
+const USE_ICON = { glide: '🪂', bounce: '🌀' };
+// 沒有武器圖時，用一個符號當圖
+function symbolImage(symbol) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.font = '180px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(symbol || '❓', 128, 140);
+  return c.toDataURL('image/png');
+}
+
+// 鍛造只能在鍛造爐旁邊。回傳主角身邊 3.5 公尺內最近的爐子，沒有就是 null；場景還沒有爐子時回傳 undefined（不限制）
+const FORGE_RANGE = 3.5;
+const NEED_HINT = {
+  smash: '鍛造精靈：「前面的大石頭要用敲的。找個又硬又重的東西來！」',
+  bounce: '鍛造精靈：「這面岩壁太高了。找個有彈性、能彈起來的東西！」',
+  glide: '鍛造精靈：「斷崖跳不過去。找個撐得開、能兜風的東西，例如雨傘！」',
+};
+function nearbyForge() {
+  const forges = game.world?.forges;
+  if (!forges?.length || !game.player) return undefined;
+  const p = game.player.position;
+  let best = null;
+  let bestDist = FORGE_RANGE;
+  for (const f of forges) {
+    const d = Math.hypot(f.x - p.x, f.z - p.z, (f.y ?? 0) - p.y);
+    if (d <= bestDist) {
+      best = f;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+function toggleForge() {
+  const near = nearbyForge();
+  if (!panel.isOpen && near === null) {
+    toast('要到鍛造爐旁邊才能鍛造，找發著橘光的爐子');
+    return;
+  }
+  if (!panel.isOpen && near?.need) toast(NEED_HINT[near.need]);
+  panel.toggle();
 }
 
 // 武器的模型。先放一片貼著武器圖的平面（立刻就有），有立體模型的話載入完成後換上去。
@@ -188,6 +244,7 @@ function normalizeModel(model) {
 function createInventory() {
   const inv = {
     weapons: [],
+    forged: [], // 這一場得到過的全部武器和道具，壞掉的也留著（結算的圖鑑用）
     index: 0,
     get current() {
       return inv.weapons[inv.index] || FIST;
@@ -195,6 +252,7 @@ function createInventory() {
     add(weapon) {
       if (inv.weapons.length >= MAX_WEAPONS) return false;
       inv.weapons.push(weapon);
+      inv.forged.push(weapon);
       game.events.emit('weapon:added', { weapon });
       if (inv.weapons.length === 1) inv.select(0);
       else renderBar();
@@ -251,7 +309,7 @@ function buildHud(status, devMode) {
   bar.addEventListener('click', (e) => {
     const slot = e.target.closest('[data-i]');
     if (slot) game.inventory.select(Number(slot.dataset.i));
-    else if (e.target.closest('.f-forgebtn')) panel.toggle();
+    else if (e.target.closest('.f-forgebtn')) toggleForge();
   });
   root.appendChild(bar);
 
@@ -269,6 +327,7 @@ function buildHud(status, devMode) {
     canForge: status.forge,
     canModel3d: status.model3d,
     onWeapon: addForgedWeapon,
+    getNeed: () => nearbyForge()?.need || '',
     onModel: (weapon, url) => setWeaponModel(weapon, url),
     onPendingChange: renderBar,
     onToggle(open) {
@@ -292,7 +351,7 @@ function renderBar() {
       slot.dataset.i = i;
       slot.innerHTML = `<img alt=""><div class="f-style"></div><div class="f-dur"><div></div></div>`;
       slot.querySelector('img').src = w.imageUrl;
-      slot.querySelector('.f-style').textContent = `${STYLE_ICON[w.attackStyle]} ${w.attack}`;
+      slot.querySelector('.f-style').textContent = w.use === 'weapon' ? `${STYLE_ICON[w.attackStyle]} ${w.attack}` : `${USE_ICON[w.use]} 道具`;
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
       slot.title = `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
       if (w.modelPending) {
