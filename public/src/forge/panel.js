@@ -1,0 +1,460 @@
+// 丙：鍛造台的畫面。玩家用鏡頭拍一樣東西，或在畫布上畫，送給後端的 AI 變成武器。
+// 流程：讀圖（約 5 秒）→ 畫武器圖（約 8 秒）→ 武器進武器欄 → 背景轉成立體模型（約 20 到 30 秒）。
+// 這個檔案只管畫面和呼叫後端；武器物件和武器欄在 index.js。
+import { STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
+
+const PAPER = '#fdfdf8'; // 畫布的紙色
+const COLORS = ['#1d1d1f', '#d63b2f', '#2b62d9', '#2e9e4f', '#f2b705', '#8a5a2b', '#8e44ad', '#9aa3ad'];
+const SEND_SIZE = 640; // 送給 AI 的圖片長邊（像素）。縮小是為了讓 AI 回應快一點
+const COUNTDOWN_STEP_MS = 650;
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function postJson(url, payload) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  let data;
+  try {
+    data = await res.json();
+  } catch (cause) {
+    throw new Error(`伺服器回傳的不是 JSON（${res.status}）`, { cause });
+  }
+  if (!res.ok) throw new Error(data.error || `伺服器錯誤 ${res.status}`);
+  return data;
+}
+
+// 把畫面或圖片縮小，轉成 JPEG
+function toJpegDataUrl(source, w, h) {
+  const scale = Math.min(1, SEND_SIZE / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+// 武器圖畫不出來時的替代圖：攻擊方式的圖示
+function fallbackIcon(style) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.font = '180px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(STYLE_ICON[style] || '❓', 128, 140);
+  return c.toDataURL('image/png');
+}
+
+// opts：
+//   root            放面板的容器（#hud-forge）
+//   canForge        後端有沒有讀圖和畫圖的金鑰
+//   canModel3d      後端有沒有轉立體模型的金鑰
+//   onWeapon(info, imageUrl)   武器圖完成時呼叫，要回傳加進武器欄的武器物件
+//   onModel(weapon, modelUrl)  立體模型完成時呼叫（回傳 Promise）
+//   onToggle(open)  面板開關時呼叫
+//   toast(text)     在遊戲畫面上顯示一行訊息
+//   devRefill       選用。有傳的話面板上會多一顆「補一組測試武器」
+export function createForgePanel(opts) {
+  const el = document.createElement('div');
+  el.className = 'f-panel';
+  el.hidden = true;
+  el.innerHTML = `
+    <div class="f-box">
+      <div class="f-head">
+        <h2>🔨 鍛造台</h2>
+        <button type="button" class="f-sub" data-act="close">回到戰場${isTouch ? '' : '（F）'}</button>
+      </div>
+
+      <div class="f-view" data-view="input">
+        <div class="f-tabs">
+          <button type="button" data-tab="cam" class="f-on">📷 用鏡頭拍</button>
+          <button type="button" data-tab="draw">✏️ 自己畫</button>
+        </div>
+        <div class="f-mode" data-mode="cam">
+          <div class="f-camwrap">
+            <video autoplay playsinline muted></video>
+            <div class="f-count" hidden></div>
+            <div class="f-camoff" hidden></div>
+          </div>
+          <div class="f-row">
+            <button type="button" class="f-main" data-act="shoot">📸 拍照鍛造</button>
+            <button type="button" class="f-sub" data-act="upload">${isTouch ? '用手機相機' : '選照片'}</button>
+            <input type="file" accept="image/*" ${isTouch ? 'capture="environment"' : ''} hidden>
+          </div>
+        </div>
+        <div class="f-mode" data-mode="draw" hidden>
+          <div class="f-drawwrap"><canvas width="800" height="600"></canvas></div>
+          <div class="f-tools">
+            <span class="f-swatches"></span>
+            <button type="button" class="f-tool f-on" data-size="6">細</button>
+            <button type="button" class="f-tool" data-size="16">粗</button>
+            <button type="button" class="f-tool" data-act="eraser">橡皮擦</button>
+            <span class="f-spacer"></span>
+            <button type="button" class="f-tool" data-act="undo">復原</button>
+            <button type="button" class="f-tool" data-act="clear">清除</button>
+          </div>
+          <div class="f-row"><button type="button" class="f-main" data-act="drawforge">🔨 拿這張畫去鍛造</button></div>
+        </div>
+        <label class="f-what">這是什麼？<span>（可不填，AI 認錯時再填）</span>
+          <input type="text" maxlength="20" placeholder="例如：苦無、保溫瓶" autocomplete="off">
+        </label>
+        <p class="f-note">越大、越硬、越特別的東西越強；用畫的要畫得用心，上色、加裝飾會加分。<br>照片只用來生成武器，不會保存。</p>
+        <div class="f-row f-dev" hidden><button type="button" class="f-sub" data-act="refill">補一組測試武器</button></div>
+      </div>
+
+      <div class="f-view f-wait" data-view="wait" hidden><span class="f-anvil">🔨</span>鍛造師正在端詳你的東西……</div>
+
+      <div class="f-view" data-view="card" hidden>
+        <div class="f-transform">
+          <img class="f-shot" alt="你拍的或畫的">
+          <div class="f-arrow">➜</div>
+          <div class="f-weaponbox">
+            <div class="f-forging"></div>
+            <img class="f-wimg" alt="鍛造出來的武器" hidden>
+          </div>
+        </div>
+        <div class="f-wname"></div>
+        <div class="f-chips"></div>
+        <div class="f-attack">攻擊力 <span class="f-pips"></span> <b></b></div>
+        <div class="f-skill"></div>
+        <div class="f-reason"></div>
+        <div class="f-status"></div>
+        <div class="f-row">
+          <button type="button" class="f-main" data-act="close">⚔️ 拿去打！</button>
+          <button type="button" class="f-sub" data-act="again">再造一把</button>
+        </div>
+      </div>
+
+      <div class="f-error"></div>
+    </div>`;
+  opts.root.appendChild(el);
+
+  const $ = (sel) => el.querySelector(sel);
+  const video = $('video');
+  const fileInput = $('input[type=file]');
+  const hintInput = $('.f-what input');
+  const canvas = $('canvas');
+  const ctx = canvas.getContext('2d');
+
+  let busy = false; // 讀圖或畫圖進行中（轉立體模型在背景，不算）
+  let stream = null;
+  let mode = 'cam';
+
+  const showError = (msg) => {
+    $('.f-error').textContent = msg || '';
+  };
+  const setView = (view) => {
+    for (const v of el.querySelectorAll('.f-view')) v.hidden = v.dataset.view !== view;
+  };
+  const setStatus = (text) => {
+    $('.f-status').textContent = text || '';
+  };
+
+  if (opts.devRefill) $('.f-dev').hidden = false;
+  if (!opts.canForge) {
+    showError('這台電腦的伺服器沒有設定 AI 金鑰，拍照和畫圖的鍛造不能用。');
+    for (const b of el.querySelectorAll('[data-act=shoot],[data-act=upload],[data-act=drawforge]')) b.disabled = true;
+  }
+
+  // ---------- 鏡頭 ----------
+  async function startCamera() {
+    if (stream || !opts.canForge) return;
+    const off = $('.f-camoff');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      off.hidden = false;
+      off.textContent = '這個瀏覽器開不了鏡頭（網址要是 https）。可以改用下面的按鈕，或切到「自己畫」。';
+      $('[data-act=shoot]').disabled = true;
+      return;
+    }
+    try {
+      // 手機優先用後鏡頭（拍東西），電腦只有前鏡頭
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    } catch (err) {
+      off.hidden = false;
+      off.textContent = `開不了鏡頭（${err.message}）。可以改用下面的按鈕，或切到「自己畫」。`;
+      $('[data-act=shoot]').disabled = true;
+      return;
+    }
+    // 面板在等鏡頭的時候被關掉了：不要讓鏡頭繼續開著
+    if (el.hidden || mode !== 'cam') {
+      stopCamera();
+      return;
+    }
+    off.hidden = true;
+    $('[data-act=shoot]').disabled = false;
+    video.srcObject = stream;
+    // 前鏡頭像照鏡子，左右翻轉比較直覺；後鏡頭不翻
+    const facing = stream.getVideoTracks()[0]?.getSettings().facingMode;
+    video.classList.toggle('f-mirror', facing !== 'environment');
+  }
+
+  function stopCamera() {
+    if (!stream) return;
+    for (const track of stream.getTracks()) track.stop();
+    stream = null;
+    video.srcObject = null;
+  }
+
+  async function shoot() {
+    if (busy) return;
+    if (!video.videoWidth) {
+      showError('鏡頭還沒準備好，等一下再按。');
+      return;
+    }
+    showError('');
+    // 用前鏡頭時玩家要把東西舉到鏡頭前，給三秒準備
+    if (video.classList.contains('f-mirror')) {
+      busy = true;
+      const count = $('.f-count');
+      count.hidden = false;
+      for (let n = 3; n >= 1; n -= 1) {
+        count.textContent = n;
+        await sleep(COUNTDOWN_STEP_MS);
+      }
+      count.hidden = true;
+      busy = false;
+      if (el.hidden || !video.videoWidth) return; // 倒數時面板被關掉
+    }
+    await forge(toJpegDataUrl(video, video.videoWidth, video.videoHeight));
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch (err) {
+      showError(`這張照片讀不了：${err.message}`);
+      return;
+    }
+    await forge(toJpegDataUrl(bitmap, bitmap.width, bitmap.height));
+  }
+
+  // ---------- 鍛造 ----------
+  async function forge(dataUrl) {
+    if (busy) return;
+    busy = true;
+    showError('');
+    setView('wait');
+    try {
+      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim() });
+      // 畫面裡沒有東西：不要浪費一次畫圖，請玩家重來
+      if (info.weapon_name === '空氣' || (info.source === '看不出來' && info.attack <= 1)) {
+        showError(`鍛造師：「${info.reason || '我沒看到東西，拿近一點再試一次。'}」`);
+        setView('input');
+        return;
+      }
+      renderCard(info, dataUrl);
+      setView('card');
+
+      let imageUrl;
+      let drawFailed = '';
+      try {
+        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, style: 'cel' });
+        imageUrl = r.image;
+      } catch (err) {
+        // 畫不出來不影響遊戲：改用攻擊方式的圖示，武器照樣能用
+        console.error('武器圖畫不出來，改用圖示：', err);
+        drawFailed = err.message;
+        imageUrl = fallbackIcon(info.attack_style);
+      }
+      $('.f-wimg').src = imageUrl;
+      $('.f-wimg').hidden = false;
+      $('.f-forging').hidden = true;
+
+      const weapon = opts.onWeapon(info, imageUrl);
+      clearCanvas();
+      hintInput.value = '';
+      if (drawFailed) {
+        setStatus(`已放進武器欄。武器圖畫不出來（${drawFailed}），先用圖示代替。`);
+      } else if (opts.canModel3d) {
+        setStatus('已放進武器欄，現在就能用。立體模型雕刻中，大約 20 到 30 秒後會自動換上。');
+        upgrade(weapon, imageUrl); // 不等它，讓玩家先去打
+      } else {
+        setStatus('已放進武器欄，現在就能用。');
+      }
+    } catch (err) {
+      console.error('鍛造失敗：', err);
+      showError(`鍛造失敗：${err.message}`);
+      setView('input');
+    } finally {
+      busy = false;
+    }
+  }
+
+  // 背景把武器圖轉成立體模型
+  async function upgrade(weapon, imageUrl) {
+    weapon.modelPending = true;
+    try {
+      const r = await postJson('/api/model3d', { image: imageUrl });
+      await opts.onModel(weapon, r.model);
+      if (weapon.is3D) {
+        opts.toast(`「${weapon.name}」雕刻完成，變成立體的了！`);
+        if ($('.f-wname').textContent === weapon.name) setStatus('立體模型完成了！');
+      }
+    } catch (err) {
+      console.error(`武器「${weapon.name}」轉立體模型失敗，繼續用平面版本：`, err);
+      opts.toast(`「${weapon.name}」的立體模型沒做成，先用平面的（${err.message}）`);
+      if ($('.f-wname').textContent === weapon.name) setStatus(`立體模型沒做成（${err.message}），武器照常能用。`);
+    } finally {
+      weapon.modelPending = false;
+      opts.onPendingChange?.();
+    }
+  }
+
+  function renderCard(info, dataUrl) {
+    $('.f-shot').src = dataUrl;
+    $('.f-wimg').hidden = true;
+    $('.f-wimg').removeAttribute('src');
+    $('.f-forging').hidden = false;
+    $('.f-forging').innerHTML = '<span class="f-anvil">🔨</span>繪製中……';
+    $('.f-wname').textContent = info.weapon_name;
+    $('.f-chips').innerHTML =
+      `<span class="f-chip">${esc(info.weapon_kind)}</span>` +
+      `<span class="f-chip">${esc(info.element)}屬性</span>` +
+      `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>` +
+      `<span class="f-from">原本是：${esc(info.item)}（${esc(info.source)}）</span>`;
+    $('.f-pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<i class="${i < info.attack ? 'f-on' : ''}"></i>`).join('');
+    $('.f-attack b').textContent = info.attack;
+    $('.f-skill').innerHTML = info.skill_name ? `技能 <b>${esc(info.skill_name)}</b>：${esc(info.skill_desc)}` : '';
+    $('.f-reason').textContent = info.reason ? `鍛造師：「${info.reason}」` : '';
+    setStatus('正在畫武器的樣子，大約 8 秒……');
+  }
+
+  // ---------- 畫布 ----------
+  let penColor = COLORS[0];
+  let penSize = 6;
+  let erasing = false;
+  let drawing = false;
+  let strokeCount = 0; // 畫了幾筆，用來擋空白畫布
+  let undoStack = []; // 每一筆之前的畫面，最多留 20 步
+
+  function clearCanvas() {
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    strokeCount = 0;
+    undoStack = [];
+  }
+  const canvasPoint = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) * canvas.width) / r.width, y: ((e.clientY - r.top) * canvas.height) / r.height };
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    showError('');
+    undoStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    if (undoStack.length > 20) undoStack.shift();
+    drawing = true;
+    strokeCount += 1;
+    const p = canvasPoint(e);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = erasing ? PAPER : penColor;
+    ctx.lineWidth = erasing ? 34 : penSize;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + 0.01, p.y); // 只點一下也要留下一個點
+    ctx.stroke();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const p = canvasPoint(e);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  });
+  const endStroke = () => {
+    drawing = false;
+  };
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+
+  $('.f-swatches').innerHTML = COLORS.map((c, i) => `<button type="button" class="f-swatch${i === 0 ? ' f-on' : ''}" data-color="${c}" style="background:${c}" aria-label="顏色"></button>`).join('');
+  clearCanvas();
+
+  // ---------- 按鈕 ----------
+  function setMode(next) {
+    mode = next;
+    for (const m of el.querySelectorAll('.f-mode')) m.hidden = m.dataset.mode !== mode;
+    for (const t of el.querySelectorAll('[data-tab]')) t.classList.toggle('f-on', t.dataset.tab === mode);
+    showError(opts.canForge ? '' : $('.f-error').textContent);
+    if (mode === 'cam') startCamera();
+    else stopCamera();
+  }
+
+  el.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    if (b.dataset.tab) {
+      setMode(b.dataset.tab);
+      return;
+    }
+    if (b.dataset.color) {
+      penColor = b.dataset.color;
+      erasing = false;
+      $('[data-act=eraser]').classList.remove('f-on');
+      for (const s of el.querySelectorAll('.f-swatch')) s.classList.toggle('f-on', s === b);
+      return;
+    }
+    if (b.dataset.size) {
+      penSize = Number(b.dataset.size);
+      for (const s of el.querySelectorAll('.f-tool[data-size]')) s.classList.toggle('f-on', s === b);
+      return;
+    }
+    switch (b.dataset.act) {
+      case 'close': api.close(); break;
+      case 'again': setView('input'); setMode(mode); break;
+      case 'shoot': await shoot(); break;
+      case 'upload': fileInput.click(); break;
+      case 'eraser': erasing = !erasing; b.classList.toggle('f-on', erasing); break;
+      case 'undo': {
+        const prev = undoStack.pop();
+        if (prev) {
+          ctx.putImageData(prev, 0, 0);
+          strokeCount = Math.max(0, strokeCount - 1);
+        }
+        break;
+      }
+      case 'clear': clearCanvas(); break;
+      case 'drawforge':
+        if (strokeCount === 0) showError('畫布還是空的，先畫一點東西。');
+        else await forge(toJpegDataUrl(canvas, canvas.width, canvas.height));
+        break;
+      case 'refill': opts.devRefill(); api.close(); break;
+      default:
+    }
+  });
+  fileInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    await handleFile(file);
+  });
+
+  const api = {
+    get isOpen() {
+      return !el.hidden;
+    },
+    open() {
+      if (!el.hidden) return;
+      el.hidden = false;
+      // 上一把已經做完就回到拍照畫面；還在做就留在卡片上讓玩家看進度
+      if (!busy) setView('input');
+      if (mode === 'cam') startCamera();
+      opts.onToggle(true);
+    },
+    close() {
+      if (el.hidden) return;
+      el.hidden = true;
+      stopCamera(); // 面板關掉就關鏡頭
+      opts.onToggle(false);
+    },
+    toggle() {
+      if (el.hidden) api.open();
+      else api.close();
+    },
+    // 測試用：直接拿一張圖去鍛造，不經過鏡頭
+    forgeDataUrl: forge,
+  };
+  return api;
+}

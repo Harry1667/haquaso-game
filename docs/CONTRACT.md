@@ -66,7 +66,14 @@ game.inventory  // 丙提供
 game.input.held('KeyW')     // 按著
 game.input.pressed('KeyJ')  // 這一格剛按下
 game.input.mouse            // { dx, dy, left, right, clicked }
+
+// 觸控用（手機、平板）：畫面上的按鈕和虛擬搖桿透過這三個送出操作
+game.input.press('KeyJ')          // 模擬「剛按下」一次
+game.input.setHeld('KeyW', true)  // 模擬按著／放開
+game.input.stick                  // { x, y }，虛擬搖桿，各 -1 到 1；x 右為正、y 前為正
 ```
+
+手指觸控不會被當成滑鼠（`mouse.clicked` 不會變成 true）。觸控的攻擊、鎖定由甲在 `#hud-world` 放按鈕，呼叫 `press`；換武器和鍛造由丙的武器欄負責。
 
 按鍵名稱用 `KeyboardEvent.code`。目前的按鍵分配，新增按鍵前先看有沒有衝突：
 
