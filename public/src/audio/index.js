@@ -23,9 +23,29 @@ let track = 'field';
 let nextBeat = 0;
 let beat = 0;
 let resuming = false;
+let audioHud;
+let startingGameTime = 0;
+let gameplayGesture = false;
+let startHandled = false;
+let startWait = 0.25;
+let selectedWeapon;
+let currentZone;
+let forgeOpened = false;
+let forgeStage = null;
+let motionSample = null;
+let motionReady = false;
+let motionSuppressedUntil = 0;
+let itemMotionUntil = 0;
+let stepDistance = 0;
+let stepElapsed = 0;
+let stepParity = 0;
+let airTime = 0;
+let airPeak = 0;
 const voices = new Set();
 const cooldowns = new Map();
 const bossWeaknesses = new Map();
+const upgradedWeapons = new Set();
+const weaponKey = (weapon) => weapon?.id ?? weapon;
 
 // 自寫的兩段十六拍旋律，0 表示休止；以留白維持低干擾。
 const MUSIC = {
@@ -83,9 +103,10 @@ function releaseInput() {
   input.stick.x = input.stick.y = 0;
 }
 
-function closeSettings(restoreFocus = false) {
+function closeSettings(restoreFocus = false, feedback = false) {
   if (!panel || panel.hidden) return;
   panel.hidden = true;
+  if (feedback) interaction('ui-close');
   button.setAttribute('aria-expanded', 'false');
   if (restoreFocus && !button.hidden) button.focus({ preventScroll: true });
   else if (panel.contains(document.activeElement)) document.activeElement.blur();
@@ -111,7 +132,7 @@ function initSettings(hud) {
   close.className = 'c-audio-close';
   close.textContent = '關閉';
   close.setAttribute('aria-label', '關閉聲音設定');
-  close.addEventListener('click', () => closeSettings(true));
+  close.addEventListener('click', () => closeSettings(true, true));
   panel.appendChild(close);
   muteButton = document.createElement('button');
   muteButton.type = 'button';
@@ -128,6 +149,7 @@ function initSettings(hud) {
     if (muted) stopVoices();
     await unlock();
     setVolume();
+    if (!muted && !panel.hidden) interaction('ui-confirm');
   });
   panel.appendChild(muteButton);
   const ranges = [];
@@ -170,13 +192,14 @@ function initSettings(hud) {
   hud.appendChild(panel);
   button.addEventListener('click', async () => {
     if (button.hidden) return;
-    if (!panel.hidden) { closeSettings(true); return; }
+    if (!panel.hidden) { closeSettings(true, true); return; }
     releaseInput();
     if (document.pointerLockElement) document.exitPointerLock();
     panel.hidden = false;
     button.setAttribute('aria-expanded', 'true');
     muteButton.focus({ preventScroll: true });
     await unlock();
+    if (!panel.hidden) interaction('ui-open');
   });
   hud.addEventListener('focusin', releaseInput);
   hud.addEventListener('focusout', (event) => {
@@ -202,7 +225,7 @@ function initSettings(hud) {
     }
     if (event.code === 'Escape') {
       event.preventDefault();
-      if (!panel.hidden) closeSettings(true);
+      if (!panel.hidden) closeSettings(true, true);
       else button.blur();
     }
   }, true);
@@ -214,7 +237,13 @@ function setVolume() {
   master.gain.setTargetAtTime(muted || document.hidden ? 0 : MASTER_LEVEL, context.currentTime, 0.025);
 }
 
-async function unlock() {
+async function unlock(event) {
+  // 手勢只解除播放限制；真正開始仍由遊戲時間前進確認，調音量不算開始。
+  // pointerdown 的預設焦點轉移還沒發生，不能用上一個喇叭焦點擋掉「開始」點擊。
+  if (event && !audioHud.contains(event.target)
+    && (event.type !== 'keydown' || !audioHud.contains(document.activeElement))
+    && !event.metaKey && !event.ctrlKey && !event.altKey
+    && !['Tab', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(event.code)) gameplayGesture = true;
   if (resuming) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) {
@@ -254,6 +283,7 @@ async function unlock() {
     if (context.state !== 'running') await context.resume();
     nextBeat = Math.max(nextBeat, context.currentTime + 0.04);
     setVolume();
+    updateStart(0);
   } catch (error) {
     console.error('[音效] 無法啟用聲音，可再點擊聲音按鈕重試：', error);
     button.title = '聲音啟動失敗，點擊重試';
@@ -374,6 +404,110 @@ function playEffect(effect) {
   if (Object.hasOwn(EFFECT_CUES, effect)) cue(`effect:${effect}`, EFFECT_CUES[effect], effect === 'burn' || effect === 'pull' ? 0.2 : 0.09);
 }
 
+// 介面與移動提示比戰鬥音輕，避免遮住命中、受傷和弱點提示。
+const INTERACTION_CUES = {
+  start: () => notes([60, 67, 72], 0.075, 0.06),
+  equip: () => sound({ frequency: 600, end: 900, duration: 0.075, volume: 0.045, type: 'triangle' }),
+  upgrade: () => notes([76, 83], 0.07, 0.055),
+  'forge-open': () => notes([55, 60], 0.06, 0.04, 'triangle'),
+  'forge-close': () => sound({ frequency: 400, end: 260, duration: 0.09, volume: 0.04 }),
+  reading: () => notes([67, 71], 0.065, 0.04),
+  drawing: () => {
+    sound({ frequency: 880, end: 440, duration: 0.14, volume: 0.055, type: 'triangle' });
+    sound({ noise: true, filter: 2200, duration: 0.055, volume: 0.035 });
+  },
+  failed: () => notes([64, 58], 0.12, 0.055, 'triangle'),
+  fell: () => notes([60, 48], 0.12, 0.065, 'triangle'),
+  'gate-hit': () => {
+    sound({ frequency: 105, end: 55, duration: 0.12, volume: 0.06, type: 'triangle' });
+    sound({ noise: true, filter: 550, duration: 0.1, volume: 0.055 });
+  },
+  jump: () => sound({ frequency: 220, end: 520, duration: 0.16, volume: 0.065, type: 'triangle' }),
+  roll: () => {
+    sound({ noise: true, filter: 700, duration: 0.2, volume: 0.055 });
+    sound({ frequency: 140, end: 75, duration: 0.16, volume: 0.04 });
+  },
+  land: () => {
+    sound({ frequency: 90, end: 48, duration: 0.12, volume: 0.06 });
+    sound({ noise: true, filter: 500, duration: 0.09, volume: 0.04 });
+  },
+  'ui-open': () => sound({ frequency: 620, end: 830, duration: 0.07, volume: 0.035 }),
+  'ui-close': () => sound({ frequency: 620, end: 460, duration: 0.065, volume: 0.03 }),
+  'ui-confirm': () => notes([76, 79], 0.065, 0.045),
+};
+
+function interaction(name, gap = 0.1) {
+  if (ended || game.player?.alive === false) return;
+  if (Object.hasOwn(INTERACTION_CUES, name)) cue(`interaction:${name}`, INTERACTION_CUES[name], gap);
+}
+
+function resetMotion() {
+  motionSample = null;
+  motionReady = false;
+  stepDistance = stepElapsed = airTime = 0;
+}
+
+function updateStart(dt) {
+  if (startHandled || !gameplayGesture || !(game.time > startingGameTime)) return;
+  // 靜音、切走或已離開開始情境就消費掉，不等日後恢復再補播。
+  if (muted || effectsVolume === 0 || document.hidden || ended || game.player?.alive === false
+    || game.paused || !panel.hidden) { startHandled = true; return; }
+  // 首次 resume 有時晚一幀完成；只為這次手勢保留最多四分之一秒。
+  if (context?.state !== 'running' && resuming && startWait > 0) {
+    startWait = Math.max(0, startWait - dt);
+    if (startWait > 0) return;
+  }
+  startHandled = true;
+  interaction('start', 1);
+}
+
+function updateInteractions(dt) {
+  const player = game.player;
+  const now = Number.isFinite(game.time) ? game.time : 0;
+  updateStart(dt);
+  if (!player?.position) { resetMotion(); return; }
+  const { x, y, z } = player.position;
+  if (![x, y, z].every(Number.isFinite)) { resetMotion(); return; }
+  const sample = { x, y, z, grounded: player.grounded, action: player.currentAction };
+  const previous = motionSample;
+  motionSample = sample;
+  const active = context?.state === 'running' && !game.paused && !document.hidden && !muted
+    && effectsVolume > 0 && !ended && player.alive !== false && dt > 0 && dt <= 0.05;
+  if (!active || !previous || !motionReady || now < motionSuppressedUntil) {
+    motionReady = Boolean(active);
+    stepDistance = stepElapsed = airTime = 0;
+    airPeak = y;
+    return;
+  }
+  const distance = Math.hypot(x - previous.x, z - previous.z);
+  // 傳送、回紀錄點或大幅定位改變都只更新基準，不製造假腳步或假落地。
+  if (distance > Math.max(1, dt * 18) || Math.abs(y - previous.y) > Math.max(1.8, dt * 45)) {
+    stepDistance = stepElapsed = airTime = 0;
+    airPeak = y;
+    return;
+  }
+  if (sample.action !== previous.action) {
+    if (sample.action === 'jump' && !sample.grounded && now >= itemMotionUntil) interaction('jump', 0.18);
+    if (sample.action === 'roll') interaction('roll', 0.2);
+  }
+  if (!sample.grounded) {
+    airTime += dt;
+    airPeak = Math.max(airPeak, previous.y, y);
+  } else {
+    if (previous.grounded === false && airTime >= 0.08 && airPeak - y >= 0.12
+      && previous.action !== 'climb' && sample.action !== 'climb') interaction('land', 0.18);
+    airTime = 0; airPeak = y;
+  }
+  if (sample.grounded && previous.grounded && sample.action === 'run' && distance > dt * 0.2) {
+    stepDistance += distance;
+    stepElapsed += dt;
+    if (stepDistance >= 1.25 && stepElapsed >= 0.28) {
+      cue('footstep', () => sound({ noise: true, filter: stepParity++ % 2 ? 700 : 500, duration: 0.055, volume: 0.022 }), 0.28);
+      stepDistance = stepElapsed = 0;
+    }
+  } else stepDistance = stepElapsed = 0;
+}
+
 function checkWeakness(monster) {
   if (monster?.type !== 'boss' || !monster.alive) return;
   const before = bossWeaknesses.get(monster.id);
@@ -386,6 +520,12 @@ function checkWeakness(monster) {
 
 export async function init(g) {
   game = g;
+  startingGameTime = Number.isFinite(game.time) ? game.time : 0;
+  selectedWeapon = weaponKey(game.inventory?.current);
+  for (const weapon of game.inventory?.weapons || []) upgradedWeapons.add(weaponKey(weapon));
+  if (selectedWeapon != null) upgradedWeapons.add(selectedWeapon);
+  currentZone = game.player?.zone?.id;
+  track = currentZone === 'tier4' ? 'boss' : 'field';
   try { muted = localStorage.getItem(STORAGE_KEY) === '1'; }
   catch (error) { console.warn('[音效] 無法讀取靜音偏好，使用本次工作階段設定：', error); }
   musicVolume = readVolume('music');
@@ -394,6 +534,7 @@ export async function init(g) {
   button.type = 'button';
   button.className = 'c-audio-toggle';
   const hud = document.getElementById('hud-audio');
+  audioHud = hud;
   hud.appendChild(button);
   initSettings(hud);
   // 開場沿用 toggleButton 取得喇叭入口；面板內再調整靜音和通道音量。
@@ -407,15 +548,29 @@ export async function init(g) {
   } };
   // 窄螢幕的鍛造面板可能頂到右上角，暫時收起聲音鈕以讓出關閉按鈕。
   game.events.on('forge:open', () => {
+    if (!forgeOpened) interaction('forge-open');
+    forgeOpened = true;
     closeSettings();
     button.hidden = true;
     if (hud.contains(document.activeElement)) document.activeElement.blur();
   });
-  game.events.on('forge:close', () => { button.hidden = ended; });
+  game.events.on('forge:close', () => {
+    if (forgeOpened) interaction('forge-close');
+    forgeOpened = false;
+    button.hidden = ended;
+  });
+  game.events.on('forge:stage', ({ stage }) => {
+    if (stage === forgeStage) return;
+    forgeStage = stage;
+    if (['reading', 'drawing', 'failed'].includes(stage)) interaction(stage, 0.15);
+    // 成功沿用 weapon:added；同一次鍛造不再疊第二段完成旋律。
+  });
   refreshButton();
   window.addEventListener('pointerdown', unlock, true);
   window.addEventListener('keydown', unlock, true);
   document.addEventListener('visibilitychange', async () => {
+    resetMotion();
+    if (document.hidden) updateStart(0);
     if (!context) return;
     setVolume();
     if (document.hidden) {
@@ -465,6 +620,21 @@ export async function init(g) {
     cue('lost', () => notes([59, 54, 47, 40], 0.22, 0.1, 'triangle'), 1);
   });
   game.events.on('weapon:added', () => cue('forge', () => notes([64, 71, 78, 83], 0.13, 0.11), 0.3));
+  game.events.on('weapon:changed', ({ weapon }) => {
+    const next = weaponKey(weapon);
+    if (next == null || next === selectedWeapon) return;
+    selectedWeapon = next;
+    interaction('equip', 0.08);
+  });
+  game.events.on('weapon:upgraded', ({ weapon }) => {
+    const key = weaponKey(weapon);
+    if (key == null || upgradedWeapons.has(key)) return;
+    upgradedWeapons.add(key);
+    // 預載武器不報喜；已丟棄或用壞的武器背景載完，也不打斷現在的操作。
+    if (Array.isArray(game.inventory?.weapons)
+      && !game.inventory.weapons.some((item) => weaponKey(item) === key)) return;
+    interaction('upgrade', 0.15);
+  });
   game.events.on('weapon:broken', () => cue('break', () => {
     sound({ noise: true, filter: 3200, duration: 0.25, volume: 0.12 });
     notes([82, 69, 55], 0.055, 0.07, 'triangle');
@@ -473,15 +643,26 @@ export async function init(g) {
     sound({ noise: true, filter: 340, duration: 0.7, volume: 0.13 });
     notes([52, 59, 66], 0.16, 0.09);
   }, 0.3));
+  game.events.on('gate:hit', () => interaction('gate-hit', 0.12));
+  game.events.on('player:fell', () => {
+    resetMotion();
+    motionSuppressedUntil = (game.time || 0) + 0.2;
+    interaction('fell', 0.3);
+  });
   game.events.on('zone:entered', ({ zone }) => {
     const next = zone.id === 'tier4' ? 'boss' : 'field';
     if (next !== track) { track = next; beat = 0; stopVoices(true); nextBeat = 0; }
+    if (zone.id === currentZone) return;
+    currentZone = zone.id;
     cue('zone', () => notes(zone.id === 'tier4' ? [40, 41, 52] : [66, 71, 78], 0.18, 0.075), 0.5);
   });
-  game.events.on('item:used', ({ weapon }) => cue('item', () => {
-    if (weapon.use === 'glide') sound({ noise: true, filter: 1400, duration: 0.5, volume: 0.065, attack: 0.1 });
-    else sound({ frequency: 150, end: 680, duration: 0.3, volume: 0.1, type: 'triangle' });
-  }, 0.15));
+  game.events.on('item:used', ({ weapon }) => {
+    itemMotionUntil = (game.time || 0) + 0.18;
+    cue('item', () => {
+      if (weapon.use === 'glide') sound({ noise: true, filter: 1400, duration: 0.5, volume: 0.065, attack: 0.1 });
+      else sound({ frequency: 150, end: 680, duration: 0.3, volume: 0.1, type: 'triangle' });
+    }, 0.15);
+  });
   game.events.on('game:won', () => {
     ended = true; stopVoices(true);
     closeSettings(); button.hidden = true;
@@ -491,6 +672,7 @@ export async function init(g) {
 
 export function update(dt) {
   if (!game) return;
+  updateInteractions(dt);
   // 打擊停頓不影響面板；只有鍛造與結算明確收起聲音設定。
   if (ended) { closeSettings(); button.hidden = true; }
   // 不增加跨模組事件；也涵蓋主控台直接調血量的測試情境。

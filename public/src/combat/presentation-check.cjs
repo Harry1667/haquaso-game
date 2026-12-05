@@ -262,7 +262,9 @@ async function checkAudioIntro() {
   }
   const core = await load('../core/input.js');
   const listeners = new Map();
-  const game = { input: core.createInput(canvas), paused: false, monsters: [], events: {
+  const game = { input: core.createInput(canvas), paused: false, time: 0, monsters: [],
+    player: { alive: true, grounded: true, currentAction: 'idle', position: { x: 0, y: 0, z: 0 }, zone: { id: 'tier1' } },
+    inventory: { current: { id: 'initial', attackStyle: 'smash' } }, events: {
     on(name, fn) { const list = listeners.get(name) || []; list.push(fn); listeners.set(name, list); },
     emit(name, data) { for (const fn of listeners.get(name) || []) fn(data); },
   } };
@@ -312,15 +314,39 @@ async function checkAudioIntro() {
   assert.ok(root.querySelector('.c-intro'), '面板靜音不能開始遊戲');
   intro.update(0.016); audio.update(0.016);
   assert.equal(panel.hidden, false, '開場每幀更新不得關閉正在操作的面板');
+  // 開場已能操作聲音面板，但「進入遊戲」必須等真正開始遊戲才響。
+  effects.value = '100'; await effects.dispatch('input');
+  await mute.dispatch('click', { target: mute });
+  const context = audioFixture.contexts.at(-1);
+  const effectsBus = context.gains[1];
+  const effectCount = () => context.sources.filter((source) => source.connections[0]?.connections[0]?.connections[0] === effectsBus).length;
+  // 不推進 AudioContext，保留連線以便統計這一小段測試中新增的音效聲部。
+  const beforeWaiting = effectCount();
+  for (let i = 0; i < 10; i++) { intro.update(0.016); audio.update(0.016); }
+  assert.equal(effectCount(), beforeWaiting, '音效解鎖且開場尚在時，不可提早播放進入遊戲提示');
   key('Escape');
   assert.equal(panel.hidden, true); assert.equal(document.activeElement, speaker);
   key('Tab');
   assert.equal(document.activeElement.dataset.action, 'play', '關面板後Tab應交回開場');
-  key('Enter');
+  key('Tab');
+  assert.equal(document.activeElement, speaker);
+  const play = root.querySelector('[data-action="play"]');
+  const beforeStart = effectCount();
+  // 模擬真實滑鼠順序：pointerdown 捕捉時焦點還在喇叭，之後才轉移並送出 click。
+  window.dispatch('pointerdown', { target: play });
+  play.focus();
+  await root.querySelector('.c-intro').dispatch('click', { target: play });
   assert.equal(root.querySelector('.c-intro'), null, '恢復開始按鈕後仍可進遊戲');
   assert.equal(game.paused, false);
+  game.time = 0.016; audio.update(0.016);
+  assert.ok(effectCount() > beforeStart, '真正開始遊戲後應發出進入提示');
+  const afterStart = effectCount();
+  for (let i = 0; i < 10; i++) { game.time += 0.016; audio.update(0.016); }
+  game.paused = true; audio.update(0.016);
+  game.paused = false; game.time += 0.016; audio.update(0.016);
+  assert.equal(effectCount(), afterStart, '連續更新或暫停後恢復不可重播進入提示');
   assert.deepEqual(errors, []);
-  return ['真實audio／intro／core.input整合：單一喇叭、開場音量與靜音、雙向焦點循環、輸入隔離及關閉後返回開始'];
+  return ['真實audio／intro／core.input整合：單一喇叭、開場音量與靜音、雙向焦點循環、輸入隔離及開始遊戲只提示一次'];
 }
 
 async function run() {

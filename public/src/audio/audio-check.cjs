@@ -24,8 +24,10 @@ class Events {
   }
 }
 
-async function makeAudioHarness(storage = new Map()) {
+async function makeAudioHarness(storage = new Map(), options = {}) {
   const errors = [], warnings = [], contexts = [];
+  let notifyResume;
+  const resumeStarted = new Promise((resolve) => { notifyResume = resolve; });
   const window = new Events();
   const document = new Events();
   class Element extends Events {
@@ -64,7 +66,13 @@ async function makeAudioHarness(storage = new Map()) {
       this.destination = {}; this.sources = []; this.gains = []; this.compressors = []; this.maxActive = 0;
       contexts.push(this);
     }
-    async resume() { this.state = 'running'; }
+    async resume() {
+      if (!options.deferResume) { this.state = 'running'; return; }
+      await new Promise((resolve) => {
+        this.finishResume = () => { this.state = 'running'; resolve(); };
+        notifyResume(this);
+      });
+    }
     async suspend() { this.state = 'suspended'; }
     node(values) { return Object.assign({ connections: [], connect(to) { this.connections.push(to); }, disconnect() { this.connections = []; } }, values); }
     createGain() { const node = this.node({ gain: parameter() }); this.gains.push(node); return node; }
@@ -89,7 +97,13 @@ async function makeAudioHarness(storage = new Map()) {
   }
   window.AudioContext = AudioContext;
   const listeners = new Map();
-  const game = { monsters: [], paused: false, events: {
+  const starterWeapon = { id: 'starter', name: '測試劍', attackStyle: 'slash' };
+  // 舊混音測試不推進 game.time；互動測試才逐格推進，避免開始提示混入聲部斷言。
+  const game = {
+    time: 0, monsters: [], paused: false,
+    player: { alive: true, grounded: true, currentAction: 'idle', position: { x: 0, y: 0, z: 0 } },
+    inventory: { current: starterWeapon, weapons: [starterWeapon] },
+    events: {
     on(name, fn) { const list = listeners.get(name) || []; list.push(fn); listeners.set(name, list); },
     emit(name, payload) { for (const fn of listeners.get(name) || []) fn(payload); },
   } };
@@ -106,13 +120,235 @@ async function makeAudioHarness(storage = new Map()) {
   const canvas = new Element('canvas'); document.body.appendChild(canvas);
   game.input = createInput(canvas);
   await audio.init(game);
-  return { game, audio, contexts, window, document, errors, warnings, storage, hud, canvas, sandbox, Element,
+  return { game, audio, contexts, window, document, errors, warnings, storage, hud, canvas, sandbox, Element, resumeStarted,
     button: game.audio.toggleButton,
     mute: all().find((node) => node.className === 'c-audio-mute'),
     close: all().find((node) => node.className === 'c-audio-close'),
     panel: document.getElementById('c-audio-panel'),
     music: document.getElementById('c-audio-music'), effects: document.getElementById('c-audio-effects'),
   };
+}
+
+async function interactionHarness(started = true, options = {}) {
+  // 關閉配樂，只觀察互動是否建立新聲部；不綁死音高、音符數或合成配方。
+  const h = await makeAudioHarness(new Map([['handy-arsenal-music-volume', '0']]), options);
+  h.tick = (dt = 0.05, advanceGame = true) => {
+    h.contexts[0]?.advance(dt);
+    if (advanceGame) h.game.time += dt;
+    h.audio.update(dt);
+  };
+  h.frames = (count, change) => {
+    for (let i = 0; i < count; i++) { change?.(h.game.player, i); h.tick(); }
+  };
+  h.count = () => h.contexts[0]?.sources.length || 0;
+  h.settle = () => h.frames(24);
+  h.game.paused = true;
+  h.tick(0.05, false);
+  if (started) {
+    await h.window.dispatch('pointerdown', { target: h.canvas, button: 0, pointerType: 'mouse' });
+    h.game.paused = false;
+    h.tick();
+    h.settle();
+  }
+  return h;
+}
+
+async function checkInteractions() {
+  const results = [];
+  const start = await interactionHarness(false);
+  await start.window.dispatch('pointerdown', { target: start.button, button: 0, pointerType: 'mouse' });
+  start.tick(0.05, false);
+  assert.equal(start.count(), 0, '開場停留或調音量手勢不可播放開始音');
+  start.game.paused = false;
+  start.tick();
+  assert.equal(start.count(), 0, '只有遊戲時間前進、沒有遊戲手勢時不可播放開始音');
+  await start.window.dispatch('keydown', { target: start.canvas, code: 'Tab' }); start.tick();
+  await start.window.dispatch('keydown', { target: start.canvas, code: 'KeyF', ctrlKey: true }); start.tick();
+  assert.equal(start.count(), 0, '焦點移動與瀏覽器快捷鍵不可當成開始遊戲');
+  await start.window.dispatch('pointerdown', { target: start.canvas, button: 0, pointerType: 'mouse' });
+  start.tick();
+  assert.ok(start.count() > 0, '首次有效遊戲手勢且時間開始前進應播放開始音');
+  const once = start.count();
+  start.settle();
+  start.game.paused = true; start.tick(0.05, false);
+  start.game.paused = false;
+  await start.window.dispatch('keydown', { target: start.canvas, code: 'KeyJ' });
+  start.settle();
+  assert.equal(start.count(), once, '開始提示不可因持續遊玩、再操作或暫停恢復而重播');
+  for (const mode of ['muted', 'hidden', 'paused', 'zero']) {
+    const h = await interactionHarness(false);
+    await h.window.dispatch('pointerdown', { target: h.canvas, button: 0, pointerType: 'mouse' });
+    if (mode !== 'paused') h.game.paused = false;
+    if (mode === 'muted') await h.mute.dispatch('click');
+    if (mode === 'hidden') { h.document.hidden = true; await h.document.dispatch('visibilitychange'); }
+    if (mode === 'zero') { h.effects.value = '0'; await h.effects.dispatch('input'); }
+    h.tick();
+    assert.equal(h.count(), 0, `${mode}開始時不應建立聲部`);
+    if (mode === 'muted') await h.mute.dispatch('click');
+    if (mode === 'hidden') { h.document.hidden = false; await h.document.dispatch('visibilitychange'); }
+    if (mode === 'paused') h.game.paused = false;
+    if (mode === 'zero') { h.effects.value = '100'; await h.effects.dispatch('input'); }
+    const restored = h.count();
+    h.settle();
+    assert.equal(h.count(), restored, `${mode}解除後不能補播開始提示`);
+  }
+  for (const delayedFrames of [1, 20]) {
+    const h = await interactionHarness(false, { deferResume: true });
+    const activation = h.window.dispatch('pointerdown', { target: h.canvas, button: 0, pointerType: 'mouse' });
+    const ctx = await h.resumeStarted;
+    h.game.paused = false;
+    h.frames(delayedFrames);
+    assert.equal(ctx.state, 'suspended');
+    assert.equal(h.count(), 0, 'resume未完成前不能建立聲部');
+    ctx.finishResume(); await activation;
+    h.tick();
+    if (delayedFrames === 1) assert.ok(h.count() > 0, '正常晚一幀resume仍應播放首次開始提示');
+    else assert.equal(h.count(), 0, '長時間無法resume後不可補播過期開始提示');
+    const completed = h.count(); h.settle();
+    assert.equal(h.count(), completed, '非同步啟動完成後仍只能播開始一次');
+  }
+  results.push('開始提示需有效遊戲手勢與遊戲時間，調音量不觸發，暫停恢復不重播');
+
+  const events = await interactionHarness();
+  const emit = (name, payload, audible, message) => {
+    events.settle();
+    const before = events.count();
+    events.game.events.emit(name, payload);
+    if (audible) assert.ok(events.count() > before, message);
+    else assert.equal(events.count(), before, message);
+  };
+  const original = events.game.inventory.current;
+  emit('weapon:changed', { weapon: original }, false, '重選目前武器不可播放換武器音');
+  const sword = { id: 'new-sword', name: '新劍', attackStyle: 'slash' };
+  events.game.inventory.weapons.push(sword); events.game.inventory.current = sword;
+  emit('weapon:changed', { weapon: sword }, true, '真正換到另一把武器應有回饋');
+  emit('weapon:changed', { weapon: { ...sword } }, false, '同ID重新整理不可重播換武器音');
+  events.game.inventory.current = original;
+  emit('weapon:changed', { weapon: original }, true, '切回前一把武器仍是有效換武器');
+  emit('weapon:upgraded', { weapon: original }, false, '初始化已有武器載入不可誤播鍛造成形');
+  sword.is3D = true;
+  emit('weapon:upgraded', { weapon: sword }, true, '新武器從平面成立體應播放成形音');
+  emit('weapon:upgraded', { weapon: sword }, false, '相同武器成形事件重送不可重播');
+  const removed = { id: 'removed', name: '已移除', is3D: true };
+  emit('weapon:upgraded', { weapon: removed }, false, '已不在武器欄的模型完成不可播放成形');
+
+  events.game.paused = true;
+  emit('forge:open', {}, true, '打開鍛造台應有提示，即使遊戲已暫停');
+  emit('forge:open', {}, false, '鍛造開啟狀態重送不可疊音');
+  for (const stage of ['reading', 'drawing']) {
+    emit('forge:stage', { stage }, true, `${stage}第一次進入應有提示`);
+    emit('forge:stage', { stage }, false, `${stage}進度重送不可重播`);
+  }
+  const forged = { id: 'forged', name: '完成品', attackStyle: 'smash' };
+  events.game.inventory.weapons.push(forged);
+  emit('weapon:added', { weapon: forged }, true, '武器加入背包應有完成提示');
+  emit('forge:stage', { stage: 'done', weapon: forged }, false, 'done不得和weapon:added重複播放完成提示');
+  emit('forge:stage', { stage: 'done', weapon: forged }, false, '完成進度重送仍應安靜');
+  emit('forge:stage', { stage: 'reading' }, true, '下一次鍛造可重新播放進度提示');
+  emit('forge:stage', { stage: 'failed' }, true, '鍛造失敗應有提示');
+  emit('forge:stage', { stage: 'failed' }, false, '同次鍛造失敗重送不重播');
+  emit('forge:close', {}, true, '關閉鍛造台應有提示');
+  emit('forge:close', {}, false, '重複關閉不重播');
+  events.game.paused = false;
+  events.game.player.currentAction = 'fall'; events.game.player.grounded = false;
+  events.frames(3, (p) => { p.position.y -= 0.4; });
+  const beforeFell = events.count();
+  events.game.player.position = { x: 20, y: 0, z: 20 };
+  events.game.player.grounded = true; events.game.player.currentAction = 'idle';
+  events.game.events.emit('player:fell', {});
+  assert.ok(events.count() > beforeFell, '跌落回位應有回饋');
+  const fellOnce = events.count();
+  events.game.events.emit('player:fell', {}); events.tick(); events.settle();
+  assert.equal(events.count(), fellOnce, '跌落回位不得疊出第二個落地或即時重送音');
+  results.push('換武器依身分去重、鍛造開關／進度／失敗與成形、完成不雙播、跌落回位不疊落地音');
+
+  const motion = await interactionHarness();
+  const p = motion.game.player;
+  let before = motion.count();
+  p.grounded = false; p.currentAction = 'jump'; p.position.y = 0.15; motion.tick();
+  assert.ok(motion.count() > before, '真正進入起跳應有聲音');
+  const jumpOnce = motion.count();
+  motion.frames(8, (player) => { player.position.y += 0.1; });
+  assert.equal(motion.count(), jumpOnce, '持續jump動作不可逐幀重播');
+  p.currentAction = 'fall';
+  motion.frames(3, (player) => { player.position.y -= 0.15; });
+  before = motion.count();
+  p.grounded = true; p.currentAction = 'idle'; p.position.y = 0; motion.tick();
+  assert.ok(motion.count() > before, '觀察到真實騰空與下降後落地應有回饋');
+  const landOnce = motion.count(); motion.settle();
+  assert.equal(motion.count(), landOnce, '站在地上不重複播放落地音');
+  before = motion.count();
+  p.currentAction = 'roll'; p.position.x += 0.3; motion.tick();
+  assert.ok(motion.count() > before, '進入翻滾應有聲音');
+  const rollOnce = motion.count();
+  motion.frames(10, (player) => { player.position.x += 0.3; });
+  assert.equal(motion.count(), rollOnce, '一段翻滾只播放一次，不能混入腳步');
+  p.currentAction = 'idle'; motion.settle();
+  p.currentAction = 'run'; before = motion.count(); motion.frames(20);
+  assert.equal(motion.count(), before, '跑步動畫但位置不動時不可播放腳步');
+  motion.frames(30, (player) => { player.position.x += 0.18; });
+  assert.ok(motion.count() > before, '實際在地面奔跑應有腳步');
+  assert.ok(motion.count() - before < 30, '腳步以移動節奏觸發，不可每幀建聲部');
+  p.currentAction = 'idle'; motion.settle(); before = motion.count();
+  p.currentAction = 'run'; p.position.x += 50; motion.tick();
+  p.currentAction = 'idle'; motion.settle();
+  assert.equal(motion.count(), before, '傳送位移不得當成奔跑腳步');
+  p.currentAction = 'climb'; p.grounded = false;
+  motion.frames(5, (player) => { player.position.y += 0.3; });
+  before = motion.count(); p.grounded = true; p.currentAction = 'idle'; motion.tick();
+  assert.equal(motion.count(), before, '攀爬到平台不應誤播跳躍落地');
+  before = motion.count(); p.grounded = false; p.currentAction = 'fall'; motion.tick();
+  p.grounded = true; p.currentAction = 'idle'; motion.tick();
+  assert.equal(motion.count(), before, '單幀貼地抖動不應播放落地');
+  motion.settle(); before = motion.count();
+  motion.game.events.emit('item:used', { weapon: { use: 'bounce' } });
+  assert.ok(motion.count() > before);
+  const bounce = motion.count(); p.grounded = false; p.currentAction = 'jump'; p.position.y += 0.15; motion.tick();
+  assert.equal(motion.count(), bounce, '彈跳道具同格起跳不可疊第二個跳躍音');
+  results.push('跳躍／翻滾邊緣觸發、實際落地與步距、靜止／傳送／攀爬不誤響、道具起跳不雙播');
+
+  for (const mode of ['muted', 'hidden', 'paused', 'zero']) {
+    const h = await interactionHarness();
+    const player = h.game.player;
+    if (mode === 'muted') await h.mute.dispatch('click');
+    if (mode === 'hidden') { h.document.hidden = true; await h.document.dispatch('visibilitychange'); }
+    if (mode === 'paused') h.game.paused = true;
+    if (mode === 'zero') { h.effects.value = '0'; await h.effects.dispatch('input'); }
+    before = h.count();
+    player.grounded = false; player.currentAction = 'jump'; player.position.y = 0.2; h.tick();
+    h.frames(5, (q) => { q.position.y += 0.1; });
+    player.currentAction = 'fall'; h.frames(3, (q) => { q.position.y -= 0.15; });
+    player.grounded = true; player.currentAction = 'roll'; player.position.y = 0; h.tick();
+    player.currentAction = 'run'; h.frames(15, (q) => { q.position.x += 0.2; });
+    assert.equal(h.count(), before, `${mode}期間不能建立動作音效`);
+    if (mode === 'muted') await h.mute.dispatch('click');
+    if (mode === 'hidden') { h.document.hidden = false; await h.document.dispatch('visibilitychange'); }
+    if (mode === 'paused') h.game.paused = false;
+    if (mode === 'zero') { h.effects.value = '100'; await h.effects.dispatch('input'); }
+    h.tick();
+    assert.equal(h.count(), before, `${mode}恢復第一格不能補播積欠動作或腳步`);
+    player.currentAction = 'idle'; h.settle();
+    assert.equal(h.count(), before, `${mode}恢復後停在原地不可延後補播`);
+    player.currentAction = 'roll'; player.position.x += 0.3; h.tick();
+    assert.ok(h.count() > before, `${mode}恢復後的新動作仍須播放`);
+    assert.deepEqual(h.errors, []); assert.deepEqual(h.warnings, []);
+  }
+  // 瀏覽器隱藏後可能完全停止畫格，不能只靠隱藏期間的update重建移動基準。
+  const sleeping = await interactionHarness();
+  const sleptBefore = sleeping.count();
+  sleeping.document.hidden = true; await sleeping.document.dispatch('visibilitychange');
+  sleeping.contexts[0].advance(2);
+  sleeping.game.player.currentAction = 'roll';
+  sleeping.game.player.position.x += 0.3;
+  sleeping.document.hidden = false; await sleeping.document.dispatch('visibilitychange');
+  sleeping.tick();
+  assert.equal(sleeping.count(), sleptBefore, '分頁隱藏期間完全無update，恢復首格仍不可補播舊動作');
+  sleeping.game.player.currentAction = 'idle'; sleeping.settle();
+  sleeping.game.player.currentAction = 'roll'; sleeping.tick();
+  assert.ok(sleeping.count() > sleptBefore, '恢復後下一個真正新動作仍應有聲');
+  results.push('靜音／隱藏／暫停／音效0%消費動作狀態，恢復不補播，新的動作恢復聲音');
+  for (const h of [start, events, motion]) { assert.deepEqual(h.errors, []); assert.deepEqual(h.warnings, []); }
+  return results;
 }
 
 async function checkAudio() {
@@ -288,8 +524,9 @@ async function checkAudio() {
   assert.ok(denied.panel.children.at(-1).textContent.includes('無法儲存'));
   assert.equal(h.errors.length, 0); assert.equal(denied.errors.length, 0);
   results.push('重新載入靜音／通道音量、無效偏好回退、儲存失敗仍套用並顯示原因');
+  results.push(...await checkInteractions());
   return results;
 }
 
-module.exports = { makeAudioHarness, checkAudio };
+module.exports = { makeAudioHarness, checkAudio, checkInteractions };
 if (require.main === module) checkAudio().then((results) => console.log(JSON.stringify({ audio: results }, null, 2))).catch((error) => { console.error(error); process.exitCode = 1; });
