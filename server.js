@@ -70,11 +70,20 @@ async function makeModel3d(falKey, imageDataUrl) {
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`圖轉模型失敗（${res.status}）：${text.slice(0, 200)}`);
-  const url = JSON.parse(text).model_mesh?.url;
+  let result;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    throw new Error(`圖轉模型回傳格式錯誤：${text.slice(0, 200)}`);
+  }
+  const url = result.model_mesh?.url;
   if (!url) throw new Error('圖轉模型的回傳裡沒有模型檔');
   const file = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!file.ok) throw new Error(`下載模型檔失敗（${file.status}）`);
   const buf = Buffer.from(await file.arrayBuffer());
+  if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'glTF' || buf.readUInt32LE(4) !== 2 || buf.readUInt32LE(8) !== buf.length) {
+    throw new Error('下載的模型檔不是有效的 GLB');
+  }
   return { model: `data:model/gltf-binary;base64,${buf.toString('base64')}`, bytes: buf.length, ms: Date.now() - started };
 }
 
@@ -433,8 +442,8 @@ async function main() {
           sendJson(res, 503, { error: model3dOff ? '目前關閉了立體模型（測試期間）' : '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
           return;
         }
-        if (typeof image !== 'string' || !image.startsWith('data:image/')) {
-          sendJson(res, 400, { error: '請傳入 data:image 開頭的武器圖' });
+        if (typeof image !== 'string' || !/^data:image\/(?:png|jpe?g|webp);base64,/i.test(image)) {
+          sendJson(res, 400, { error: '請傳入 PNG、JPEG 或 WebP 的武器圖' });
           return;
         }
         const blocked = checkLimit('model3d', req);

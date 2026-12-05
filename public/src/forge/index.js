@@ -9,7 +9,7 @@ import { createForgePanel } from './panel.js';
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
 const DEV_WEAPONS = [
   { name: '酸雷爆擊錘', kind: '戰錘', element: '雷', attackStyle: 'smash', attack: 6, skillName: '檸檬落雷', imageUrl: '/assets/weapons/dev-hammer.png', modelUrl: '/assets/weapons/dev-hammer.glb' },
-  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/weapons/dev-sword.glb' },
+  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/models/_test/rodin-sword-z.glb' },
   { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
   // 兩個測試道具（沒有圖檔，用符號代替）
   { name: '乘風滑翔傘', kind: '滑翔傘', element: '風', attackStyle: 'smash', attack: 1, skillName: '御風而行', use: 'glide', item: '雨傘', durability: 8 },
@@ -215,7 +215,7 @@ function buildWeaponObject(weapon) {
 export async function setWeaponModel(weapon, url, group = weapon.object3D) {
   try {
     const gltf = await gltfLoader.loadAsync(url);
-    const model = normalizeModel(gltf.scene);
+    const model = normalizeModel(gltf.scene, weapon);
     if (group.userData.flat) group.remove(group.userData.flat);
     group.add(model);
     weapon.modelUrl = url;
@@ -248,22 +248,39 @@ function makeProp(weapon) {
 }
 
 // 把外部來的模型整理成約定的樣子：握柄在原點、本體往 +Y 延伸、大小固定
-function normalizeModel(model) {
-  const box = new THREE.Box3().setFromObject(model);
+function normalizeModel(model, weapon) {
+  const wrap = new THREE.Group();
+  const oriented = new THREE.Group();
+  oriented.add(model);
+  const sourceBox = new THREE.Box3().setFromObject(oriented);
+  const sourceSize = sourceBox.getSize(new THREE.Vector3());
+  const sourceMax = Math.max(sourceSize.x, sourceSize.y, sourceSize.z);
+  const sourceOtherMax = sourceSize.x === sourceMax
+    ? Math.max(sourceSize.y, sourceSize.z)
+    : sourceSize.y === sourceMax ? Math.max(sourceSize.x, sourceSize.z) : Math.max(sourceSize.x, sourceSize.y);
+  const isLong = sourceMax >= Math.max(sourceOtherMax, 0.001) * LONG_ASPECT;
+  const mode = weapon.mode || 'grip';
+
+  // 轉模型服務有時會把長軸放在 X 或 Z；握柄模式統一轉成沿 +Y。
+  if (isLong && mode !== 'palm') {
+    if (sourceSize.x >= sourceSize.y && sourceSize.x >= sourceSize.z) oriented.rotation.z = Math.PI / 2;
+    else if (sourceSize.z > sourceSize.y) oriented.rotation.x = -Math.PI / 2;
+  }
+
+  oriented.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(oriented);
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const wrap = new THREE.Group();
-  wrap.add(model);
-  const isLong = size.y >= Math.max(size.x, size.z) * LONG_ASPECT;
-  if (isLong) {
-    // 長形武器：握在靠近底端的地方
-    model.position.set(-center.x, -(box.min.y + size.y * GRIP_RATIO), -center.z);
-    wrap.scale.setScalar(WEAPON_LENGTH / size.y);
-  } else {
-    // 不是長形的：握在底部邊緣（往上 12%），東西露在手的上方，不會整隻手埋在正中間
-    model.position.set(-center.x, -(box.min.y + size.y * 0.12), -center.z);
-    wrap.scale.setScalar(COMPACT_SIZE / Math.max(size.x, size.y, size.z));
-  }
+  const maxEdge = Math.max(size.x, size.y, size.z);
+  if (!Number.isFinite(maxEdge) || maxEdge < 0.001) throw new Error('模型沒有可用的尺寸');
+
+  // 手掌、背負與放置型道具以中心對準；握柄型模型則讓底端落在手掌心。
+  const centerOnHand = ['palm', 'back', 'place'].includes(mode);
+  const gripY = centerOnHand ? center.y : box.min.y + size.y * GRIP_RATIO;
+  oriented.position.set(-center.x, -gripY, -center.z);
+  wrap.add(oriented);
+  wrap.scale.setScalar(isLong ? WEAPON_LENGTH / size.y : COMPACT_SIZE / maxEdge);
+
   model.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
   });
