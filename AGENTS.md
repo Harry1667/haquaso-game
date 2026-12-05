@@ -21,7 +21,7 @@
 ### 06:40 追加（隊長 Harry 決定）
 - **`b-combat` 上 04:18 之後的三個提交不合進 main**（彈簧音效 `5e5e0df`、`66ce302`、暫停時音訊淡出 `6907b9c`）。要繼續做請從最新的 origin/main 開新分支，不要把這三個提交再帶回來；舊分支留著不用刪。
 - 鍛造武器預設耐久 20 → 45，特殊道具大致加倍（`core/rules.js`）。
-- 主角掉下山會大叫：`world/index.js` 發 `player:falling`（已寫進 CONTRACT），`audio/impact.js` 播 `player-fall-scream.mp3`。
+- 掉下山的大叫聲試過、效果不好，已拿掉，隊長決定不做。`world/index.js` 仍會發 `player:falling`（已寫進 CONTRACT），目前沒有人接。
 - 進入某一層時，下一層的怪會先生成（`combat/index.js` 的 zone:entered），不在同一層的怪只待機。
 - 命中再疊中頻敲裂聲、擊殺疊碎裂聲；鍛造完成的粒子加倍、閃光與衝擊波加強（`forge/panel.js`）。
 
