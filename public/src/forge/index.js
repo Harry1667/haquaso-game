@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL, EFFECT_ICON, EFFECT_LABEL, EFFECT_DURABILITY, EFFECT_TIP, healAmount } from '../core/rules.js';
 import { createForgePanel } from './panel.js';
+import { softType, softify, updateSoft, softPlaneGeometry, SOFT_LENGTH, SOFT_REACH } from './soft.js';
 
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
 const DEV_WEAPONS = [
@@ -38,6 +39,17 @@ const DEV_SPECIALS = [
   { name: '滑溜溜香蕉皮', kind: '香蕉皮陷阱', element: '草', attackStyle: 'shoot', attack: 3, skillName: '腳底抹油', effect: 'trap', mode: 'palm', item: '香蕉皮' },
   { name: '元氣雞腿便當', kind: '補血便當', element: '愛', attackStyle: 'magic', attack: 6, skillName: '吃飽再打', effect: 'heal', mode: 'palm', item: '便當' },
   { name: '鍋蓋守護盾', kind: '圓盾', element: '鋼', attackStyle: 'smash', attack: 3, skillName: '鏘的一聲', effect: 'guard', mode: 'palm', item: '鍋蓋' },
+];
+
+// 第三組測試道具（網址帶 ?dev=3）：三把會甩動的軟武器，加一把一般的劍對照
+const DEV_SOFT = [
+  { name: '閃電充電鞭', kind: '長鞭', element: '雷', attackStyle: 'slash', attack: 5, skillName: '快充一鞭', item: '充電線', imageUrl: '/assets/weapons/dev-whip.png', modelUrl: '/assets/weapons/dev-whip.glb' },
+  { name: '鏗鏘鐵鎖鏈', kind: '鎖鏈', element: '鋼', attackStyle: 'slash', attack: 5, skillName: '橫掃千軍', item: '鐵鍊', imageUrl: '/assets/weapons/dev-chain.png', modelUrl: '/assets/weapons/dev-chain.glb' },
+  { name: '滑鼠流星錘', kind: '流星錘', element: '雷', attackStyle: 'smash', attack: 7, skillName: '右鍵重擊', item: '有線滑鼠', imageUrl: '/assets/weapons/dev-flail.png', modelUrl: '/assets/weapons/dev-flail.glb' },
+  // 同樣三把，但沒有立體模型：看平面圖甩起來的樣子
+  { name: '平面充電鞭', kind: '長鞭', element: '雷', attackStyle: 'slash', attack: 5, skillName: '快充一鞭', item: '充電線', imageUrl: '/assets/weapons/dev-whip.png' },
+  { name: '平面流星錘', kind: '流星錘', element: '雷', attackStyle: 'smash', attack: 7, skillName: '右鍵重擊', item: '有線滑鼠', imageUrl: '/assets/weapons/dev-flail.png' },
+  DEV_WEAPONS[1],
 ];
 
 // 身上沒有武器時用拳頭：打不壞，但很弱
@@ -101,6 +113,7 @@ export async function init(g) {
   // 盾牌擋下一次攻擊：也扣一點耐久（乙發出）
   game.events.on('player:blocked', ({ weapon }) => game.inventory.use(weapon));
   if (query.get('dev') === '2') devSet = DEV_SPECIALS;
+  if (query.get('dev') === '3') devSet = DEV_SOFT;
   else if (!devMode && !query.has('empty')) devSet = STARTER_WEAPONS;
   if (devMode || devSet === STARTER_WEAPONS) giveDevWeapons();
   refresh();
@@ -165,7 +178,7 @@ function updateStartHint() {
   startHint.hidden = !show;
 }
 
-export function update() {
+export function update(dt = 0) {
   updateStartHint();
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
@@ -173,6 +186,9 @@ export function update() {
   else if (input.pressed('Escape')) panel.close();
   faceFlatToCamera();
   if (game.paused) return;
+  // 軟的武器（鞭子、鎖鏈、流星錘）：拿在手上的那一把每一格甩動
+  const rig = game.inventory.current.object3D?.userData.softRig;
+  if (rig) updateSoft(rig, dt);
   for (let i = 0; i < MAX_WEAPONS; i += 1) {
     if (input.pressed(`Digit${i + 1}`)) game.inventory.select(i);
   }
@@ -182,8 +198,10 @@ export function update() {
 // 每一格讓那片圖繞著握柄的軸轉向鏡頭，任何角度都看得到。
 const flatLocal = new THREE.Vector3();
 function faceFlatToCamera() {
-  const flat = game.inventory?.current?.object3D?.userData.flat;
-  if (!flat?.parent || !game.camera) return;
+  const current = game.inventory?.current;
+  const flat = current?.object3D?.userData.flat;
+  // 背在背上的道具要貼著背，不能跟著鏡頭轉（不然整張圖會繞著身體打轉、切進身體）
+  if (!flat?.parent || !game.camera || current.mode === 'back') return;
   flat.parent.worldToLocal(flatLocal.copy(game.camera.position));
   flat.rotation.y = Math.atan2(flatLocal.x - flat.position.x, flatLocal.z - flat.position.z);
 }
@@ -191,6 +209,8 @@ function faceFlatToCamera() {
 const LAUNCHER = /弓|弩|槍|砲|炮|銃|吹箭/;
 const BOW = /弓/; // 弓握在弓身正中間；弩、槍、砲握在尾端，發射時指向前方
 const GLIDER_SIZE = 1.5; // 不是長形的滑翔道具（降落傘、風箏）撐開的寬度
+const BACK_WING_SIZE = 1.2; // 背在背上的滑翔道具（翅膀、滑翔翼、披風）最長的一邊，通常是翼展
+const BACK_PACK_SIZE = 0.8; // 背在背上的飛行道具（火箭、噴射背包、竹蜻蜓）最長的一邊
 // 拉弓動作拉滿時，「主角的正前方」在右手掛點座標裡的方向（demo-draw/hero-rig/rig.js 量出來的）
 const BOW_FORWARD = new THREE.Vector3(0.86, 0, 0.52);
 
@@ -217,6 +237,7 @@ export function makeWeapon(data) {
     skillName: data.skillName || '',
     use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 上升道具
     effect, // '' 一般武器｜explode｜burn｜pull｜dud｜trap｜heal｜guard，見 core/rules.js
+    soft: softType(data), // '' 硬的｜whip 鞭子｜chain 鎖鏈｜flail 流星錘：會甩動，見 soft.js
     // 怎麼拿、怎麼用：grip 握柄｜palm 手掌｜overhead 舉在頭上｜back 背在背上｜place 放在地上｜climb 靠牆攀爬
     mode: data.mode || (data.use === 'glide' ? 'overhead' : effect ? 'palm' : 'grip'),
     item: data.item || '', // 原本是什麼東西
@@ -227,6 +248,7 @@ export function makeWeapon(data) {
     object3D: null,
   };
   nextId += 1;
+  if (weapon.soft) weapon.reach = SOFT_REACH; // 比較長，近戰打得比較遠（乙會讀這個）
   weapon.object3D = buildWeaponObject(weapon);
   weapon.makeProp = () => makeProp(weapon);
   return weapon;
@@ -285,14 +307,20 @@ function buildWeaponObject(weapon) {
   const group = new THREE.Group();
   const tex = loader.load(weapon.imageUrl, undefined, undefined, () => console.error(`武器圖載入失敗：${weapon.imageUrl}`));
   tex.colorSpace = THREE.SRGBColorSpace;
-  const flat = new THREE.Mesh(
-    new THREE.PlaneGeometry(WEAPON_LENGTH, WEAPON_LENGTH),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide }),
-  );
+  const material = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide });
+  let flat;
+  if (weapon.soft) {
+    // 軟的武器：平面切成很多段，包在一個群組裡長骨頭（群組負責擺位置和轉向鏡頭）
+    flat = new THREE.Group();
+    flat.add(new THREE.Mesh(softPlaneGeometry(SOFT_LENGTH), material));
+  } else {
+    flat = new THREE.Mesh(new THREE.PlaneGeometry(WEAPON_LENGTH, WEAPON_LENGTH), material);
+  }
   flat.rotation.y = Math.PI / 2; // 側面朝前，揮起來才看得到整把
   layoutFlat(weapon, flat);
   group.add(flat);
   group.userData.flat = flat;
+  if (weapon.soft) group.userData.softRig = softify(flat, weapon.soft);
   if (weapon.modelUrl) setWeaponModel(weapon, weapon.modelUrl, group);
   return group;
 }
@@ -309,6 +337,7 @@ export async function setWeaponModel(weapon, url, group = weapon.object3D) {
     group.add(model);
     group.userData.wrap = model;
     group.userData.raw = gltf.scene;
+    if (weapon.soft) group.userData.softRig = softify(model, weapon.soft);
     weapon.modelUrl = url;
     weapon.is3D = true;
     game.events.emit('weapon:upgraded', { weapon });
@@ -328,9 +357,16 @@ export function setHoldInfo(weapon, info) {
   if (group.userData.raw) {
     group.remove(group.userData.wrap);
     group.userData.raw.position.set(0, 0, 0);
+    showRaw(group.userData.raw);
     group.userData.wrap = normalizeModel(group.userData.raw, weapon);
     group.add(group.userData.wrap);
+    if (weapon.soft) group.userData.softRig = softify(group.userData.wrap, weapon.soft);
   }
+}
+
+// 軟的武器長骨頭時會把原本的網格藏起來；要重新擺的時候先讓它們回來
+function showRaw(raw) {
+  raw.traverse((o) => { if (o.isMesh) o.visible = true; });
 }
 
 // 握在武器長度的幾成處（從尾端算起）。手掌、背負、放置型不看這個。
@@ -341,8 +377,15 @@ function gripRatio(weapon) {
 
 // 平面圖：轉成尖端朝上，再把握的位置移到手上
 function layoutFlat(weapon, flat) {
-  flat.rotation.z = TIP_TURN[weapon.holdInfo?.tip] || 0;
-  flat.position.y = WEAPON_LENGTH * (0.5 - gripRatio(weapon));
+  if (weapon.mode === 'back') {
+    // 背負型：圖保持原本的上下左右，正面朝後貼在背上，中心對準背部掛點；握法（尖端、握點）跟它無關
+    flat.rotation.set(0, 0, 0);
+    flat.position.y = 0;
+    return;
+  }
+  // 軟的武器一律畫成握柄在下、筆直往上，不照 AI 說的方向轉（骨頭是沿著往上的方向排的）
+  flat.rotation.z = weapon.soft ? 0 : TIP_TURN[weapon.holdInfo?.tip] || 0;
+  flat.position.y = (weapon.soft ? SOFT_LENGTH : WEAPON_LENGTH) * (0.5 - gripRatio(weapon));
 }
 
 // 放置型、攀爬型的道具要擺在場景裡：複製一份外觀，整理成「底部在原點、立在地上」。
@@ -380,7 +423,8 @@ function normalizeModel(model, weapon) {
   const mode = weapon.mode || 'grip';
 
   // 轉模型服務有時會把長軸放在 X 或 Z；握柄模式統一轉成沿 +Y。
-  if (isLong && mode !== 'palm') {
+  // 背負型（翅膀、滑翔翼）本來就是橫向展開的，照圖的方向掛，不能立起來。
+  if (isLong && mode !== 'palm' && mode !== 'back') {
     const alongX = sourceSize.x >= sourceSize.y && sourceSize.x >= sourceSize.z;
     if (alongX) oriented.rotation.z = Math.PI / 2;
     else if (sourceSize.z > sourceSize.y) oriented.rotation.x = -Math.PI / 2;
@@ -399,10 +443,15 @@ function normalizeModel(model, weapon) {
   // 手掌、背負與放置型道具以中心對準；握柄型模型則讓底端落在手掌心。
   const centerOnHand = ['palm', 'back', 'place'].includes(mode);
   const gripY = centerOnHand ? center.y : box.min.y + size.y * gripRatio(weapon);
-  oriented.position.set(-center.x, -gripY, -center.z);
+  // 背負型：貼身的那一面（模型的背面）對齊掛點，整個模型都在背的外側，不會插進身體。
+  oriented.position.set(-center.x, -gripY, mode === 'back' ? -box.min.z : -center.z);
   wrap.add(oriented);
-  const compact = weapon.use === 'glide' && mode !== 'back' ? GLIDER_SIZE : COMPACT_SIZE;
-  wrap.scale.setScalar(isLong ? WEAPON_LENGTH / size.y : compact / maxEdge);
+  if (mode === 'back') {
+    wrap.scale.setScalar((weapon.use === 'glide' ? BACK_WING_SIZE : BACK_PACK_SIZE) / maxEdge);
+  } else {
+    const compact = weapon.use === 'glide' ? GLIDER_SIZE : COMPACT_SIZE;
+    wrap.scale.setScalar(isLong ? (weapon.soft ? SOFT_LENGTH : WEAPON_LENGTH) / size.y : compact / maxEdge);
+  }
   if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center, weapon.holdInfo?.string);
 
   model.traverse((o) => {
@@ -496,11 +545,6 @@ function refresh() {
   const onBack = current.mode === 'back' && game.player?.backSlot;
   if (onBack && backHolder.parent !== game.player.backSlot) game.player.backSlot.add(backHolder);
   if (current.object3D) (onBack ? backHolder : holder).add(current.object3D);
-  if (onBack) {
-    // 平面圖本來是側面朝前（給手拿用），背在背上要轉成正面朝後，並往下移到背部中間，從背後才看得到
-    backHolder.rotation.y = current.is3D ? 0 : Math.PI / 2;
-    backHolder.position.y = current.is3D ? 0 : -WEAPON_LENGTH * (0.5 - GRIP_RATIO);
-  }
   renderBar();
   game.events.emit('weapon:changed', { weapon: current });
 }

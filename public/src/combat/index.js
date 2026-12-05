@@ -667,7 +667,7 @@ function onPlayerAttack({ weapon, origin, facing }) {
     const dx = m.position.x - origin.x;
     const dz = m.position.z - origin.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > MELEE_RANGE + m.radius) continue;
+    if (dist > MELEE_RANGE + (weapon.reach || 0) + m.radius) continue; // 鞭子、鎖鏈這類比較長的武器打得比較遠
     // 夾角：怪物的方向和主角面向的方向差多少
     const angle = dist < 0.001 ? 0 : Math.acos(Math.min(1, Math.max(-1, (dx * facing.x + dz * facing.z) / dist)));
     if (angle > MELEE_HALF_ANGLE) continue;
