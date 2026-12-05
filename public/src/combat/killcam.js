@@ -12,7 +12,7 @@ const FREEZE_LAST = 0.7; // 最後一隻的定格秒數
 const SLOWMO_SPEED = 0.35; // 死亡動作慢動作的速度
 const SLOWMO_TIME = 1.0; // 慢動作持續多久（遊戲秒數）
 const CAM_TIME = 1.5; // 鏡頭推近持續多久
-const CAM_BLEND = 0.85; // 特寫鏡頭和原本鏡頭混合的比例（0～1）
+const CAM_BLEND = 0.5; // 特寫鏡頭和原本鏡頭混合的比例（0～1）。只有打倒魔王才會動鏡頭
 const CAM_SIDE = 4.2; // 特寫鏡頭在怪物側邊多遠
 const CAM_BACK = 2.2; // 往主角那一側退多少，讓主角和怪物都入鏡
 const CAM_UP = 1.3; // 比怪物身體中間高多少
@@ -131,7 +131,8 @@ export function playKill(m, weapon, isLast) {
   if (Number.isFinite(shotGround)) shot.y = Math.max(shot.y, shotGround + 1.3);
   // 看的點：怪物和主角中間偏怪物
   const aim = center.clone().lerp(new THREE.Vector3(p.x, center.y, p.z), 0.3);
-  cam = { m, t: 0, shot, aim };
+  // 一般的怪不動鏡頭：每殺一隻視角就被拉到側邊再彈回來，玩家會暈，也會打斷操作
+  cam = isLast ? { m, t: 0, shot, aim } : null;
 }
 
 const dissolveWhite = new THREE.Color(0xffffff);

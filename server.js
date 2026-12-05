@@ -22,6 +22,17 @@ const ATTACK_STYLES = ['smash', 'slash', 'shoot', 'magic'];
 const USES = ['weapon', 'glide', 'bounce'];
 // 東西在遊戲裡怎麼拿、怎麼用。每一種在遊戲裡有事先做好的行為和動作，生成的模型只是外觀
 const MODES = { weapon: ['grip', 'palm'], glide: ['overhead', 'back'], bounce: ['place', 'climb', 'back', 'grip'] };
+// 特殊效果：有填的話，這樣東西不是一般的武器，遊戲裡有另外做好的行為（combat/effects.js）。
+// 每一種的攻擊方式和拿法是固定的，不讓 AI 自己配，免得出現「用敲的炸彈」。
+const EFFECTS = {
+  explode: { attack_style: 'shoot', mode: 'palm' }, // 丟出去，落地爆炸，範圍傷害
+  burn: { attack_style: 'shoot', mode: 'palm' }, // 丟出去，落地留一片火
+  pull: { attack_style: 'magic', mode: 'palm' }, // 放出一個漩渦，把怪吸過去
+  dud: { attack_style: 'shoot', mode: 'palm' }, // 丟出去，沒有傷害
+  trap: { attack_style: 'shoot', mode: 'palm' }, // 丟在地上，怪踩到會滑倒
+  heal: { attack_style: 'magic', mode: 'palm' }, // 吃掉或喝掉，補血
+  guard: { attack_style: 'smash', mode: 'palm' }, // 拿在手上，擋下正面的攻擊
+};
 // 鍛造爐旁邊的關卡需要什麼。前端把代號傳來，這裡換成給 AI 看的話
 const NEED_TEXT = {
   smash: '玩家前面的路被一塊大岩石擋住，需要能敲碎它的鈍器。這樣東西如果說得通，就優先做成 smash 類的武器（錘、棒、槌）。',
@@ -188,6 +199,12 @@ const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」
    例如：雨傘→長劍、寶特瓶→戰錘、保溫瓶→狼牙棒、硬幣→手裡劍、耳機→音波砲、尺→武士刀、橡皮筋→彈弓、
    手機→魔法書、鑰匙→匕首、滑鼠→流星錘、吹風機→火焰噴射槍、筆→魔杖或飛鏢、書→盾牌或魔法書。
    不要每次都選劍和錘，也不要把東西變成盾牌，除非它真的又扁又大。
+   圓柱形或方塊形的日常物品（手機、水壺、罐子、盒子、遙控器）不要一律做成錘子：先想它的招牌功能能變成什麼
+   （會響的→音波、會亮的→光束、會噴的→噴射、能裝東西的→投擲、有按鍵的→魔法書或遙控法杖），真的想不到別的才用錘。
+   動物、寵物、玩偶、公仔、機器人、玩家畫的角色或生物，都算「夥伴」：做成「長得像牠的武器」，
+   例如狗→狗頭長棍、貓→貓掌拳套、機器人→機械臂重錘、畫的龍→龍形長槍，weapon_kind 要帶到牠（例如「狗頭長棍」）。
+   這時 reason 要用無奈又好笑的語氣說「看來最好的夥伴也能拿來當武器」這個意思（每次換個說法，不要照抄）。
+   真人不算夥伴，照第 3 條的「空氣」處理。
    判斷種類時先看整體比例和招牌特徵，不要只因為「有尖頭」就當成槍或矛：
    - 握柄尾端有圓環、刃短而寬呈菱形或葉形、握柄和刃差不多長 → 苦無（shoot）；
    - 握柄很長、尖頭只佔全長一小段 → 長槍或矛；刃比握柄長很多 → 劍或刀；
@@ -237,9 +254,22 @@ const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」
    - use 是 bounce：place（放在地上踩上去彈起來：跳床、彈簧墊、床墊、氣墊）、climb（靠在牆上爬上去：梯子、繩梯、藤蔓、長桿）、
      back（背在背上或抓著往上飛：火箭、噴射背包、氣球、竹蜻蜓）、grip（穿在腳上或握在手上：彈簧鞋、彈簧杖）。
    手繪時以玩家畫的東西為準：畫跳床就是 place，畫梯子就是 climb，畫火箭就是 back。
+9. effect 是特殊效果。大多數東西填空字串 ""。只有東西本身明顯就是下面某一類（或玩家畫的就是那一類）才填，填了之後 use 一律是 weapon：
+   - explode：會爆炸的投擲物。炸彈、手榴彈、鞭炮、煙火、地雷、一顆畫了引信的球。丟出去落地爆炸。
+   - burn：會起火的投擲物。燃燒瓶、裝著火的瓶子、油燈、打火機、火把。丟出去在地上燒一片火。element 要是火。
+   - pull：會把東西吸進去的。黑洞、漩渦、龍捲風、吸塵器、排水孔、磁鐵。放出一個漩渦把敵人吸過去。
+   - dud：沒有用的小垃圾。揉成一團的紙、用過的衛生紙、空的包裝袋、瓶蓋、發票、果核、橡皮擦屑。可以丟，但完全沒有傷害。
+     名字和說明要老實承認它沒用但很有喜感（例如「真的只是垃圾」）。
+   - trap：放在地上讓敵人踩到的陷阱。香蕉皮、圖釘、積木、彈珠、肥皂、捕獸夾、一灘油。敵人踩到會滑倒。
+   - heal：吃的和喝的本身。便當、麵包、水果（整根香蕉算這個，香蕉皮才是 trap）、零食、糖果、手搖飲、罐裝或瓶裝飲料、咖啡、藥水。
+     吃掉或喝掉可以補血。空的杯子、保溫瓶、水壺這類「容器」不算，照常當武器。attack 改成代表「補多少」：越豐盛、越好吃給越高，4 到 10。
+   - guard：盾牌。又扁又大、能擋在身前的東西（鍋蓋、托盤、砧板、筆電、厚書、識別證、資料夾），或玩家畫的就是盾牌。拿在手上可以擋下正面的攻擊。
+   有填 effect 時，weapon_kind 寫那樣東西的種類（例如「爆裂彈」「燃燒瓶」「迷你黑洞」「香蕉皮陷阱」「補血便當」「圓盾」），
+   weapon_name、skill_name、skill_desc 也要是那種東西的感覺，design 的第②點改寫「這樣東西的主體長什麼樣」。
+   關卡提示（需要敲碎岩石、需要上升、需要滑翔）優先：東西只要說得通能滿足提示，就照提示選，effect 填空字串。
 
 只輸出 JSON：
-{"use":"weapon|glide|bounce","mode":"grip|palm|overhead|back|place|climb","item":"你看到的東西","source":"實物 或 手繪 或 看不出來","weapon_name":"","weapon_kind":"武器種類","element":"屬性，2到3個字","attack_style":"smash|slash|shoot|magic","attack":數字,"skill_name":"","skill_desc":"","reason":"","design":""}`;
+{"use":"weapon|glide|bounce","mode":"grip|palm|overhead|back|place|climb","effect":"空字串或 explode|burn|pull|dud|trap|heal|guard","item":"你看到的東西","source":"實物 或 手繪 或 看不出來","weapon_name":"","weapon_kind":"武器種類","element":"屬性，2到3個字","attack_style":"smash|slash|shoot|magic","attack":數字,"skill_name":"","skill_desc":"","reason":"","design":""}`;
 
 async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
   // 玩家填的「這是什麼」只當成辨認物品的線索，不能改變評分規則
@@ -277,17 +307,22 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
     throw new Error(`AI 回傳的不是 JSON：${raw.slice(0, 120)}`);
   }
   // 整理成前端可以直接用的格式，數值超出範圍就拉回來
-  const use = USES.includes(w.use) ? w.use : 'weapon';
+  // 特殊效果只會出現在武器上；選了滑翔或上升道具就不算
+  const effect = w.use !== 'glide' && w.use !== 'bounce' && Object.hasOwn(EFFECTS, w.effect) ? w.effect : '';
+  const use = effect ? 'weapon' : USES.includes(w.use) ? w.use : 'weapon';
+  const attack = Math.min(10, Math.max(1, Math.round(Number(w.attack) || 1)));
   return {
     use,
-    mode: MODES[use].includes(w.mode) ? w.mode : MODES[use][0],
+    effect,
+    mode: effect ? EFFECTS[effect].mode : MODES[use].includes(w.mode) ? w.mode : MODES[use][0],
     item: String(w.item || '不明物體'),
     source: String(w.source || '看不出來'),
     weapon_name: String(w.weapon_name || '無名之物'),
     weapon_kind: String(w.weapon_kind || '怪東西'),
     element: String(w.element || '無').replace(/屬性$/, '') || '無',
-    attack_style: ATTACK_STYLES.includes(w.attack_style) ? w.attack_style : 'smash',
-    attack: use === 'weapon' ? Math.min(10, Math.max(1, Math.round(Number(w.attack) || 1))) : 1,
+    attack_style: effect ? EFFECTS[effect].attack_style : ATTACK_STYLES.includes(w.attack_style) ? w.attack_style : 'smash',
+    // 小垃圾沒有傷害；補血道具最少補得到一點
+    attack: effect === 'dud' ? 0 : effect === 'heal' ? Math.max(4, attack) : use === 'weapon' ? attack : 1,
     skill_name: String(w.skill_name || ''),
     skill_desc: String(w.skill_desc || ''),
     reason: String(w.reason || ''),
@@ -339,10 +374,22 @@ async function requestFromText(apiKey, prompt) {
 // 畫武器圖的設計規則（使用者定的四條）：
 // 一、原物變成握柄或核心零件  二、戰鬥部位是真正的武器
 // 三、物品的聯想變成屬性特效  四、真實文字和商標換成符文
-function buildPrompt({ source, item, weapon_kind, element, design, style, use, mode }) {
+// 特殊效果的東西各自長什麼樣。措辭避開「炸彈」「汽油彈」這類字，用遊戲道具的說法，免得被安全系統擋下。
+const EFFECT_PART = {
+  explode: '主體是一顆可以握在手裡丟出去的奇幻爆裂彈道具：圓滾滾的彈體，頂端有一小段引信或發光的核心，卡通造型。',
+  burn: '主體是一瓶奇幻火焰藥劑：厚玻璃瓶裡裝著發亮的橘紅色液體，瓶口有木塞和一小段布條，卡通造型。',
+  pull: '主體是一顆漆黑的圓球，外面套著一圈傾斜的實心金屬環和幾顆小碎石，像被封在裝置裡的迷你黑洞。',
+  dud: '主體就是一件不起眼的小廢物（揉皺的紙團、空罐、瓶蓋這一類），畫得圓圓的、有點可愛，一看就知道沒什麼用。',
+  trap: '主體是一個放在地上讓敵人踩到的奇幻陷阱道具，平放在地上，從斜上方 30 度看，整個完整入鏡。',
+  heal: '主體是一份奇幻冒險遊戲裡的補給品（料理、點心或藥水），保留原物的樣子，加上盤子、瓶塞或發亮的餡料這類奇幻裝飾，看起來很好吃。',
+  guard: '主體是一面奇幻盾牌，正面朝前、置中，原物變成盾面或盾心，外圍包一圈金屬邊框和鉚釘。',
+};
+
+function buildPrompt({ source, item, weapon_kind, element, design, style, use, mode, effect }) {
   const styleText = IMAGE_STYLES[style] || IMAGE_STYLES.cel;
   // 道具不是武器：主體要畫成撐開的傘面、大彈簧這類看得出用途的樣子
-  const part = mode === 'place' ? '主體是放在地上、讓人踩上去彈起來的奇幻彈跳裝置（有彈性的墊面、底下是粗大的金屬彈簧或支架），從斜上方 30 度看，整個裝置完整、穩穩地立著。'
+  const part = EFFECT_PART[effect] ? EFFECT_PART[effect]
+    : mode === 'place' ? '主體是放在地上、讓人踩上去彈起來的奇幻彈跳裝置（有彈性的墊面、底下是粗大的金屬彈簧或支架），從斜上方 30 度看，整個裝置完整、穩穩地立著。'
     : mode === 'climb' ? '主體是可以靠在牆上往上爬的奇幻攀爬工具（梯子、繩梯或有踏點的長桿），又高又窄，筆直直立，從正面看，上下兩端都完整入鏡。'
     : mode === 'back' && use === 'bounce' ? '主體是可以背在背上、帶人往上飛的奇幻飛行裝置（火箭、噴射筒或一束氣球），筆直直立，噴口或綁繩在正下方。'
     : mode === 'back' ? '主體是可以背在背上的奇幻滑翔裝置（一對展開的翅膀或翼膜），左右對稱展開，從正面看。'
@@ -572,6 +619,14 @@ async function main() {
         }
         const url = new URL(req.url, 'http://localhost');
         if (req.method === 'GET' && url.pathname === '/api/worker/next') {
+          // 只有一個工人、一次做一件：它回來要新工作時還掛在「處理中」的，就是交出去卻沒收到的
+          // （例如工人等到一半被關掉，連線還留在反向代理上）。放回佇列最前面重做。
+          for (const lost of jobs.values()) {
+            if (lost.status !== 'working') continue;
+            lost.status = 'queued';
+            jobQueue.unshift(lost);
+            console.log(`[${now()}] 轉模型｜有一件交出去沒回來，放回佇列重做`);
+          }
           const job = await takeJob(req);
           if (!job) {
             res.writeHead(204).end();
@@ -685,12 +740,12 @@ async function main() {
         const cleanHint = String(hint || '').replace(/[\r\n「」"'`]/g, ' ').trim().slice(0, 20);
         // 圖片只轉交給 OpenAI，不寫進硬碟；log 只記鑑定結果的文字
         const r = await forgeWeapon(apiKey, image, cleanHint, String(need || ''));
-        console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${cleanHint ? `玩家說：${cleanHint}｜` : ''}${r.item}（${r.source}）→ 【${r.use}/${r.mode}】${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
+        console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${cleanHint ? `玩家說：${cleanHint}｜` : ''}${r.item}（${r.source}）→ 【${r.use}/${r.mode}${r.effect ? `/${r.effect}` : ''}】${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
         // 實物才進快取。做過的就沿用當時的屬性和攻擊方式，才會和存好的武器圖一致
         if (r.source === '實物' && r.weapon_name !== '空氣') {
           const key = cacheKey(r.item, r.weapon_kind);
           const hit = cacheIndex[key];
-          if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style, use: hit.use || 'weapon', mode: hit.mode || r.mode });
+          if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style, use: hit.use || 'weapon', mode: hit.mode || r.mode, effect: hit.effect || '' });
           r.ticket = makeTicket(key);
         }
         sendJson(res, 200, r);
@@ -717,11 +772,11 @@ async function main() {
           return;
         }
         const clip = (v, n) => String(v || '').slice(0, n);
-        const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20), use: USES.includes(d.use) ? d.use : 'weapon', mode: clip(d.mode, 10) };
+        const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20), use: USES.includes(d.use) ? d.use : 'weapon', mode: clip(d.mode, 10), effect: Object.hasOwn(EFFECTS, d.effect) ? d.effect : '' };
         const r = await drawWeapon(apiKey, info, d.image);
         if (key && info.source === '實物') {
           await writeCached(key, 'png', r.image);
-          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, mode: info.mode, model: false, at: new Date().toISOString() };
+          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, mode: info.mode, effect: info.effect, model: false, at: new Date().toISOString() };
           await saveCacheIndex();
         }
         console.log(`[${now()}] 畫圖 ${(r.ms / 1000).toFixed(1)} 秒｜${info.source}｜${info.item} → ${info.weapon_kind}｜${info.style || 'cel'}${r.fallback ? '｜重畫被安全系統擋下，改用文字描述畫' : ''}`);
