@@ -260,8 +260,8 @@ function normalizeModel(model) {
     model.position.set(-center.x, -(box.min.y + size.y * GRIP_RATIO), -center.z);
     wrap.scale.setScalar(WEAPON_LENGTH / size.y);
   } else {
-    // 不是長形的：握在正中央
-    model.position.set(-center.x, -center.y, -center.z);
+    // 不是長形的：握在底部邊緣（往上 12%），東西露在手的上方，不會整隻手埋在正中間
+    model.position.set(-center.x, -(box.min.y + size.y * 0.12), -center.z);
     wrap.scale.setScalar(COMPACT_SIZE / Math.max(size.x, size.y, size.z));
   }
   model.traverse((o) => {
