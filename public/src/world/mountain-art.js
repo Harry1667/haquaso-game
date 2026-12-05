@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toonMaterial } from './toon.js';
+import { buildDecor, createSway } from './mountain-decor.js';
 
 const BOX = new THREE.BoxGeometry();
 const STONE = new THREE.IcosahedronGeometry(1, 0);
@@ -7,6 +8,7 @@ const LEAVES = new THREE.IcosahedronGeometry(1, 1);
 const TRUNK = new THREE.CylinderGeometry(0.58, 1, 1, 6);
 const SPIRE = new THREE.ConeGeometry(1, 1, 5);
 const FLAT = new THREE.PlaneGeometry();
+const STEM = new THREE.CylinderGeometry(0.6, 1, 1, 4);
 const GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
 function createBatches(root) {
@@ -65,16 +67,21 @@ export function buildScenery(scene, root, layout) {
     return addForge(root, batch, forge);
   });
 
-  addTrail(root, [[0, 14], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, stairs.near[1]]],
-    zones[0].center.y, 1.1, 0xb0a14c);
-  // 岩壁腳下用平台高度，牆頂與後方坡道由岩體網格繪製。
-  addTrail(root, [[stairs.x, stairs.far[1]], [2, -26], [0.2, -31], [1.1, -38], [wall.x, wall.near[1] + 0.12]],
-    zones[1].center.y, 1.2, 0xb49352);
-  addTrail(root, [[wall.x, wall.far[1]], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, launch.near[1]]],
-    zones[2].center.y, 1.15, 0x897984);
-  addTrail(root, [[launch.x, launch.near[1]], [launch.x, launch.far[1]]],
-    launch.near[0], 1.15, 0x897984, launch.far[0]);
-  addTrail(root, [[launch.x, landingZ], [launch.x, -101], [-1, -104]], zones[3].center.y, 1.15, 0x54445b);
+  // 步道：[所在層, 折線點, 半寬, 顏色, 終點高度]。裝飾的擺放規則也靠這份清單避開步道。
+  const trails = [
+    { tier: 0, points: [[0, 14], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, stairs.near[1]]],
+      y: zones[0].center.y, half: 1.1, color: 0xb0a14c },
+    // 岩壁腳下用平台高度，牆頂與後方坡道由岩體網格繪製。
+    { tier: 1, points: [[stairs.x, stairs.far[1]], [2, -26], [0.2, -31], [1.1, -38], [wall.x, wall.near[1] + 0.12]],
+      y: zones[1].center.y, half: 1.2, color: 0xb49352 },
+    { tier: 2, points: [[wall.x, wall.far[1]], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, launch.near[1]]],
+      y: zones[2].center.y, half: 1.15, color: 0x897984 },
+    { tier: 2, points: [[launch.x, launch.near[1]], [launch.x, launch.far[1]]],
+      y: launch.near[0], half: 1.15, color: 0x897984, endY: launch.far[0] },
+    { tier: 3, points: [[launch.x, landingZ], [launch.x, -101], [-1, -104]],
+      y: zones[3].center.y, half: 1.15, color: 0x54445b },
+  ];
+  for (const trail of trails) addTrail(root, trail.points, trail.y, trail.half, trail.color, trail.endY);
 
   addStairs(batch, stairs, obstacles);
   addBounceMarker(root, wall, zones[1].center.y);
@@ -96,6 +103,7 @@ export function buildScenery(scene, root, layout) {
     });
   });
 
+  const swayBlade = createSway(SPIRE, { amp: 0.1, speed: 2.4 });
   let seed = 4927;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -118,13 +126,17 @@ export function buildScenery(scene, root, layout) {
         obstacles.push({ x: px, z: pz, r: scale * 1.4 });
       } else if (index < 2) {
         const shade = i % 3 ? 0x739631 : 0xa9ba44;
-        batch.add(SPIRE, shade, [px, y + 0.11, pz], [0.13, scale, 0.11], [0.2, angle, -0.32], undefined, false);
+        batch.add(SPIRE, shade, [px, y + 0.11, pz], [0.13, scale, 0.11], [0.2, angle, -0.32], swayBlade, false);
         batch.add(SPIRE, shade, [px + 0.13, y + 0.12, pz], [0.10, scale * 0.78, 0.09],
-          [-0.3, angle, 0.36], undefined, false);
+          [-0.3, angle, 0.36], swayBlade, false);
       }
     }
   }
 
+  const decor = buildDecor({
+    batch, root, platforms, zones, forges, entries, trails, groundHeight, obstacles, stairs, wall, launch, landingZ,
+    geo: { BOX, STONE, LEAVES, TRUNK, SPIRE, STEM },
+  });
   const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
   boulder.updateWorldMatrix(true, true);
@@ -148,6 +160,7 @@ export function buildScenery(scene, root, layout) {
   function update(dt, position) {
     elapsed += dt;
     environment(elapsed, position);
+    decor.update(dt, position, elapsed);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
       icon.position.y = forge.y + 3.59 + 0.10 * Math.sin(elapsed * 2.8 + index);
