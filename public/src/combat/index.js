@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { calcDamage, MELEE_STYLES, STYLE_LABEL } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
-import { initFx, updateFx, burst, elementColor } from './fx.js';
+import { initFx, updateFx, burst, ring, shake, hitstop, elementColor } from './fx.js';
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
@@ -43,6 +43,10 @@ const HURT_TIME = 0.45; // 被打中後硬直多久
 const FLASH_TIME = 0.14; // 被打中閃色多久
 const CORPSE_TIME = 1.2; // 死亡動作播完後，屍體停留多久才沉下去消失
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
+const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
+const KNOCKBACK_NORMAL = 2.5;
+const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
+const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 
 let game;
 let root;
@@ -65,6 +69,7 @@ export function update(dt) {
     if (m.gone) continue;
     m.model.mixer.update(dt);
     updateFlash(m, dt);
+    updateKnockback(m, dt);
     if (m.alive) updateMonster(m, dt);
     else updateCorpse(m, dt);
   }
@@ -445,6 +450,18 @@ function reactToHit(m, multiplier) {
   setState(m, 'hurt', HURT_TIME);
 }
 
+// 被打退：有初速，慢慢減速停下來
+function updateKnockback(m, dt) {
+  if (!m.knock) return;
+  m.position.x += m.knock.x * dt;
+  m.position.z += m.knock.z * dt;
+  const decay = Math.max(0, 1 - 9 * dt);
+  m.knock.x *= decay;
+  m.knock.z *= decay;
+  keepInBounds(m);
+  if (Math.hypot(m.knock.x, m.knock.z) < 0.1) m.knock = null;
+}
+
 // 閃色：把每個材質的自發光暫時換成指定顏色，時間到就還原
 function updateFlash(m, dt) {
   if (!m.flash) return;
@@ -521,22 +538,50 @@ function onPlayerAttack({ weapon, origin, facing }) {
   }
 }
 
-// 打中一隻怪。point：打到的位置（沒有就用怪物身體中間），dir：攻擊的方向
+// 打中一隻怪。point：打到的位置（沒有就用怪物身體中間），dir：攻擊的方向（水平）
 function hitMonster(m, weapon, point, dir) {
   if (!m.alive) return;
   const at = point || new THREE.Vector3(m.position.x, m.height - m.size * 0.5, m.position.z);
-  burst(at, elementColor(weapon.element), { count: 22, speed: 5 });
+  const flat = new THREE.Vector3(dir ? dir.x : 0, 0, dir ? dir.z : 1);
+  if (flat.lengthSq() < 0.0001) flat.set(0, 0, 1);
+  flat.normalize();
   const { damage, multiplier } = calcDamage(weapon, m);
   m.hp = Math.max(0, m.hp - damage);
+  playHitFx(m, weapon, multiplier, at, flat);
   showDamage(m, damage, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   if (m.hp <= 0) killMonster(m);
   else reactToHit(m, multiplier);
 }
 
+// 三種命中要一眼分得出來：弱點（大、亮、停頓、打退）、普通、被擋住（灰、彈開、怪物不痛不癢）
+function playHitFx(m, weapon, multiplier, at, dir) {
+  const color = elementColor(weapon.element);
+  if (multiplier > 1) {
+    burst(at, color, { count: 50, speed: 8, up: 2 });
+    burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
+    ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
+    ring(new THREE.Vector3(m.position.x, 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
+    m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
+    shake(0.55);
+    hitstop(HITSTOP_WEAK);
+  } else if (multiplier < 1) {
+    // 彈開：灰色火花往攻擊的反方向、往上噴
+    const back = new THREE.Vector3(-dir.x, 0.9, -dir.z).normalize();
+    burst(at, RESIST_SPARK_COLOR, { count: 16, speed: 6, up: 1, dir: back, spread: 0.6, grav: 14, lifeTime: 0.45 });
+    ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
+    shake(0.12);
+  } else {
+    burst(at, color, { count: 24, speed: 5 });
+    m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
+    shake(0.25);
+  }
+}
+
 // ---------- 畫面上的資訊 ----------
-function toScreen(m) {
-  tmp.set(m.position.x, m.height + 0.6, m.position.z).project(game.camera);
+// 怪物頭上（名牌）或身上某個高度在螢幕上的位置。y 沒給就是頭頂上方。
+function toScreen(m, y = m.height + 0.6) {
+  tmp.set(m.position.x, y, m.position.z).project(game.camera);
   return { x: (tmp.x * 0.5 + 0.5) * innerWidth, y: (-tmp.y * 0.5 + 0.5) * innerHeight, visible: tmp.z < 1 };
 }
 
@@ -548,8 +593,11 @@ function updateLabel(m) {
   m.label.querySelector('.c-fill').style.width = `${(m.hp / m.maxHp) * 100}%`;
 }
 
+// 傷害數字出現在怪物胸口，不要蓋住頭上的名牌
+const chestY = (m) => m.height - m.size * 0.35;
+
 function showText(m, text, cls) {
-  const s = toScreen(m);
+  const s = toScreen(m, chestY(m));
   const el = document.createElement('div');
   el.className = `c-dmg ${cls}`;
   el.textContent = text;
@@ -560,14 +608,24 @@ function showText(m, text, cls) {
 }
 
 function showDamage(m, damage, multiplier) {
-  const s = toScreen(m);
+  const s = toScreen(m, chestY(m));
   const el = document.createElement('div');
-  el.className = `c-dmg ${multiplier > 1 ? 'c-weak' : multiplier < 1 ? 'c-resist' : ''}`;
-  el.textContent = multiplier > 1 ? `弱點！-${damage}` : multiplier < 1 ? `被擋住 -${damage}` : `-${damage}`;
-  el.style.left = `${s.x}px`;
+  // 左右錯開一點，連續打的時候數字才不會疊在一起
+  el.style.left = `${s.x + (Math.random() * 2 - 1) * 24}px`;
   el.style.top = `${s.y}px`;
+  if (multiplier > 1) {
+    el.className = 'c-dmg c-weak';
+    el.innerHTML = '<b>弱點！</b><span></span>';
+  } else if (multiplier < 1) {
+    el.className = 'c-dmg c-resist';
+    el.innerHTML = '<b>被擋住</b><span></span>';
+  } else {
+    el.className = 'c-dmg';
+    el.innerHTML = '<span></span>';
+  }
+  el.querySelector('span').textContent = `-${damage}`;
   root.appendChild(el);
-  setTimeout(() => el.remove(), 900);
+  setTimeout(() => el.remove(), 1100);
 }
 
 function endGame(won) {
