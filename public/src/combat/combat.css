@@ -227,3 +227,12 @@
 
 /* 屬性狀態的字（燃燒、麻痺、碎冰……） */
 .c-dmg.c-status { color: #fff; font-size: 20px; font-weight: 900; text-shadow: 0 0 8px #6cf, 0 2px 3px #000; animation: c-pop 0.9s ease-out forwards; }
+
+/* 命中閃光：以打中的位置為中心，一閃就收（combat/index.js 的 screenFlash） */
+.c-hit-flash { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; opacity: 0;
+  background: radial-gradient(circle at var(--x) var(--y), #fff 0, var(--c) 5vmin, transparent 20vmin);
+  animation: c-hit-flash .16s ease-out forwards; }
+.c-hit-flash-strong { background: radial-gradient(circle at var(--x) var(--y), #fff 0, #fff 4vmin, var(--c) 13vmin, transparent 46vmin);
+  animation-duration: .28s; }
+@keyframes c-hit-flash { 0% { opacity: .95; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .c-hit-flash { display: none; } }

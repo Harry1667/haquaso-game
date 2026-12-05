@@ -72,3 +72,7 @@
 | `magic-impact.mp3` | 本專案原創玻璃能量層；BMacZero：`clink2.wav` | 使用 740 / 1187 / 2134 / 3475 / 5120 Hz 非整數倍共鳴與獨立衰減，疊少量高通金屬瞬態、37 / 73 ms 短尾及 200 ms 淡出；0.62 秒。 |
 
 原創重量、短弦與玻璃能量層由數學振盪器、獨立包絡與固定種子噪聲合成，不取用既有遊戲音樂、角色語音或玩家受擊檔。上述五檔經浮點混音並依 MP3 解碼結果校正峰值至約 −3.2 dBFS，皆為 44.1 kHz、立體聲、192 kbps MP3。
+
+## 打擊加重層（12/6 隊長加）
+
+`impact-punch.mp3`、`impact-crit.mp3`、`impact-burst.mp3`：用 earshot（https://github.com/Leonxlnx/earshot）在本機產生，目錄名稱分別是 `hit/punch`、`hit/crit`、`explosion/small`，seed 7、單聲道。該工具說明寫明產生的聲音可自由使用。

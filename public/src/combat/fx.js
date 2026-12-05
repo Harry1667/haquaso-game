@@ -423,7 +423,7 @@ export function shake(amount, direction) {
     else shakeDirection.set(0, 0, 0);
     shakePhase = 0;
   }
-  trauma = Math.min(0.8, Math.max(trauma, amount));
+  trauma = Math.min(0.9, Math.max(trauma, amount));
 }
 
 // 打擊停頓：讓整個遊戲停一下下。用 game.paused（鍛造台開著時不動它）。
@@ -566,7 +566,7 @@ export function updateFx(dt) {
   if (reducedMotion()) trauma = 0;
   if (trauma > 0) {
     shakePhase += dt;
-    const s = Math.min(0.16, trauma * trauma * 0.28);
+    const s = Math.min(0.2, trauma * trauma * 0.28);
     const recoil = Math.cos(shakePhase * 42) * s;
     game.camera.position.x += shakeDirection.x * recoil + Math.sin(shakePhase * 73) * s * 0.32;
     game.camera.position.y += shakeDirection.y * recoil + Math.sin(shakePhase * 91 + 1) * s * 0.45;

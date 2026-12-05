@@ -74,7 +74,8 @@ const FLASH_TIME = 0.14; // 被打中閃色多久
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
 const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
 const KNOCKBACK_NORMAL = 2.5;
-const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
+const HITSTOP_WEAK = 0.11; // 打中弱點時畫面停頓幾秒（原本 0.07，加重打擊感）
+const HITSTOP_NORMAL = 0.035; // 一般命中也頓一下，才有打到東西的重量
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
@@ -783,12 +784,15 @@ function playHitFx(m, weapon, multiplier, at, dir) {
   const color = elementColor(element);
   if (multiplier > 1) {
     skillFx(at, element, { kind: 'weak', direction: dir });
-    elementBurst(at, element, { count: 50, speed: 8, up: 2 });
-    burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
-    ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
-    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
+    elementBurst(at, element, { count: 70, speed: 10, up: 2.4 });
+    burst(at, 0xffe27a, { count: 34, speed: 7, up: 1.4 });
+    burst(at, 0xffffff, { count: 14, speed: 13, up: 0.6, dir, spread: 0.45, grav: 4, lifeTime: 0.28 }); // 順著揮擊方向噴出去的白色火花
+    ring(at, 0xffffff, { from: 0.15, to: 1.6, lifeTime: 0.16, flat: false });
+    ring(at, 0xffd23f, { from: 0.3, to: 3.4, lifeTime: 0.4, flat: false });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 4.2, lifeTime: 0.5 });
+    screenFlash(at, 0xffd23f, true);
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
-    shake(0.55, dir);
+    shake(0.8, dir);
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
@@ -798,11 +802,30 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
     shake(0.12, back);
   } else {
-    elementBurst(at, element, { count: 24, speed: 5 });
+    elementBurst(at, element, { count: 36, speed: 6.5, up: 1.6 });
+    burst(at, 0xffffff, { count: 10, speed: 9, up: 0.5, dir, spread: 0.5, grav: 6, lifeTime: 0.22 });
+    ring(at, color, { from: 0.2, to: 1.7, lifeTime: 0.22, flat: false, opacity: 0.8 });
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
     if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
-    shake(0.25, dir);
+    screenFlash(at, color, false);
+    shake(0.4, dir);
+    hitstop(HITSTOP_NORMAL);
   }
+}
+
+// 命中的那一格，以打中的位置為中心在畫面上閃一下光（弱點比較大、比較亮）
+function screenFlash(at, color, strong) {
+  const hud = document.getElementById('hud-combat');
+  if (!hud) return;
+  tmp.copy(at).project(game.camera);
+  if (tmp.z >= 1) return;
+  const el = document.createElement('div');
+  el.className = strong ? 'c-hit-flash c-hit-flash-strong' : 'c-hit-flash';
+  el.style.setProperty('--x', `${(tmp.x * 0.5 + 0.5) * 100}%`);
+  el.style.setProperty('--y', `${(-tmp.y * 0.5 + 0.5) * 100}%`);
+  el.style.setProperty('--c', `#${new THREE.Color(color).getHexString()}`);
+  hud.appendChild(el);
+  setTimeout(() => el.remove(), 320);
 }
 
 // ---------- 畫面上的資訊 ----------

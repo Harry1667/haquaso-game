@@ -18,6 +18,10 @@
 - 開工前先 `git fetch origin && git merge origin/main`，手上有還沒提交的處決分鏡改動就丟掉（`git checkout -- <檔案>`），其他改動先提交再合併。
 
 
+### 打擊感加重（06:10 追加，隊長 Harry 要求）
+- 畫面（`combat/index.js` 的 playHitFx、screenFlash）：一般命中也有 0.035 秒停頓、光環、白色火花與命中閃光；弱點命中停頓 0.07 → 0.11 秒，粒子、震動、光環都放大。
+- 聲音（新檔 `audio/impact.js` 加三個 `assets/impact-*.mp3`）：一般命中疊重拳、弱點疊暴擊、擊殺疊爆裂。合併時這幾段請保留。
+
 ### 配樂（05:30 追加，隊長 Harry 決定）
 - 戰鬥曲不用了（太激昂、切換突兀）：`audio/music-manifest.js` 只留 explore 與 boss；遇到小怪照播探索曲（`audio/index.js` 的 playTrack 把 combat 對應到 explore）。不要把戰鬥曲加回去。
 - 探索曲改用 `assets/music-explore-slow.mp3`（原曲放慢成 0.85 倍、音高不變，ffmpeg atempo）。
