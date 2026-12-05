@@ -210,9 +210,9 @@ export function createForgePanel(opts) {
           <div class="f-row"><button type="button" class="f-main" data-act="drawforge">🔨 拿這張畫去鍛造</button></div>
         </div>
         <label class="f-what">這是什麼？<span>（可不填，AI 認錯時再填）</span>
-          <input type="text" maxlength="20" placeholder="例如：苦無、保溫瓶" autocomplete="off">
+          <input type="text" maxlength="20" placeholder="例如：梯子、保溫瓶" autocomplete="off">
         </label>
-        <p class="f-note">越大、越硬、越特別的東西越強；用畫的要畫得用心，上色、加裝飾會加分。<br>照片只用來生成武器，不會保存。</p>
+        <p class="f-note">越大、越硬、越特別的東西越強；畫得用心、上色會加分。照片只用來生成武器，不會保存。</p>
         <div class="f-row f-dev" hidden><button type="button" class="f-sub" data-act="refill">補一組測試武器</button></div>
       </div>
 

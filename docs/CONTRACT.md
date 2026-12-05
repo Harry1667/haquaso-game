@@ -284,6 +284,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `gate:hit` | 甲 | `{ gate, weapon }` | 用對的武器敲了裂石一下（還沒碎也會發）。丙收到後扣耐久 |
 | `item:used` | 甲 | `{ weapon }` | 主角用了一次道具（用滑翔道具飄了一次、用彈跳道具跳了一次）。丙收到後扣耐久 |
 | `player:fell` | 甲 | `{}` | 主角掉下去被放回原處 |
+| `player:revived` | 甲 | `{ zone }` | 主角受到致命傷，在這一層的紀錄點復活、血量回滿（不限次數，所以平常不會發 `player:died`） |
 | `player:falling` | 甲 | `{}` | 主角確定會掉到底、開始往下掉的那一刻（每次墜落一次，音效用來播大叫） |
 | `player:blocked` | 乙 | `{ weapon, monster, amount, reduced }` | 盾牌擋下一次攻擊。丙收到後扣耐久 |
 | `game:lost` | 乙 | `{}` | 主角死掉後 |
