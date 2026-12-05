@@ -34,13 +34,13 @@ function reachableNodes(node, visited = new Set()) {
 // 以開始播放時的路由判定通道，避免把測試綁死在固定濾波器層數或已清理的連線上。
 const routedSources = (context, bus) => context.sources.filter((source) => source.routeAtStart?.has(bus));
 
-function createModuleLoader(sandbox, baseDir = __dirname) {
+function createModuleLoader(sandbox, baseDir = __dirname, sourceOverrides = new Map()) {
   if (!vm.SourceTextModule) throw new Error('匯入此測試工具時，請以 node --experimental-vm-modules 執行。');
   const modules = new Map();
   async function getModule(filename) {
     filename = path.resolve(filename);
     if (modules.has(filename)) return modules.get(filename);
-    const source = await fs.readFile(filename, 'utf8');
+    const source = sourceOverrides.has(filename) ? sourceOverrides.get(filename) : await fs.readFile(filename, 'utf8');
     const module = new vm.SourceTextModule(source, { context: sandbox, identifier: filename });
     modules.set(filename, module);
     await module.link((specifier, from) => {
@@ -108,6 +108,11 @@ async function makeAudioHarness(storage = new Map(), options = {}) {
   assets.gunImpact = makeAsset('gunImpact', '/src/audio/assets/gun-impact.mp3', 0.29, 14);
   assets.throwImpact = makeAsset('throwImpact', '/src/audio/assets/throw-impact.mp3', 0.38, 15);
   assets.magicImpact = makeAsset('magicImpact', '/src/audio/assets/magic-impact.mp3', 0.62, 16);
+  const enabledMusic = Array.isArray(options.musicTracks) ? options.musicTracks : [];
+  for (const [i, mode] of ['explore', 'combat', 'boss'].entries()) {
+    if (enabledMusic.includes(mode)) assets[`music${mode[0].toUpperCase()}${mode.slice(1)}`]
+      = makeAsset(`music${mode[0].toUpperCase()}${mode.slice(1)}`, `/src/audio/assets/music-${mode}.mp3`, 4 + i, 17 + i);
+  }
   const fetch = async (url) => {
     assets.fetchCalls.push(String(url));
     const record = assets.entries.find((asset) => String(url) === asset.url);
@@ -213,21 +218,22 @@ async function makeAudioHarness(storage = new Map(), options = {}) {
     async decodeAudioData(bytes) {
       assert.ok(bytes instanceof ArrayBuffer && bytes.byteLength > 0, '解碼必須收到已下載的音檔資料');
       assets.decodeCalls.push(bytes);
-      const record = assets.entries[new Uint8Array(bytes)[0] - 1];
+      const record = assets.entries.find((asset) => new Uint8Array(asset.bytes)[0] === new Uint8Array(bytes)[0]);
       assert.ok(record, '解碼資料須來自對應音檔下載，不可共用錯誤緩存');
       return record.decode(this, bytes);
     }
     source(noise) {
       const context = this;
       const source = this.node(noise ? 'buffer-source' : 'oscillator', { noise, frequency: parameter('oscillator.frequency', 440, 0, this.sampleRate / 2),
-        playbackRate: parameter('source.playbackRate', 1, 0.01, 16), active: false, stopCalls: [],
+        playbackRate: parameter('source.playbackRate', 1, 0.01, 16), loop: false, active: false, stopCalls: [],
         start(at = context.currentTime, offset = 0, duration) {
           assert.ok(Number.isFinite(at) && at >= 0, '聲源開始時間有效');
           assert.ok(Number.isFinite(offset) && offset >= 0, '雜訊取樣位移有效');
           if (noise) assert.ok(this.buffer && offset < this.buffer.duration, '雜訊取樣起點不得超出音訊資料');
           if (duration !== undefined) assert.ok(Number.isFinite(duration) && duration > 0 && offset + duration <= this.buffer.duration + 0.02, '取樣切片必須在有效音檔範圍內');
           this.startAt = at; this.offset = offset; this.duration = duration; this.routeAtStart = reachableNodes(this);
-          if (noise) this.naturalEnd = at + (duration ?? this.buffer.duration - offset) / this.playbackRate.value;
+          if (noise) this.naturalEnd = this.loop && duration === undefined ? Infinity
+            : at + (duration ?? this.buffer.duration - offset) / this.playbackRate.value;
           this.active = true;
           context.maxActive = Math.max(context.maxActive, context.sources.filter((s) => s.active).length);
         },
@@ -265,7 +271,9 @@ async function makeAudioHarness(storage = new Map(), options = {}) {
     console: { warn: (...args) => warnings.push(args.map(String).join(' ')), error: (...args) => errors.push(args.map(String).join(' ')) },
   });
   // 載入真正 ES 模組與相對相依，保留 index → music／victory 的產品模組邊界。
-  const loadModule = createModuleLoader(sandbox);
+  const loadModule = createModuleLoader(sandbox, __dirname, new Map([
+    [path.join(__dirname, 'music-manifest.js'), `export const ENABLED_MUSIC_TRACKS = ${JSON.stringify(enabledMusic)};`],
+  ]));
   const audio = await loadModule('index.js');
   const { createInput } = await loadModule('../core/input.js');
   const canvas = new Element('canvas'); document.body.appendChild(canvas);
@@ -533,7 +541,7 @@ async function checkInteractions() {
 }
 
 function assertVoiceCleanup(context, sources = context.sources) {
-  const shared = new Set([...context.gains.slice(0, 3), ...context.compressors, context.destination]);
+  const shared = new Set([...context.gains.slice(0, 4), ...context.compressors, context.destination]);
   for (const source of sources) {
     assert.equal(source.active, false, '短音結束後聲源必須停止');
     for (const node of source.routeAtStart || []) {
@@ -1085,8 +1093,8 @@ async function checkBladeSamples() {
   assert.equal(bladeSources(h).length, beforeOther, '敲擊／射擊／魔法不可誤用刀刃素材');
 
   const identity = (source) => {
-    const filter = [...source.routeAtStart].find((node) => node.kind === 'filter');
-    return { filter: filter?.frequency.values.map((event) => event.value) || [], rate: source.playbackRate.value };
+    const filters = [...source.routeAtStart].filter((node) => node.kind === 'filter');
+    return { filter: filters.map((node) => [node.type, node.frequency.values.map((event) => event.value)]), rate: source.playbackRate.value };
   };
   const distinct = new Set();
   for (const id of ['blade-a', 'blade-b', 'blade-c', 'blade-d', 'blade-e', 'blade-f']) {
@@ -1187,7 +1195,7 @@ async function checkMonsterSamples() {
     hit(h, type);
     const [source] = sampleSources(h, kind);
     assert.ok(source, `${type}必須使用自己的受擊錄音`);
-    assert.equal(source.startAt, ctx.currentTime);
+    assert.ok(Math.abs(source.startAt - ctx.currentTime - 0.028) < 1e-8, '怪物反應比武器瞬態晚28ms，保持接觸清晰');
     assert.equal(sampleSources(h, 'bladeHit').length, beforeWeapon + 1, '怪物反應必須和武器接觸聲分層，不能取代武器聲');
     assert.ok(source.routeAtStart.has(ctx.gains[1]) && !source.routeAtStart.has(ctx.gains[2]));
   }
@@ -1561,6 +1569,11 @@ async function checkAudio() {
   results.push(...await checkBladeSamples());
   results.push(...await checkMonsterSamples());
   results.push(...await checkWeaponImpactSamples());
+  results.push(...await require('./utility-audio-check.cjs').checkUtilityMix());
+  results.push(...await require('./music-loop-check.cjs').checkMusicLoops(makeAudioHarness));
+  results.push(...await require('./utility-world-check.cjs').checkUtilityWorld());
+  results.push(...await require('./ui-audio-check.cjs').checkUiAudio());
+  results.push(...await require('./boss-audio-check.cjs').checkBossAudio());
   return results;
 }
 

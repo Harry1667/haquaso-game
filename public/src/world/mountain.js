@@ -130,6 +130,7 @@ export function buildMountain(game, startIndex, showHint) {
     );
     shakeTime = 0.18;
     if (weapon.attackStyle !== 'smash') {
+      game.events.emit('gate:blocked', { gate: gates[0], weapon });
       fragments.emit(impact, 0xffdbaa, 7, 3.0, true);
       showHint('裂石要用敲的');
       return;

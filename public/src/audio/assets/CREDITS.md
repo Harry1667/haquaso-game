@@ -8,7 +8,19 @@
 | `player-hurt.mp3` | `ElevenLabs_Damage_reaction_sound__A_painful_grunt_or_gasp_as_a_character_takes_a_hit.mp3` | 高低頻整理、輕壓縮與峰值調整；保留時間線，遊戲只輪替播放三段短反應。 |
 | `player-defeat.mp3` | `ElevenLabs_Game_over_sound__A_somber,_echoing_tone_that_signifies_the_end_of_the_game.mp3` | 降 2 個半音、速度不變、柔和淡入淡出，約 3.06 秒。 |
 
-原檔維持不變；遊戲使用的衍生檔為 44.1 kHz、立體聲、192 kbps MP3。背景旋律和其他 Web Audio 合成音效為本專案原創。
+原檔維持不變；遊戲使用的衍生檔為 44.1 kHz、立體聲、192 kbps MP3。程序備援背景旋律和其他 Web Audio 合成音效為本專案原創；生成配樂來源另列如下。
+
+## Gemini／Lyria 生成配樂
+
+2026-12-06 依使用者指示，透過 Google Gemini 的「創作音樂」工具實際生成並匯出音訊，由 Lyria 產出。提示要求原創旋律、純器樂、無腳步聲，分別設計行進探索、急迫遇敵與低沉魔王戰。這些不是 CC0 錄音，也不是程式合成器的輸出，不將其重新標示為 CC0。
+
+| 遊戲檔案 | 生成來源檔名 | 本次處理 |
+|---|---|---|
+| `music-explore.mp3` | `tiptoe_pursuit.mp4` | 擷取行進節奏段、整拍循環、80 ms 接點交叉淡接與響度整理。 |
+| `music-combat.mp3` | `breach_point.mp4` | 擷取快節奏戰鬥段、整拍循環、80 ms 接點交叉淡接與響度整理。 |
+| `music-boss.mp3` | `the_brass_colossus.mp4` | 擷取低沉魔王戰段、整拍循環、接點交叉淡接與響度整理。 |
+
+使用同一混音匯流排控制音樂音量、受擊讓位與情境切換；檔案不可用時保留原創程序備援配樂。模型資訊：[Lyria](https://deepmind.google/models/lyria/)；生成工具：[Gemini 創作音樂說明](https://support.google.com/gemini/answer/16901237?hl=en)。
 
 ## 刀刃與金屬碰撞（CC0）
 

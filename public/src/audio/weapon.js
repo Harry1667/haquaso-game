@@ -65,16 +65,21 @@ export function createWeaponPlayer({ isAudible, playBuffer, fallback }) {
     }));
   }
 
-  function play(kind, weapon, priority = 1) {
-    if (!Object.hasOwn(assets, kind) || !isAudible()) return false;
+  function play(kind, weapon, priority = 1, options = {}) {
+    if (!Object.hasOwn(assets, kind) || !isAudible(options)) return false;
     const asset = assets[kind];
-    if (!asset.buffer) { fallback(kind, weapon, priority); return false; }
+    const backup = options.fallback || fallback;
+    if (!asset.buffer) { backup(kind, weapon, priority); return false; }
     const material = weaponMaterial(weapon);
     try {
       return Boolean(playBuffer(asset.buffer, {
         priority,
-        gain: asset.gain ?? (kind === 'swing' ? 0.25 : kind === 'block' ? 0.28 : 0.32),
+        delay: options.delay || 0,
+        category: options.category,
+        gain: (asset.gain ?? (kind === 'swing' ? 0.25 : kind === 'block' ? 0.28 : 0.32))
+          * (Number.isFinite(options.gainScale) ? Math.max(0, Math.min(1, options.gainScale)) : 1),
         playbackRate: 0.98 + material * 0.01 + (Math.random() - 0.5) * 0.02,
+        highpass: ['swing', 'hit', 'block'].includes(kind) ? 450 : kind === 'throw' ? 850 : undefined,
         filter: asset.filter ? asset.filter * [1, 0.8, 1.15][material] : [6800, 4100, 9000][material],
         filterEnd: asset.filterEnd ? asset.filterEnd * [1, 0.8, 1.15][material] : [3900, 2400, 5800][material],
         attack: kind === 'swing' ? [0.007, 0.013, 0.004][material] : 0.002,
@@ -82,7 +87,7 @@ export function createWeaponPlayer({ isAudible, playBuffer, fallback }) {
       }));
     } catch (error) {
       console.warn(`[音效] ${asset.label}無法播放，改用材質合成音：`, error);
-      fallback(kind, weapon, priority);
+      backup(kind, weapon, priority);
       return false;
     }
   }

@@ -145,7 +145,9 @@ async function run() {
   assert.equal(incomplete.director.mode, 'explore');
   incomplete.game.player.position = null;
   assert.doesNotThrow(() => incomplete.update(0.1));
-  console.log(JSON.stringify({ 通過: true, 排程: report, 驗證: ['同層遭遇', '魔王真接戰', '四秒遲滯', '暫停', '四聲部預算', '三套主題', '魔王較低音域與獨立低鼓節奏', '不追補音符', '恢復與清理', '不修改遊戲狀態'] }, null, 2));
+  const trackChecks = await require('./music-tracks-check.cjs').checkMusicTracks();
+  console.log(JSON.stringify({ 通過: true, 排程: report, 驗證: ['同層遭遇', '魔王真接戰', '四秒遲滯', '暫停', '四聲部預算', '三套主題', '魔王較低音域與獨立低鼓節奏', '不追補音符', '恢復與清理', '不修改遊戲狀態'],
+    音檔控制: trackChecks, 限制: '音檔控制使用fake buffer；真素材解碼、循環接點與Web Audio輸出另驗。' }, null, 2));
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

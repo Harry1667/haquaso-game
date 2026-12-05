@@ -66,12 +66,14 @@ export function createProps(game, rockMass, showHint) {
   function place(weapon, player) {
     const ladder = weapon.mode === 'climb' ? findLadderSite(player) : null;
     if (weapon.mode === 'climb' && !ladder) {
+      game.events.emit('item:placement-failed', { weapon, reason: 'wall' });
       showHint('要面對岩壁才能架');
       return;
     }
     const position = ladder?.base ?? player.position.clone().addScaledVector(player.facing, 1.2);
     position.y = groundHeight(position.x, position.z);
     if (!Number.isFinite(position.y)) {
+      game.events.emit('item:placement-failed', { weapon, reason: 'ground' });
       showHint('前方沒有地面可以放置');
       return;
     }
@@ -103,6 +105,7 @@ export function createProps(game, rockMass, showHint) {
     remove(weapon);
     placed.set(weapon, { object, weapon, ladder, rebound: 0 });
     game.scene.add(object);
+    game.events.emit('item:placed', { weapon });
     if (ladder) game.events.emit('item:used', { weapon });
   }
 

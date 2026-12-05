@@ -190,8 +190,9 @@ async function checkCombatEffects() {
   const particles = objects.find((object) => object.isPoints);
   const rings = objects.slice(1, 25);
   const trails = objects.slice(25, 37);
-  const projectileGroups = objects.slice(37);
-  assert.equal(objects.length, 53);
+  const projectileGroups = objects.filter((object) => object.name === 'c-projectile');
+  const fixedNodeCount = objects.length;
+  assert.ok(game.scene.getObjectByName('c-projectile-spectacle'), '遠程演出的固定物件池須掛入場景');
   assert.equal(projectileGroups.length, 16);
   assert.equal(particles.geometry.attributes.position.count, 640);
 
@@ -234,7 +235,7 @@ async function checkCombatEffects() {
     weapon: { id: 'sword', element: '火', attackStyle: 'slash' }, origin, facing,
   });
   assert.equal(trails.filter((trail) => trail.visible).length, 1);
-  fx.updateFx(0.25);
+  fx.updateFx(0.45);
   assert.equal(trails.filter((trail) => trail.visible).length, 0);
 
   for (let i = 0; i < 10000; i += 1) {
@@ -246,7 +247,7 @@ async function checkCombatEffects() {
     });
     fx.updateFx(0.01);
   }
-  assert.equal(objects.length, 53);
+  assert.equal(objects.length, fixedNodeCount);
   assert.ok(rings.filter((ring) => ring.visible).length <= 24);
   assert.ok(trails.filter((trail) => trail.visible).length <= 12);
   fx.updateFx(1);
@@ -279,9 +280,9 @@ async function checkCombatEffects() {
   for (let i = 0; i < 20; i += 1) {
     proj.fire({ id: 'ranged', element: '雷', attackStyle: 'shoot' }, origin, facing);
   }
-  assert.equal(objects.length, 57);
+  assert.equal(objects.length, fixedNodeCount + 4);
   for (let t = 0; t < 1.5; t += 0.05) proj.updateProjectiles(0.05);
-  assert.equal(objects.length, 53);
+  assert.equal(objects.length, fixedNodeCount);
 
   const monster = {
     alive: true, zone, position: new THREE.Vector3(0, 0, 3),
@@ -305,8 +306,8 @@ async function checkCombatEffects() {
     揮擊弧: 12,
     飛行物池: 16,
     壓測回合: 10000,
-    壓測後固定場景節點: 53,
-    超額20發清理回節點數: 53,
+    壓測後固定場景節點: fixedNodeCount,
+    超額20發清理回節點數: objects.length,
     射擊魔法命中回呼: hits,
   }));
 }

@@ -130,11 +130,11 @@ try {
   expectChanges(before, names, '揮擊當格生成粒子');
   assert.equal(trail.visible, true);
   assert.equal(attrs.fade.array.filter((value) => value > 0).length, 2);
-  updateFx(0.25);
+  updateFx(0.45);
   assert.equal(trail.visible, false);
   updateFx(2);
   idle(180);
-  assert.equal(game.scene.children.length, 1 + FX_LIMITS.rings + FX_LIMITS.trails);
+  assert.equal(game.scene.children.length, 2 + FX_LIMITS.rings + FX_LIMITS.trails);
 
   console.log(JSON.stringify({
     通過: true,

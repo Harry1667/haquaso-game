@@ -6,7 +6,7 @@
 // 丟出去的那一段在 projectiles.js（拋物線），落地或打到怪之後交給這裡。
 import * as THREE from 'three';
 import { healAmount, GUARD_RATIO } from '../core/rules.js';
-import { burst, elementBurst, ring, shake, getGlowTexture } from './fx.js';
+import { burst, elementBurst, ring, shake, getGlowTexture, skillFx } from './fx.js';
 
 const EXPLODE_RADIUS = 3.2;
 const FIRE_RADIUS = 2.4;
@@ -118,6 +118,7 @@ export function landEffect(weapon, at) {
 function explode(weapon, at) {
   // 音效跟落地／命中時點一致，範圍內沒有怪物也要有爆炸聲。
   game.audio?.playEffect?.('explode');
+  skillFx(at, weapon.element || '火', { kind: 'burst', scale: 1.25 });
   burst(at, 0xff8a2a, { count: 60, speed: 9, up: 3 });
   burst(at, 0xffe27a, { count: 26, speed: 5, up: 2 });
   const y = groundAt(at);
@@ -135,6 +136,7 @@ function explode(weapon, at) {
 // ---------- 燃燒瓶：地上一片火 ----------
 function startFire(weapon, at, zone) {
   game.audio?.playEffect?.('burn');
+  skillFx(at, weapon.element || '火', { kind: 'burst' });
   const mesh = new THREE.Mesh(
     new THREE.CircleGeometry(FIRE_RADIUS, 28),
     new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -167,6 +169,8 @@ function updateFires(dt) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * FIRE_RADIUS;
       elementBurst(tmp.set(f.at.x + Math.cos(a) * r, f.at.y + 0.15, f.at.z + Math.sin(a) * r), '火', { count: 3, speed: 0.8, up: 2.6, grav: -2, lifeTime: 0.55 });
+      f.column = (f.column || 0) + 1;
+      if (f.column % 6 === 0) skillFx(tmp, '火', { kind: 'impact', scale: 0.5 });
     }
     f.next -= dt;
     if (f.next > 0) continue;
@@ -181,6 +185,7 @@ function updateFires(dt) {
 // ---------- 黑洞：把怪吸到一起 ----------
 function openVortex(weapon, at, zone) {
   game.audio?.playEffect?.('pull');
+  skillFx(at, weapon.element || '暗', { kind: 'vortex', scale: 1.2 });
   const group = new THREE.Group();
   const core = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), new THREE.MeshBasicMaterial({ color: 0x05020a }));
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getGlowTexture(), color: 0x9a4dff, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -207,6 +212,7 @@ function updateVortexes(dt) {
     if (v.t <= 0) {
       // 收束：最後往內一縮，貼在中心的怪吃一下
       game.audio?.playEffect?.('pull-end');
+      skillFx(v.at, v.weapon.element || '暗', { kind: 'burst', scale: 1.3 });
       burst(center, 0xc58bff, { count: 40, speed: 7, up: 1 });
       ring(center, 0xffffff, { from: 0.2, to: 2.4, lifeTime: 0.3, flat: false, opacity: 0.8 });
       shake(0.5);
@@ -228,6 +234,8 @@ function updateVortexes(dt) {
     if (v.puff <= 0) {
       v.puff = 0.22;
       ring(new THREE.Vector3(v.at.x, v.at.y + 0.08, v.at.z), 0x9a4dff, { from: VORTEX_RADIUS * 0.6, to: 0.4, lifeTime: 0.4, opacity: 0.55 });
+      v.swirl = (v.swirl || 0) + 1;
+      if (v.swirl % 2 === 0) skillFx(v.at, v.weapon.element || '暗', { kind: 'vortex', scale: 1.2 });
     }
     // 拉過去：魔王拉不動
     for (const m of inZone(v.zone)) {

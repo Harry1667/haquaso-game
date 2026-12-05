@@ -3,9 +3,11 @@
 import * as THREE from 'three';
 import { calcDamage, MELEE_STYLES } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
-import { initFx, updateFx, burst, elementBurst, ring, shake, hitstop, elementColor } from './fx.js';
+import { initFx, updateFx, burst, elementBurst, ring, shake, hitstop, elementColor, skillFx } from './fx.js';
+import { createMonsterAttackFx } from './monster-attack-fx.js';
+import { createUtilityVfx } from './utility-vfx.js';
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
-import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
+import { initKillcam, playKill, updateKill, updateKillCamera, isFinalPresentationActive } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 import { initEffects, updateEffects, useEffect, impactEffect, landEffect, guardDamage, THROWN_EFFECTS } from './effects.js';
@@ -80,6 +82,8 @@ const LOSE_DELAY = 1.8;
 
 let game;
 let root;
+let monsterAttackFx;
+let utilityVfx;
 let outcome = ''; // '' | 'won' | 'lost'：勝負一決定就不再改
 let endScreen = null;
 let pendingWin = null;
@@ -93,6 +97,8 @@ export async function init(g) {
   root = document.getElementById('hud-combat');
   initHud(root);
   initFx(game);
+  monsterAttackFx = createMonsterAttackFx(game);
+  utilityVfx = createUtilityVfx(game);
   initKillcam(game, root);
   initProjectiles(game, hitMonster, landEffect);
   game.monsters = [];
@@ -130,6 +136,7 @@ export async function init(g) {
 }
 
 export function update(dt) {
+  utilityVfx.update(dt);
   updateStatusClock(dt);
   for (const m of game.monsters) {
     if (m.gone) continue;
@@ -143,13 +150,14 @@ export function update(dt) {
     else updateCorpse(m, dt);
   }
   separateMonsters();
+  monsterAttackFx.update(dt);
   updateProjectiles(dt);
   updateEffects(dt); // 火、黑洞、陷阱
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
-  // 等真正化成光點，暫停鍛造或切分頁也不會讓圖鑑搶在擊殺特效之前。
-  if (pendingWin && game.monsters.filter((m) => m.type === 'boss').every((m) => m.gone)) {
+  // 屍體與完整魔王分鏡都完成才結算；分鏡長度由 killcam 管理，這裡不另設秒數。
+  if (pendingWin && !isFinalPresentationActive() && game.monsters.filter((m) => m.type === 'boss').every((m) => m.gone)) {
     const { seconds } = pendingWin;
     pendingWin = null;
     game.events.emit('game:won', {});
@@ -228,8 +236,12 @@ async function createMonster(def, zone, spawn, i) {
 }
 
 function setState(m, state, timer = 0) {
+  const previous = m.state;
   m.state = state;
   m.timer = timer;
+  if (state === 'windup') monsterAttackFx.windup(m, timer);
+  else if ((previous === 'windup' && state !== 'recover' && state !== 'swoop')
+    || (previous === 'swoop' && state !== 'grounded')) monsterAttackFx.clear(m);
 }
 
 // 慢慢轉向某個方向
@@ -306,9 +318,14 @@ function updateMonster(m, dt) {
       }
       // 前搖：動作已經在播，時間到才判定。主角這時已經走開就打不到。
       if (m.timer <= 0) {
+        monsterAttackFx.swing(m);
         const reach = m.def.attackRange + p.radius;
         if (p.alive && playerInHeight(m) && dist <= reach && angleTo(m, dx, dz) <= MONSTER_HIT_HALF_ANGLE) {
-          if (!takeBlind(m)) p.takeDamage(guardDamage(m, m.def.damage));
+          if (!takeBlind(m)) {
+            const beforeHp = p.hp;
+            p.takeDamage(guardDamage(m, m.def.damage));
+            if (p.hp < beforeHp) monsterAttackFx.contact(m, p.position);
+          }
         }
         setState(m, 'recover', m.recoverTime);
       }
@@ -549,6 +566,7 @@ function startSwoop(m) {
   m.object3D.rotation.y = Math.atan2(dx, dz);
   m.model.play('run');
   setState(m, 'swoop', SWOOP_TIME);
+  monsterAttackFx.swoopStart(m);
 }
 
 function updateSwoop(m, dt) {
@@ -560,13 +578,19 @@ function updateSwoop(m, dt) {
   m.body.position.y = s.fromY + (FLYER_LOW - s.fromY) * e;
   m.height = m.body.position.y + m.size;
   keepInBounds(m);
+  monsterAttackFx.swoopMove(m, dt);
   if (s.t < 1) return;
   // 衝到底才判定
   const p = game.player;
   const dist = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
-  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius && !takeBlind(m)) p.takeDamage(guardDamage(m, m.def.damage));
+  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius && !takeBlind(m)) {
+    const beforeHp = p.hp;
+    p.takeDamage(guardDamage(m, m.def.damage));
+    if (p.hp < beforeHp) monsterAttackFx.contact(m, p.position);
+  }
   m.model.play('attack', { restart: true });
   setState(m, 'grounded', GROUNDED_TIME);
+  monsterAttackFx.swoopEnd(m);
 }
 
 // 開始攻擊：先播動作，前搖結束才判定
@@ -635,6 +659,7 @@ function updateFlash(m, dt) {
 
 function killMonster(m, weapon) {
   m.alive = false; // 血量歸零立刻設成 false
+  monsterAttackFx.clear(m);
   m.state = 'dead';
   m.model.play('die', { restart: true });
   m.label.el.remove();
@@ -757,12 +782,13 @@ function playHitFx(m, weapon, multiplier, at, dir) {
   const element = weapon.id === 'fist' ? '' : weapon.element;
   const color = elementColor(element);
   if (multiplier > 1) {
+    skillFx(at, element, { kind: 'weak', direction: dir });
     elementBurst(at, element, { count: 50, speed: 8, up: 2 });
     burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
     ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
     ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
-    shake(0.55);
+    shake(0.55, dir);
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
@@ -770,11 +796,12 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     burst(at, RESIST_SPARK_COLOR, { count: 16, speed: 6, up: 1, dir: back, spread: 0.6, grav: 14, lifeTime: 0.45 });
     if (element && element !== '無') elementBurst(at, element, { count: 8, speed: 3, dir: back, lifeTime: 0.3 });
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
-    shake(0.12);
+    shake(0.12, back);
   } else {
     elementBurst(at, element, { count: 24, speed: 5 });
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
-    shake(0.25);
+    if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
+    shake(0.25, dir);
   }
 }
 
@@ -851,6 +878,7 @@ function showDamage(m, damage, multiplier) {
 function decideOutcome(result, announce = true) {
   if (outcome) return;
   outcome = result;
+  monsterAttackFx.end();
   const seconds = game.time - stats.startAt;
   for (const m of game.monsters) if (m.type === 'boss') clearBossAttack(m);
   if (result === 'won') {
@@ -875,6 +903,10 @@ function finishOutcome(result, seconds) {
 }
 
 // 重來：主角的復活由甲負責、武器欄由丙負責，目前最穩的做法是重新載入頁面
+let restartPending = false;
 function restart() {
-  location.reload();
+  if (restartPending) return;
+  restartPending = true;
+  if (game.audio?.playInteraction?.('restart')) setTimeout(() => location.reload(), 80);
+  else location.reload();
 }

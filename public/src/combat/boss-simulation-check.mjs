@@ -7,7 +7,7 @@ import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttac
 import { initFx } from './fx.js';
 import { initEffects } from './effects.js';
 import { initHud } from './hud.js';
-import { initKillcam, playKill, updateKill } from './killcam.js';
+import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 
 const native = { document: globalThis.document, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
 function fakeElement() {
@@ -23,9 +23,16 @@ globalThis.clearTimeout = () => {};
 globalThis.innerWidth = 390;
 globalThis.innerHeight = 844;
 const zone = { id: 'tier4', center: { x: 0, y: 20, z: 0 }, radius: 10.7 };
+const eventListeners = new Map();
 const game = {
   scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), time: 0, paused: false,
-  world: { groundHeight: () => 20 }, events: { on() {} },
+  world: { groundHeight: () => 20 }, events: {
+    on(name, fn) {
+      const listeners = eventListeners.get(name) || new Set(); listeners.add(fn); eventListeners.set(name, listeners);
+      return () => listeners.delete(fn);
+    },
+    emit(name, data) { for (const fn of eventListeners.get(name) || []) fn(data); },
+  },
 };
 initFx(game);
 // 魔王傷害會先經過盾牌判定；此案例沒有盾牌，仍需提供所屬遊戲。
@@ -199,8 +206,14 @@ try {
     const f = fixture(); const m = f.m;
     m.alive = false; m.model.play('die', { restart: true }); clearBossAttack(m);
     playKill(m, { element: '火', name: '測試武器' }, true);
+    // 此模型測試略過牆鐘計時器，從真正freeze結束後開始；完整凍結由victory模擬驗證。
+    check(game.paused, '擊殺先進入hitstop，不能在定格內推進Boss舞台');
+    game.paused = false;
     let done = false;
-    while (!done && f.time < 10) { f.time += dt; m.model.mixer.update(dt); done = updateKill(m, dt); }
+    while (!done && f.time < 10) {
+      f.time += dt; m.model.mixer.update(dt); done = updateKill(m, dt);
+      updateKillCamera(dt); // 與combat.update相同：屍體之後才推進完整魔王分鏡。
+    }
     check(done && m.model.progress() === 1, '崩解播完後 killcam 能完成，不會卡住');
     const geometries = new Set(), materials = new Set(), textures = new Set();
     m.model.root.traverse((node) => {

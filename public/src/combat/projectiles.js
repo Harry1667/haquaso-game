@@ -1,8 +1,9 @@
 // 乙：遠程攻擊的飛行物。shoot 飛出旋轉的武器圖，magic 飛出發光的球。
 // 碰到怪物才算傷害，飛到最遠距離就消失。
 import * as THREE from 'three';
-import { burst, elementBurst, elementProfile, getGlowTexture } from './fx.js';
+import { burst, elementBurst, elementProfile, getGlowTexture, beginProjectileTrail, moveProjectileTrail } from './fx.js';
 import { LOBBED_EFFECTS } from './effects.js';
+import { createProjectileSpectacle, projectileVisualKind } from './projectile-spectacle.js';
 
 const SPEED = { shoot: 20, magic: 13 }; // 每秒幾公尺
 const MAX_DISTANCE = 18; // 最遠飛多遠
@@ -28,6 +29,7 @@ const plainMagicColor = new THREE.Color(MAGIC_FALLBACK_COLOR);
 let game;
 let onHit;
 let onLand;
+let spectacle;
 const flying = [];
 const pool = [];
 const textureCache = new Map(); // imageUrl → Promise<Texture>
@@ -42,12 +44,15 @@ export function initProjectiles(g, onHitFn, onLandFn) {
   onLand = onLandFn;
   // 正常攻速下同時最多約三發；預先保留十六組，發射和飛行皆重用外觀。
   for (let i = 0; i < POOL_SIZE; i += 1) pool.push(createProjectile(true));
+  spectacle = createProjectileSpectacle(game);
 }
 
 function createProjectile(pooled) {
   const group = new THREE.Group();
+  group.name = 'c-projectile';
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getFallbackTexture(), transparent: true, depthWrite: false }));
   sprite.scale.setScalar(0.85);
+  sprite.renderOrder = 13; // 風壓輪廓中央仍保留原武器的辨識。
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: getGlowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
@@ -173,7 +178,8 @@ export function fire(weapon, origin, facing) {
   p.glow.visible = p.core.visible = style === 'magic';
   p.sprite.material.rotation = 0;
   // 弓、弩、槍：武器留在手上，飛出去的是一發箭矢（不旋轉）
-  p.launched = style === 'shoot' && Boolean(weapon.attackAnim);
+  const visualKind = projectileVisualKind(weapon);
+  p.launched = style === 'shoot' && (visualKind === 'bow' || visualKind === 'gun');
   if (p.launched) {
     const mat = p.sprite.material;
     mat.map = getBoltTexture();
@@ -214,11 +220,15 @@ export function fire(weapon, origin, facing) {
     p.vel.set(dx / time, (aim.y - start.y + 0.5 * LOB_GRAVITY * time * time) / time, dz / time);
     p.target = null;
   }
+  p.fxTrail = beginProjectileTrail(start, element, style === 'magic');
+  p.spectacle = spectacle.begin(weapon, start, p.lob ? p.vel : p.dir, color, profile?.secondary || 0xffffff);
   flying.push(p);
 }
 
 function removeAt(i) {
   const p = flying[i];
+  moveProjectileTrail(p.fxTrail, p.group.position, true);
+  spectacle.end(p.spectacle);
   p.active = false;
   p.group.visible = false;
   p.weapon = null; p.target = null;
@@ -258,9 +268,12 @@ export function updateProjectiles(dt) {
       p.traveled += step;
     }
 
+    // 光帶的歷史點與粒子都只改外觀；原本的追蹤、碰撞與傷害時點不變。
+    moveProjectileTrail(p.fxTrail, pos);
+    spectacle.move(p.spectacle, pos, p.lob ? p.vel : p.dir);
     // 外觀：武器圖旋轉、魔法球脈動，後面拖一點粒子
-    if (p.style === 'shoot') { if (!p.launched) p.sprite.material.rotation -= dt * 16; }
-    else p.glow.scale.setScalar(1.2 + Math.sin(p.age * 30) * 0.15);
+    if (p.style === 'shoot') { if (!p.launched && !spectacle.reducedMotion) p.sprite.material.rotation -= dt * 16; }
+    else p.glow.scale.setScalar(spectacle.reducedMotion ? 1.1 : 1.2 + Math.sin(p.age * 30) * 0.15);
     p.trailTime += dt;
     while (p.trailTime >= TRAIL_INTERVAL) {
       p.trailTime -= TRAIL_INTERVAL;
@@ -298,4 +311,5 @@ export function updateProjectiles(dt) {
       removeAt(i);
     }
   }
+  spectacle.update(dt);
 }

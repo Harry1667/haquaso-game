@@ -55,6 +55,7 @@ export function createMonsterPlayer({ isAudible, getTime, playBuffer, fallback }
     try {
       return Boolean(playBuffer(asset.buffer, {
         gain: asset.gain, playbackRate: 0.98 + Math.random() * 0.04,
+        delay: 0.028, highpass: { skeleton: 450, flyer: 900, ghost: 220, blob: 200, boss: 140 }[type],
         attack: type === 'ghost' ? 0.016 : 0.003,
         release: type === 'boss' || type === 'ghost' ? 0.07 : 0.035,
       }));

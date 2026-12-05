@@ -255,7 +255,10 @@ async function checkAudioIntro() {
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     console: { error: (...args) => errors.push(args), warn: (...args) => errors.push(args) },
   });
-  const load = createModuleLoader(sandbox, __dirname);
+  // 與共用 fixture 的預設素材清單一致；三首錄音配樂另由 music-loop-check 覆蓋。
+  const load = createModuleLoader(sandbox, __dirname, new Map([
+    [path.resolve(__dirname, '../audio/music-manifest.js'), 'export const ENABLED_MUSIC_TRACKS = [];'],
+  ]));
   const core = await load('../core/input.js');
   const listeners = new Map();
   const game = { input: core.createInput(canvas), paused: false, time: 0, monsters: [],

@@ -201,7 +201,8 @@ async function run() {
   assert.equal(boss.alive, false);
   bossFight.tickTimers(10000);
   assert.equal(document.querySelector('.c-won'), null, '只過實時間不能提前結算');
-  bossFight.advance(5);
+  const { BOSS_FINISHER_DURATION } = await bossFight.loadModule(require('node:path').join(__dirname, 'finisher.js'));
+  bossFight.advance(BOSS_FINISHER_DURATION + 1);
   assert.ok(boss.gone);
   assert.equal(bossFight.events.filter((event) => event.name === 'game:won').length, 1);
   assert.equal(document.querySelector('.c-won h1').textContent, '你的神兵圖鑑');
