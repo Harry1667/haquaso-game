@@ -1,8 +1,105 @@
 // 在遊戲主控台執行：await (await import('/src/world/mountain-check.js')).runMountainChecks()
+import * as THREE from 'three';
+
 const DT = 1 / 60;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+export function checkTerrain(game) {
+  const finishes = [];
+  let rock;
+  game.scene.traverse((mesh) => {
+    if (mesh.userData.terrain === 'rock') rock = mesh;
+    if (mesh.userData.terrain === 'finish') finishes.push(mesh);
+  });
+  assert(rock, '場景缺少岩體網格');
+  game.scene.updateMatrixWorld(true);
+  const seaY = game.scene.getObjectByName('海面').position.y;
+  const { min, max } = new THREE.Box3().setFromObject(rock);
+  const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+  const groundMeshes = [rock, ...finishes];
+  const section = (faceIndex) => rock.geometry.userData.rockEnds.findIndex((end) => faceIndex < end);
+  const support = { samples: 0, maxGap: 0, minDepth: Infinity, issues: [] };
+  const height = { samples: 0, maxError: 0, issues: [] };
+
+  function sampleGrid(spacing, visit) {
+    for (let x = Math.floor(min.x) + 0.125; x <= max.x; x += spacing) {
+      for (let z = Math.floor(min.z) + 0.125; z <= max.z; z += spacing) {
+        visit(x, z, game.world.groundHeight(x, z));
+      }
+    }
+  }
+
+  sampleGrid(0.5, (x, z, floor) => {
+    ray.ray.origin.set(x, max.y + 1, z);
+    if (!Number.isFinite(floor)) {
+      const floating = ray.intersectObjects(finishes, false)[0];
+      if (floating) height.issues.push({ x, z, meshHeight: floating.point.y, error: '飾面下方沒有可行走的地面' });
+      return;
+    }
+    height.samples += 1;
+    const hit = ray.intersectObjects(groundMeshes, false)[0];
+    const error = hit ? Math.abs(hit.point.y - floor) : Infinity;
+    height.maxError = Math.max(height.maxError, error);
+    if (error > 0.08) height.issues.push({ x, z, groundHeight: floor, meshHeight: hit?.point.y, error });
+  });
+
+  // 由可見路面向下找岩頂，再找同一垂線下方的封底，薄板無法通過第二個條件。
+  const originalSide = rock.material.side;
+  rock.material.side = THREE.DoubleSide;
+  try {
+    sampleGrid(1, (x, z, floor) => {
+      if (!Number.isFinite(floor)) return;
+      support.samples += 1;
+      ray.ray.origin.set(x, floor + 0.5, z);
+      const visible = ray.intersectObjects(groundMeshes, false)[0];
+      ray.ray.origin.y = (visible?.point.y ?? floor) + 0.001;
+      const hits = ray.intersectObject(rock, false);
+      const roof = hits.find(({ face }) => face.normal.y > 0);
+      const roofSection = roof && section(roof.faceIndex);
+      const bottom = hits.find(({ face, faceIndex }) => face.normal.y < -0.9 && section(faceIndex) === roofSection);
+      const gap = roof ? Math.max(0, roof.distance - 0.001) : Infinity;
+      const depth = bottom && roof ? roof.point.y - bottom.point.y : 0;
+      support.maxGap = Math.max(support.maxGap, gap);
+      support.minDepth = Math.min(support.minDepth, depth);
+      if (gap > 0.5 || !bottom || bottom.point.y >= seaY) support.issues.push({ x, z, gap, depth });
+    });
+  } finally {
+    rock.material.side = originalSide;
+  }
+
+  let gapSamples = 0;
+  const bridge = game.world.gates.find(({ need }) => need === 'glide');
+  const { x, z } = bridge.position;
+  for (let distance = 0.5; distance < 10; distance += 0.5) {
+    for (let offset = -3; offset <= 3; offset += 0.5) {
+      const gapX = x + offset;
+      const gapZ = z - distance;
+      ray.ray.origin.set(gapX, max.y + 1, gapZ);
+      const hit = ray.intersectObjects(groundMeshes, false)[0];
+      if (game.world.groundHeight(gapX, gapZ) !== -Infinity || (hit && hit.point.y >= seaY)) {
+        support.issues.push({ x: gapX, z: gapZ, error: '斷崖中間在水面上有岩體或飾面' });
+      }
+      gapSamples += 1;
+    }
+  }
+
+  const wall = game.world.gates.find(({ need }) => need === 'bounce').position;
+  ray.ray.direction.set(0, 0, -1);
+  let wallSamples = 0;
+  for (const offset of [-2.5, 0, 2.5]) {
+    for (const rise of [0.25, 2, 3.75]) {
+      ray.ray.origin.set(wall.x + offset, wall.y + rise, wall.z + 3);
+      const hit = ray.intersectObjects(groundMeshes, false)[0];
+      if (!hit || Math.abs(hit.point.z - wall.z) > 0.001 || hit.face.normal.z < 0.999) {
+        support.issues.push({ x: wall.x + offset, y: wall.y + rise, error: '岩壁前緣不是垂直岩面' });
+      }
+      wallSamples += 1;
+    }
+  }
+  return { height, support, gapSamples, wallSamples };
 }
 
 async function withTier(tier, check) {
@@ -114,7 +211,16 @@ function checkStairs({ game, tick, advance, entered }) {
   input.setHeld('KeyW', false);
   assert(player.zone.id === 'tier2' && entered.filter((id) => id === 'tier2').length === 1,
     '裂石開門後應能走進第二層');
-  return { stairMaxStep: Number(maxStep.toFixed(4)), rockOpenedOnHit: 3 };
+  input.setHeld('KeyS', true);
+  let descentFrames = 0;
+  advance(3.25, () => {
+    assert(player.grounded && player.currentAction !== 'fall'
+      && player.position.y === world.groundHeight(player.position.x, player.position.z), '下石階應持續貼地');
+    if (player.position.y > 0 && player.position.y < 6) descentFrames += 1;
+  });
+  input.setHeld('KeyS', false);
+  assert(descentFrames > 90 && player.zone.id === 'tier1', '應能步行回到第一層');
+  return { stairMaxStep: Number(maxStep.toFixed(4)), rockOpenedOnHit: 3, descentFrames };
 }
 
 function checkWall({ game, tick, advance }) {
@@ -124,7 +230,10 @@ function checkWall({ game, tick, advance }) {
   const opened = [];
   events.on('item:used', ({ weapon }) => used.push(weapon.use));
   events.on('gate:opened', ({ gate }) => opened.push(gate.id));
-  const start = wall.position.clone().setZ(wall.position.z + 0.6);
+  const marker = game.scene.getObjectByName('彈跳起點');
+  assert(marker, '岩壁腳下應有彈跳起點');
+  const { x, z } = marker.position;
+  const start = new THREE.Vector3(x, world.groundHeight(x, z), z);
   player.position.copy(start);
   tick();
 
@@ -209,9 +318,73 @@ function checkGap({ game, tick, advance }) {
   return { fallDamage: originalHp - player.hp, glideFrames, landed: player.zone.id };
 }
 
+function checkMovement({ game, tick }) {
+  const { input, player } = game;
+  const previous = player.position.clone();
+  const start = previous.clone();
+  function speed() {
+    previous.copy(player.position);
+    tick();
+    return player.position.distanceTo(previous) / DT;
+  }
+  input.setHeld('KeyW', true);
+  const acceleration = Array.from({ length: 6 }, speed);
+  assert(acceleration[0] < 1 && Math.abs(acceleration[5] - 5) < 0.01 && player.currentAction === 'run',
+    '起跑須平順達到 5 公尺／秒');
+  input.setHeld('KeyS', true);
+  input.setHeld('KeyW', false);
+  const turns = Array.from({ length: 8 }, () => {
+    tick();
+    return player.facing.z;
+  });
+  const turnFrames = turns.findIndex((z) => z > 0.999) + 1;
+  assert(turns[0] < -0.8 && turnFrames >= 7 && turnFrames <= 8, '反向轉身須約 0.12 秒');
+  input.setHeld('KeyS', false);
+  Array.from({ length: 6 }, speed);
+  assert(speed() < 0.01 && player.currentAction === 'idle', '放開按鍵後須平順減速到待機');
+
+  const reset = start.clone();
+  player.position.copy(reset);
+  input.press('Space');
+  tick();
+  const jumpFirstFrame = player.position.y - reset.y;
+  assert(jumpFirstFrame > 0.1 && player.currentAction === 'jump', 'Space 第一格須離地並播 jump');
+  let sawFall = false;
+  for (let i = 0; i < 60 && !player.grounded; i += 1) {
+    tick();
+    sawFall ||= player.currentAction === 'fall';
+  }
+  assert(sawFall && player.grounded && player.currentAction === 'idle', '落地當格須由 fall 回到 idle');
+
+  // 朝山頂腹地測量完整的前滾翻，避免測試本身撞到平台邊緣。
+  player.position.set(0, reset.y, -111);
+  player.object3D.rotation.y = Math.PI;
+  player.facing.set(0, 0, -1);
+  input.setHeld('KeyW', true);
+  tick();
+  input.setHeld('KeyW', false);
+  previous.copy(player.position);
+  input.press('ShiftLeft');
+  const head = player.object3D.getObjectByName('head');
+  const point = new THREE.Vector3();
+  let lowestHead = Infinity;
+  for (let i = 0; i < 33; i += 1) {
+    tick();
+    if (i < 32) assert(player.currentAction === 'roll', `第 ${i + 1} 格須在翻滾`);
+    lowestHead = Math.min(lowestHead, head.getWorldPosition(point).y - player.position.y);
+  }
+  const rollDistance = player.position.distanceTo(previous);
+  assert(Math.abs(rollDistance - 4) < 0.001 && player.currentAction === 'idle' && lowestHead < 0.35,
+    '翻滾須在 0.55 秒完成 4 公尺、頭部實際前翻，並接回待機');
+  return { firstSpeed: acceleration[0], fullSpeed: acceleration[5], turnFrames, jumpFirstFrame, rollDistance, lowestHead };
+}
+
 export async function runMountainChecks() {
   const result = { loadedTiers: 0, browserErrors: [], failedChecks: [], passed: false };
-  const checks = [checkStairs, checkWall, checkGap, null];
+  const checks = [
+    (context) => ({ ...checkStairs(context), terrain: checkTerrain(context.game) }),
+    checkWall, checkGap, checkMovement,
+  ];
   for (const [index, check] of checks.entries()) {
     const tier = index + 1;
     try {
@@ -223,6 +396,9 @@ export async function runMountainChecks() {
     } catch (error) {
       result.failedChecks.push({ tier, error: error.message });
     }
+  }
+  if (result.terrain?.height.issues.length || result.terrain?.support.issues.length) {
+    result.failedChecks.push({ error: '路面有高度或支撐錯誤，座標見 terrain' });
   }
   result.passed = result.loadedTiers === 4 && !result.failedChecks.length && !result.browserErrors.length;
   console.log('山路檢查結果', result);

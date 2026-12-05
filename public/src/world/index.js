@@ -3,10 +3,12 @@ import * as THREE from 'three';
 import { MELEE_STYLES } from '../core/rules.js';
 import { buildMountain } from './mountain.js';
 import { createCameraRig } from './camera.js';
-import { loadHero } from './hero.js';
+import { JUMP_START_TIME, loadHero, RUN_REFERENCE_SPEED } from './hero.js';
 import { initTouchControls } from './touch.js';
 
 const MOVE_SPEED = 5;
+const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
+const TURN_SPEED = Math.PI / 0.12;
 const PLAYER_RADIUS = 0.5;
 const GRAVITY = 24;
 const JUMP_HEIGHT = 1.3;
@@ -41,7 +43,7 @@ export async function init(g) {
   player = createPlayer(hero, startIndex);
   game.player = player;
   game.scene.add(player.object3D);
-  cameraRig = createCameraRig(game, player, mountain.blocksGate);
+  cameraRig = createCameraRig(game, player, mountain);
   buildHud();
   mountain.update(0, player);
 }
@@ -49,8 +51,8 @@ export async function init(g) {
 export function update(dt) {
   cameraRig.updateControls(dt);
   const moving = player.update(dt);
-  cameraRig.update(dt, moving);
   mountain.update(dt, player);
+  cameraRig.update(dt, moving);
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {
@@ -59,14 +61,19 @@ export function update(dt) {
   }
 }
 
-function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMaterials }, startIndex) {
+function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMaterials }, startIndex) {
   const object3D = new THREE.Group();
   object3D.add(model);
   object3D.rotation.y = Math.PI;
   object3D.position.copy(mountain.entries[startIndex]);
   const facing = new THREE.Vector3(0, 0, -1);
+  const desiredFacing = facing.clone();
   const direction = new THREE.Vector3();
   const aim = new THREE.Vector3();
+  const velocity = new THREE.Vector3();
+  const velocityChange = new THREE.Vector3();
+  const previousPosition = new THREE.Vector3();
+  const wallRay = new THREE.Raycaster();
   const glideDirection = new THREE.Vector3();
   const lastGrounded = object3D.position.clone();
   const entered = new Set();
@@ -78,6 +85,7 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
   let rollCooldown = 0;
   let flashTime = 0;
   let currentAction = null;
+  let transition = null;
 
   function flash(on) {
     for (const [mat, [color, emissive]] of originalColors) {
@@ -98,20 +106,57 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
 
   function faceToward(position) {
     aim.subVectors(position, p.position).setY(0);
-    if (aim.lengthSq() > 0) facing.copy(aim).normalize();
+    if (aim.lengthSq() > 0) desiredFacing.copy(aim).normalize();
+  }
+
+  function advanceAnimation(dt) {
+    if (transition) {
+      const { from, next } = transition;
+      transition.elapsed += dt;
+      const mix = Math.min(1, transition.elapsed / ACTION_FADE);
+      for (const [action, weight] of from) {
+        action.setEffectiveWeight(THREE.MathUtils.lerp(weight, Number(action === next), mix));
+        if (mix === 1 && action !== next) action.stop();
+      }
+      if (mix === 1) transition = null;
+    }
+    mixer.update(dt);
+  }
+
+  function distanceToBounds(x, z, { min, max }) {
+    const dx = Math.max(min.x - x, x - max.x);
+    const dz = Math.max(min.z - z, z - max.z);
+    if (dx < 0 && dz < 0) return Math.max(dx, dz);
+    return Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
   }
 
   function canMoveTo(x, z) {
-    const feet = p.position.y;
-    if (game.world.groundHeight(x, z) > feet + (p.grounded ? STEP_HEIGHT : 0.035)) return false;
-    if (mountain.blocksGate(x, feet, z, PLAYER_RADIUS)) return false;
-    for (const obstacle of game.world.obstacles) {
-      const distance = Math.hypot(x - obstacle.x, z - obstacle.z);
-      if (distance >= obstacle.r + PLAYER_RADIUS) continue;
-      const ground = game.world.groundHeight(obstacle.x, obstacle.z);
-      if (feet > ground + 1.6 || feet + 1.7 < ground) continue;
-      // 出生或重設時若已與障礙重疊，仍可往外走。
-      if (distance < Math.hypot(p.position.x - obstacle.x, p.position.z - obstacle.z)) return false;
+    const { position } = p;
+    const feet = position.y;
+    const floor = game.world.groundHeight(x, z);
+    const maxY = feet + (p.grounded ? STEP_HEIGHT : 0.035);
+    if (floor > maxY) return false;
+    const dx = x - position.x;
+    const dz = z - position.z;
+    const length = Math.hypot(dx, dz);
+    const lead = PLAYER_RADIUS / length;
+    const ahead = game.world.groundHeight(x + dx * lead, z + dz * lead);
+    // 斜坡能貼地通過，高低差突變的岩壁則用角色半徑提早擋住。
+    if (ahead > maxY && ahead - Math.max(floor, feet) > STEP_HEIGHT) return false;
+    if (!Number.isFinite(floor) && !p.grounded) {
+      wallRay.ray.direction.set(dx / length, 0, dz / length);
+      wallRay.far = length + PLAYER_RADIUS;
+      for (const height of [0.08, 0.85, 1.6]) {
+        wallRay.ray.origin.copy(position);
+        wallRay.ray.origin.y += height;
+        if (wallRay.intersectObject(mountain.rockMass, false).length) return false;
+      }
+    }
+    for (const { bounds, gate } of mountain.colliders) {
+      if ((gate && !gate.visible) || feet >= bounds.max.y || feet + 1.7 <= bounds.min.y) continue;
+      const distance = distanceToBounds(x, z, bounds);
+      // 若重設位置時已重疊，允許原地側移或往外走。
+      if (distance < PLAYER_RADIUS && distance < distanceToBounds(position.x, position.z, bounds) - 1e-6) return false;
     }
     return true;
   }
@@ -159,9 +204,10 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
   function respawn() {
     p.position.copy(lastGrounded);
     verticalSpeed = 0;
+    velocity.set(0, 0, 0);
     p.grounded = true;
     glide = false;
-    poseGlider(false);
+    poseEquipment(0, 0);
     attack = null;
     roll = null;
     p.takeDamage(10);
@@ -184,6 +230,11 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
     return moving ? 'run' : 'idle';
   }
 
+  function actionWeight(name) {
+    const { action } = actions.get(name);
+    return action.isScheduled() ? action.getEffectiveWeight() : 0;
+  }
+
   const p = {
     object3D, handSlot, position: object3D.position, facing,
     radius: PLAYER_RADIUS, hp: 100, maxHp: 100, alive: true, lockTarget: null,
@@ -196,16 +247,16 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
       const { action: next, hitFraction } = data;
       const clipDuration = next.getClip().duration;
       const timeScale = name === 'roll' ? clipDuration / ROLL_TIME : data.timeScale ?? 1;
-      const duration = clipDuration / timeScale;
+      const startAt = name === 'jump' ? JUMP_START_TIME : 0;
+      const duration = (clipDuration - startAt) / timeScale;
       if (currentAction === 'die' || ((attack || roll) && name !== 'die')) return duration;
       if (currentAction === name && ['idle', 'run', 'jump', 'fall', 'glide'].includes(name)) return duration;
 
-      const previous = actions.get(currentAction)?.action;
       if (hitFraction !== undefined) {
         const hitAt = clipDuration * hitFraction;
         attack = {
           weapon: game.inventory?.current, hitAt, stepUntil: hitAt * 0.85, emitted: false,
-          stepDirection: MELEE_STYLES.includes(name.slice(7)) ? facing.clone() : null,
+          stepDirection: MELEE_STYLES.includes(name.slice(7)) ? desiredFacing.clone() : null,
         };
       } else {
         attack = null;
@@ -214,9 +265,22 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
         roll = null;
         glide = false;
       }
+      // 途中再切動作時，從當下的混合權重繼續，避免骨架露出綁定姿勢。
+      const from = new Map();
+      for (const { action } of actions.values()) {
+        if (action.isScheduled()) from.set(action, action.getEffectiveWeight());
+      }
+      const nextWeight = from.get(next) ?? 0;
+      if (nextWeight === 0 || next.loop === THREE.LoopOnce) {
+        next.reset();
+        next.time = startAt;
+      }
+      next.setEffectiveTimeScale(timeScale).setEffectiveWeight(currentAction ? nextWeight : 1).play();
+      if (currentAction) {
+        from.set(next, nextWeight);
+        transition = { from, next, elapsed: 0 };
+      }
       currentAction = name;
-      next.reset().setEffectiveTimeScale(timeScale).play();
-      if (previous && previous !== next) previous.crossFadeTo(next, ACTION_FADE);
       return duration;
     },
     takeDamage(amount) {
@@ -243,8 +307,8 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
         if (flashTime === 0) flash(false);
       }
       if (!p.alive) {
-        mixer.update(dt);
-        poseGlider(false);
+        advanceAnimation(dt);
+        poseEquipment(0, 0);
         return false;
       }
 
@@ -264,6 +328,8 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
         const fz = -Math.cos(yaw);
         direction.set(fx * forward - fz * side, 0, fz * forward + fx * side).normalize();
       }
+      velocityChange.copy(direction).multiplyScalar(MOVE_SPEED * strength).sub(velocity);
+      velocity.add(velocityChange.clampLength(0, MOVE_ACCELERATION * dt));
 
       rollCooldown = Math.max(0, rollCooldown - dt);
       const jumpPressed = input.pressed('Space');
@@ -288,26 +354,27 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
 
       if (!roll && !attack) {
         if (p.lockTarget && !glide) faceToward(p.lockTarget.position);
-        else if (moving) facing.copy(direction);
+        else if (moving) desiredFacing.copy(direction);
 
         if (!glide && !jump && weapon && (input.pressed('KeyJ') || input.mouse.clicked)) {
-          if (!p.lockTarget && !mountain.aimsAtGate(p.position, facing)) {
+          if (!p.lockTarget && !mountain.aimsAtGate(p.position, desiredFacing)) {
             const target = findAttackTarget(p, weapon.attackStyle);
             if (target) faceToward(target.position);
           }
           p.playAction(`attack_${weapon.attackStyle}`);
         } else if (p.grounded && rollCooldown === 0 && (input.pressed('ShiftLeft') || input.pressed('ShiftRight'))) {
-          if (moving) facing.copy(direction);
+          if (moving) desiredFacing.copy(direction);
           p.playAction('roll');
-          roll = { direction: facing.clone(), elapsed: 0 };
+          roll = { direction: (moving ? direction : facing).clone(), elapsed: 0 };
           rollCooldown = ROLL_COOLDOWN;
         }
       } else if (attack && p.lockTarget) {
         faceToward(p.lockTarget.position);
       }
 
-      let dx = 0;
-      let dz = 0;
+      const stride = dt * (attack ? 0.35 : 1);
+      let dx = velocity.x * stride;
+      let dz = velocity.z * stride;
       if (roll) {
         const travel = Math.min(dt, ROLL_TIME - roll.elapsed) * ROLL_DISTANCE / ROLL_TIME;
         dx = roll.direction.x * travel;
@@ -321,28 +388,28 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
           const turn = start + THREE.MathUtils.clamp(delta, -6 * dt, 6 * dt);
           glideDirection.set(Math.sin(turn), 0, Math.cos(turn));
         }
-        facing.copy(glideDirection);
+        desiredFacing.copy(glideDirection);
         dx = glideDirection.x * GLIDE_SPEED * dt;
         dz = glideDirection.z * GLIDE_SPEED * dt;
-      } else if (moving) {
-        const travel = MOVE_SPEED * strength * (attack ? 0.35 : 1) * dt;
-        dx = direction.x * travel;
-        dz = direction.z * travel;
       }
 
-      if (!attack && !roll && currentAction !== 'hit') p.playAction(locomotion(moving));
+      if (!p.grounded && !attack && !roll && currentAction !== 'hit') p.playAction(locomotion(false));
       const { action } = actions.get(currentAction);
       const previousTime = action.time;
-      mixer.update(dt);
+      advanceAnimation(dt);
       if (attack?.stepDirection) {
         const advance = Math.min(action.time, attack.stepUntil) - Math.min(previousTime, attack.stepUntil);
         const travel = MELEE_STEP_DISTANCE * advance / attack.stepUntil;
         dx += attack.stepDirection.x * travel;
         dz += attack.stepDirection.z * travel;
       }
+      const wasGrounded = p.grounded;
+      previousPosition.copy(p.position);
       stepPhysics(dx, dz, dt);
-      object3D.rotation.y = Math.atan2(facing.x, facing.z);
-      poseGlider(glide);
+      const yawDelta = Math.atan2(desiredFacing.x, desiredFacing.z) - object3D.rotation.y;
+      const turn = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+      object3D.rotation.y += THREE.MathUtils.clamp(turn, -TURN_SPEED * dt, TURN_SPEED * dt);
+      facing.set(Math.sin(object3D.rotation.y), 0, Math.cos(object3D.rotation.y));
 
       if (!p.grounded && p.position.y < Math.max(-5.35, lastGrounded.y - 9)) {
         respawn();
@@ -357,13 +424,18 @@ function createPlayer({ model, handSlot, poseGlider, mixer, actions, bodyMateria
           game.events.emit('player:attack', { weapon: attack.weapon, origin: p.position.clone(), facing: facing.clone() });
         }
       }
-      if (roll?.elapsed >= ROLL_TIME || (!roll && action.paused)) {
+      const finishedRoll = roll?.elapsed >= ROLL_TIME - 1e-8;
+      if (finishedRoll || (!roll && action.paused)) {
         attack = null;
         roll = null;
       }
+      if (!wasGrounded) previousPosition.y = p.position.y;
+      const runSpeed = p.grounded && dt > 0 ? p.position.distanceTo(previousPosition) / dt : 0;
       if (p.alive && !attack && !roll && (currentAction !== 'hit' || action.paused)) {
-        p.playAction(locomotion(moving));
+        p.playAction(locomotion(finishedRoll ? velocity.lengthSq() > 0.04 : runSpeed > 0.2));
       }
+      actions.get('run').action.setEffectiveTimeScale(runSpeed / RUN_REFERENCE_SPEED);
+      poseEquipment(actionWeight('roll'), actionWeight('glide'));
       return moving || glide || Boolean(roll);
     },
   };
@@ -401,7 +473,7 @@ function buildHud() {
   root.innerHTML = `
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
-    <div class="w-keys">WASD 移動　Space 跳／滑翔　Shift 翻滾　Q / E 轉鏡頭　Tab 鎖定　J 或點擊 攻擊　1–5 換武器　F 鍛造</div>
+    <div class="w-keys">WASD 移動　Space 跳／滑翔　Shift 翻滾　Q / E 轉鏡頭　Tab 鎖定　J 或點擊 攻擊　1–6 換武器　F 鍛造</div>
     <div class="w-hint" role="status" hidden></div>`;
   hpFill = root.querySelector('.w-hp-fill');
   zoneLabel = root.querySelector('.w-zone');

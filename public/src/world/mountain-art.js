@@ -13,9 +13,9 @@ function createBatches(root) {
   const groups = new Map();
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
-  function add(geometry, color, position, scale, rotation = [0, 0, 0], material = toon, shadow = true) {
-    const key = `${geometry.id}/${material.id}/${shadow}`;
-    if (!groups.has(key)) groups.set(key, { geometry, material, shadow, items: [] });
+  function add(geometry, color, position, scale, rotation = [0, 0, 0], material = toon, shadow = true, kind = '') {
+    const key = `${geometry.id}/${material.id}/${shadow}/${kind}`;
+    if (!groups.has(key)) groups.set(key, { geometry, material, shadow, kind, items: [] });
     dummy.position.set(...position);
     dummy.scale.set(...scale);
     dummy.rotation.set(...rotation);
@@ -24,18 +24,35 @@ function createBatches(root) {
   }
   const toon = toonMaterial();
   function finish() {
-    for (const { geometry, material, shadow, items } of groups.values()) {
+    const cameraSolids = [];
+    const colliders = [];
+    for (const { geometry, material, shadow, kind, items } of groups.values()) {
       const mesh = new THREE.InstancedMesh(geometry, material, items.length);
       items.forEach(({ matrix, color }, i) => {
         mesh.setMatrixAt(i, matrix);
         mesh.setColorAt(i, color);
+        if (kind === 'solid') {
+          if (!geometry.boundingBox) geometry.computeBoundingBox();
+          colliders.push({ bounds: geometry.boundingBox.clone().applyMatrix4(matrix) });
+        }
       });
       mesh.castShadow = shadow;
       mesh.receiveShadow = material === toon;
+      if (kind === 'solid') cameraSolids.push(mesh);
+      if (kind === 'ground') mesh.userData.terrain = 'finish';
       root.add(mesh);
     }
+    return { cameraSolids, colliders };
   }
-  return { add, finish };
+  return {
+    add, finish,
+    solid(geometry, color, position, scale, rotation) {
+      add(geometry, color, position, scale, rotation, toon, true, 'solid');
+    },
+    ground(geometry, color, position, scale) {
+      add(geometry, color, position, scale, undefined, toon, true, 'ground');
+    },
+  };
 }
 
 export function buildScenery(scene, root, layout) {
@@ -44,32 +61,37 @@ export function buildScenery(scene, root, layout) {
   const batch = createBatches(root);
   const environment = createEnvironment(scene, root, zones[3], seaY);
   const markers = forges.map((forge) => {
-    obstacles.push({ x: forge.x, z: forge.z + 0.1, r: 0.98 });
+    obstacles.push({ x: forge.x, z: forge.z, r: 1.43 });
     return addForge(root, batch, forge);
   });
 
-  addTrail(root, [[0, 16], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, -15]],
-    groundHeight, 1.1, 0xb0a14c);
-  addTrail(root, [[2, -24], [2, -26], [0.2, -31], [1.1, -38], [wall.x, -46]],
-    groundHeight, 1.2, 0xb49352);
-  addTrail(root, [[1.5, -52], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, -73]],
-    groundHeight, 1.15, 0x897984);
+  addTrail(root, [[0, 14], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, stairs.near[1]]],
+    zones[0].center.y, 1.1, 0xb0a14c);
+  // 岩壁腳下用平台高度，牆頂與後方坡道由岩體網格繪製。
+  addTrail(root, [[stairs.x, stairs.far[1]], [2, -26], [0.2, -31], [1.1, -38], [wall.x, wall.near[1] + 0.12]],
+    zones[1].center.y, 1.2, 0xb49352);
+  addTrail(root, [[wall.x, wall.far[1]], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, launch.near[1]]],
+    zones[2].center.y, 1.15, 0x897984);
+  addTrail(root, [[launch.x, launch.near[1]], [launch.x, launch.far[1]]],
+    launch.near[0], 1.15, 0x897984, launch.far[0]);
+  addTrail(root, [[launch.x, landingZ], [launch.x, -101], [-1, -104]], zones[3].center.y, 1.15, 0x54445b);
 
-  addStairs(batch, stairs);
-  addWall(batch, wall, groundHeight);
-  addBridge(batch, launch, landingZ);
+  addStairs(batch, stairs, obstacles);
+  addBounceMarker(root, wall, zones[1].center.y);
+  addCliffMarkers(batch, launch, landingZ, zones[3].center.y, obstacles);
   addRuins(batch, groundHeight, obstacles);
-  addSummit(batch, zones[3]);
+  addSummit(batch, zones[3], obstacles);
 
   const trees = [
     [[-10.8, 6], [10, 7], [-12, -5], [11.8, -4], [-8.4, -10.9], [7.5, -10.6]],
     [[-4, -28.8], [9, -27.8], [-7, -32.5], [14.7, -32.5], [-8.2, -38], [15, -38.5],
       [-6, -41.8], [11.4, -43.2], [-1.8, -43.5], [6.9, -35], [9, -40]],
   ];
+  const canopies = [];
   trees.forEach((grove, level) => {
     grove.forEach(([x, z], i) => {
       const scale = 0.85 + 0.44 * Math.sin((i + 2) * 2.2) ** 2;
-      addTree(batch, x, zones[level].center.y, z, scale, i, level);
+      canopies.push(addTree(root, batch, x, zones[level].center.y, z, scale, i, level));
       obstacles.push({ x, z, r: 0.4 * scale });
     });
   });
@@ -91,9 +113,9 @@ export function buildScenery(scene, root, layout) {
       if (i % 9 === 0) {
         const tooClose = surface.zone.spawns.some((spawn) => Math.hypot(spawn.x - px, spawn.z - pz) < 1.5);
         if (tooClose) continue;
-        batch.add(STONE, index === 2 ? 0x51455d : 0xb89160, [px, y + scale * 0.22, pz],
+        batch.solid(STONE, index === 2 ? 0x51455d : 0xb89160, [px, y + scale * 0.22, pz],
           [scale * 1.4, scale, scale], [0.35, angle, 0.4]);
-        obstacles.push({ x: px, z: pz, r: scale * 0.91 });
+        obstacles.push({ x: px, z: pz, r: scale * 1.4 });
       } else if (index < 2) {
         const shade = i % 3 ? 0x739631 : 0xa9ba44;
         batch.add(SPIRE, shade, [px, y + 0.11, pz], [0.13, scale, 0.11], [0.2, angle, -0.32], undefined, false);
@@ -103,11 +125,32 @@ export function buildScenery(scene, root, layout) {
     }
   }
 
-  batch.finish();
+  const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
+  boulder.updateWorldMatrix(true, true);
+  const boulderColliders = boulder.children.filter((part) => part.isMesh).map((part) => ({
+    bounds: new THREE.Box3().setFromObject(part), gate: boulder, part,
+  }));
+  colliders.push(...boulderColliders);
+  const sight = new THREE.Line3();
+  const nearest = new THREE.Vector3();
+  function fadeCanopies(eye, camera, dt) {
+    sight.set(eye, camera);
+    for (const { mesh, center, radius } of canopies) {
+      sight.closestPointToPoint(center, true, nearest);
+      const distance = nearest.distanceTo(center);
+      const opacity = THREE.MathUtils.smoothstep(distance, radius * 0.5, radius + 0.6);
+      mesh.material.opacity = Math.min(opacity, THREE.MathUtils.damp(mesh.material.opacity, opacity, 8, dt));
+      mesh.visible = mesh.material.opacity > 0.02;
+    }
+  }
   let elapsed = 0;
   function update(dt, position) {
     elapsed += dt;
+    if (boulder.visible) {
+      boulder.updateWorldMatrix(true, true);
+      for (const { bounds, part } of boulderColliders) bounds.setFromObject(part);
+    }
     environment(elapsed, position);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
@@ -119,17 +162,18 @@ export function buildScenery(scene, root, layout) {
       light.intensity = 8 + 1.4 * Math.sin(elapsed * 7 + index);
     });
   }
-  return { boulder, update };
+  return { boulder, update, cameraSolids, colliders, fadeCanopies };
 }
 
-function addTrail(root, points, groundHeight, width, color) {
+function addTrail(root, points, startY, width, color, endY = startY) {
   const positions = [];
   const indices = [];
+  const startZ = points[0][1];
+  const endZ = points.at(-1)[1];
   for (let i = 0; i < points.length; i += 1) {
     const [x, z] = points[i];
-    const y = groundHeight(x, z);
-    if (!Number.isFinite(y)) continue;
-    const w = width * (1 + 0.22 * Math.sin(i * 4.2));
+    const y = THREE.MathUtils.lerp(startY, endY, (z - startZ) / (endZ - startZ));
+    const w = i === 0 || i === points.length - 1 ? width : width * (1 + 0.22 * Math.sin(i * 4.2));
     positions.push(x - w, y + 0.018, z, x + w, y + 0.018, z);
   }
   for (let i = 0; i < positions.length / 3 - 2; i += 2) indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
@@ -138,58 +182,74 @@ function addTrail(root, points, groundHeight, width, color) {
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const trail = new THREE.Mesh(geometry, toonMaterial({ color }));
+  trail.userData.terrain = 'finish';
   trail.receiveShadow = true;
   root.add(trail);
 }
 
-function addStairs(batch, { x, width, near, far }) {
-  const steps = 28;
+function addStairs(batch, { x, width, near, far }, obstacles) {
+  const steps = 40;
   const run = (near[1] - far[1]) / steps;
   const rise = (far[0] - near[0]) / steps;
   for (let step = 0; step < steps; step += 1) {
     const z = near[1] - (step + 0.5) * run;
-    // 階梯外觀貼著連續的坡面，最高落差約 0.11 公尺。
+    // 石階以連續的岩面為底，踏面在坡線上下各不超過 0.075 公尺。
     for (let tile = 0; tile < 3; tile += 1) {
-      batch.add(BOX, (step + tile) % 4 === 0 ? 0xb98e64 : 0xc7a076,
+      batch.ground(BOX, (step + tile) % 4 === 0 ? 0xb98e64 : 0xc7a076,
         [x + (tile - 1) * (width / 3), near[0] + (step + 0.5) * rise - 0.105, z],
-        [width / 3 - 0.045, 0.216, run - 0.018]);
+        [width / 3 - 0.045, 0.212, run - 0.018]);
     }
   }
   for (const side of [-1, 1]) {
-    for (let i = 2; i < steps; i += 5) {
-      batch.add(BOX, 0x9a785b, [x + width / 2 * side, near[0] + i * rise + 0.24, near[1] - i * run],
+    for (let i = 3; i < steps; i += 7) {
+      const edgeX = x + width / 2 * side;
+      const z = near[1] - i * run;
+      obstacles.push({ x: edgeX, z, r: 0.49 });
+      batch.solid(BOX, 0x9a785b, [edgeX, near[0] + i * rise + 0.16, z],
         [0.55, 0.65, 0.8], [0, side * 0.06, 0]);
     }
   }
 }
 
-function addTree(batch, x, y, z, s, index, level) {
+function addTree(root, batch, x, y, z, s, index, level) {
   const side = index % 2 ? 1 : -1;
-  batch.add(TRUNK, 0x694628, [x, y + 1.34 * s, z], [0.32 * s, 2.85 * s, 0.32 * s], [0, 0, -0.12 * side]);
-  batch.add(TRUNK, 0x835333, [x + 0.53 * side * s, y + 2.23 * s, z],
+  batch.solid(TRUNK, 0x694628, [x, y + 1.34 * s, z], [0.32 * s, 2.85 * s, 0.32 * s], [0, 0, -0.12 * side]);
+  batch.solid(TRUNK, 0x835333, [x + 0.53 * side * s, y + 2.23 * s, z],
     [0.17 * s, 1.65 * s, 0.17 * s], [0.11, 0, -0.63 * side]);
   const leaves = [[0, 3.1, 0, 1.42], [-0.95, 2.73, 0.11, 1.08],
     [0.99, 2.83, -0.22, 1.15], [0.11, 3.77, -0.34, 1.03]];
   const colors = level ? [0xec760d, 0xdc590a, 0xf79417, 0xfcb12a] : [0xe88f15, 0xd77212, 0xf2aa21, 0xffc74a];
+  const mesh = new THREE.InstancedMesh(LEAVES, toonMaterial({ transparent: true, depthWrite: false }), leaves.length);
+  const dummy = new THREE.Object3D();
   leaves.forEach(([dx, dy, dz, r], i) => {
-    batch.add(LEAVES, colors[i], [x + dx * side * s, y + dy * s, z + dz * s],
-      [r * s, r * s * 0.72, r * s * 0.92], [0.25 * i, index * 1.7, 0.1 * side]);
+    dummy.position.set(dx * side * s, dy * s, dz * s);
+    dummy.scale.set(r * s, r * s * 0.72, r * s * 0.92);
+    dummy.rotation.set(0.25 * i, index * 1.7, 0.1 * side);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, new THREE.Color(colors[i]));
   });
+  mesh.name = '樹冠';
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  root.add(mesh);
+  return { mesh, center: new THREE.Vector3(x, y + 3.04 * s, z), radius: 2.04 * s };
 }
 
 function addForge(root, batch, forge) {
   const { x, y, z } = forge;
   const stone = y < 10 ? 0xa47a54 : 0x776177;
   const edge = y < 10 ? 0xc49e72 : 0xae8a98;
-  batch.add(BOX, edge, [x, y + 0.15, z], [2.25, 0.3, 1.75]);
-  batch.add(BOX, stone, [x, y + 0.91, z - 0.28], [1.92, 1.3, 1.05]);
-  batch.add(BOX, stone, [x, y + 1.68, z - 0.31], [1.96, 0.38, 1.16]);
-  batch.add(BOX, stone, [x, y + 2.43, z - 0.37], [0.69, 1.28, 0.63]);
-  batch.add(BOX, edge, [x, y + 3.12, z - 0.37], [0.84, 0.2, 0.77]);
-  batch.add(BOX, edge, [x, y + 2.59, z - 0.37], [0.75, 0.11, 0.69]);
+  batch.solid(BOX, edge, [x, y + 0.15, z], [2.25, 0.3, 1.75]);
+  batch.solid(BOX, stone, [x, y + 0.91, z - 0.28], [1.92, 1.3, 1.05]);
+  batch.solid(BOX, stone, [x, y + 1.68, z - 0.31], [1.96, 0.38, 1.16]);
+  batch.solid(BOX, stone, [x, y + 2.43, z - 0.37], [0.69, 1.28, 0.63]);
+  batch.solid(BOX, edge, [x, y + 3.12, z - 0.37], [0.84, 0.2, 0.77]);
+  batch.solid(BOX, edge, [x, y + 2.59, z - 0.37], [0.75, 0.11, 0.69]);
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 2; i += 1) {
-      batch.add(BOX, i ? stone : edge, [x + sign * 0.76, y + 0.48 + i * 0.31, z + 0.46], [0.39, 0.28, 0.56]);
+      batch.solid(BOX, i ? stone : edge, [x + sign * 0.76, y + 0.48 + i * 0.31, z + 0.46], [0.39, 0.28, 0.56]);
     }
   }
   const arch = new THREE.Shape();
@@ -203,7 +263,7 @@ function addForge(root, batch, forge) {
   root.add(mouth);
   for (let i = 0; i <= 6; i += 1) {
     const a = i * Math.PI / 6;
-    batch.add(BOX, i % 2 ? stone : edge, [x + 0.75 * Math.cos(a), y + 0.93 + 0.75 * Math.sin(a), z + 0.49],
+    batch.solid(BOX, i % 2 ? stone : edge, [x + 0.75 * Math.cos(a), y + 0.93 + 0.75 * Math.sin(a), z + 0.49],
       [0.33, 0.32, 0.52], [0, 0, a]);
   }
   const flame = new THREE.Mesh(STONE, new THREE.MeshBasicMaterial({ color: 0xffa527, toneMapped: false }));
@@ -284,31 +344,51 @@ function addBoulder(root, position) {
   return boulder;
 }
 
-function addWall(batch, { x, width, near }, groundHeight) {
-  const z = near[1] - 0.12;
-  const top = groundHeight(x, z);
-  for (let i = 0; i < 6; i += 1) {
-    const px = x + (i - 2.5) * width / 6;
-    batch.add(BOX, i % 2 ? 0x8b706a : 0x7e645e, [px, top - 0.16, z], [0.92, 0.28, 0.35], [0, i * 0.04, 0]);
-    if (i % 2 === 0) {
-      batch.add(BOX, 0xc9a173, [px, top - 1.1, z + 0.14], [0.14, 0.45, 0.05], [0, 0, -0.27]);
-      batch.add(BOX, 0xc9a173, [px + 0.11, top - 1.1, z + 0.14], [0.14, 0.45, 0.05], [0, 0, 0.27]);
-    }
+function addBounceMarker(root, { x, near }, y) {
+  const marker = new THREE.Group();
+  marker.name = '彈跳起點';
+  marker.position.set(x, y + 0.024, near[1] + 1.25);
+  marker.rotation.x = -Math.PI / 2;
+  const base = new THREE.Mesh(new THREE.CircleGeometry(1.04, 24), toonMaterial({ color: 0x4d382e }));
+  base.userData.terrain = 'finish';
+  marker.add(base);
+
+  const glow = new THREE.MeshBasicMaterial({ color: 0xffdc80, toneMapped: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.79, 0.93, 24), glow);
+  ring.position.z = 0.002;
+  marker.add(ring);
+
+  const chevron = new THREE.Shape();
+  chevron.moveTo(-0.44, -0.15);
+  chevron.lineTo(0, 0.21);
+  chevron.lineTo(0.44, -0.15);
+  chevron.lineTo(0.44, -0.37);
+  chevron.lineTo(0, -0.01);
+  chevron.lineTo(-0.44, -0.37);
+  chevron.closePath();
+  const arrow = new THREE.ShapeGeometry(chevron);
+  for (const offset of [0, 0.38]) {
+    const symbol = new THREE.Mesh(arrow, glow);
+    symbol.position.set(0, offset, 0.002);
+    marker.add(symbol);
   }
+  root.add(marker);
 }
 
-function addBridge(batch, launch, landingZ) {
-  for (const [y, z, direction] of [[...launch.far, 1], [20, landingZ, -1]]) {
+function addCliffMarkers(batch, launch, landingZ, landingY, obstacles) {
+  const [launchY, launchZ] = launch.far;
+  const launchRise = (launchY - launch.near[0]) / (launch.near[1] - launchZ);
+  const inset = 0.75;
+  for (const [y, z, slope] of [
+    [launchY - inset * launchRise, launchZ + inset, Math.atan(launchRise)],
+    [landingY, landingZ - inset, 0],
+  ]) {
     for (const sign of [-1, 1]) {
       const x = launch.x + sign * 2.65;
-      batch.add(BOX, 0x685570, [x, y + 0.12, z + 0.4 * direction], [1.06, 0.43, 1.22]);
-      batch.add(BOX, 0x5a4961, [x, y + 1.08, z + 0.4 * direction], [0.72, 1.92, 0.75], [0.08, -0.12 * sign, -0.12 * sign]);
-      batch.add(STONE, 0x9b778d, [x + sign * 0.12, y + 1.98, z + 0.4 * direction], [0.52, 0.37, 0.52]);
-      batch.add(BOX, 0x744b4c, [x - sign * 0.39, y - 0.18, z - 0.29 * direction], [0.48, 0.25, 1.62], [-0.23 * direction, sign * 0.16, 0]);
-    }
-    for (let i = -1; i <= 1; i += 1) {
-      batch.add(BOX, 0x8d6560, [launch.x + i * 0.79, y - 0.13, z + 0.19 * direction],
-        [0.63, 0.15, 1.26 - Math.abs(i) * 0.24], [-0.13 * direction, i * 0.08, 0]);
+      obstacles.push({ x, z, r: 0.79 });
+      batch.solid(BOX, 0x685570, [x, y + 0.03, z], [1.06, 0.49, 1.22], [slope, 0, 0]);
+      batch.solid(BOX, 0x5a4961, [x, y + 1.08, z], [0.72, 1.92, 0.75], [0.08, -0.12 * sign, -0.12 * sign]);
+      batch.solid(STONE, 0x9b778d, [x + sign * 0.12, y + 1.98, z], [0.52, 0.37, 0.52]);
     }
   }
   for (let i = 0; i < 6; i += 1) {
@@ -316,7 +396,9 @@ function addBridge(batch, launch, landingZ) {
     const y = THREE.MathUtils.lerp(launch.far[0], launch.near[0],
       (z - launch.far[1]) / (launch.near[1] - launch.far[1]));
     for (const sign of [-1, 1]) {
-      batch.add(BOX, 0x9d7888, [launch.x + sign * 2.4, y + 0.16, z],
+      const x = launch.x + sign * 2.4;
+      obstacles.push({ x, z, r: 0.59 });
+      batch.solid(BOX, 0x9d7888, [x, y + 0.16, z],
         [0.48, 0.4, 1.18], [0.63, 0, 0]);
     }
   }
@@ -327,42 +409,43 @@ function addRuins(batch, groundHeight, obstacles) {
     [-10.7, -65.1, 4.8, 0.22], [5.9, -67, 2.5, -0.3], [3.9, -70.3, 3.35, 0.18]]) {
     const y = groundHeight(x, z);
     if (!Number.isFinite(y)) continue;
-    obstacles.push({ x, z, r: 0.77 });
-    batch.add(BOX, 0x7c687f, [x, y + 0.16, z], [1.68, 0.32, 1.54], [0, yaw, 0]);
+    obstacles.push({ x, z, r: 1.15 });
+    batch.solid(BOX, 0x7c687f, [x, y + 0.16, z], [1.68, 0.32, 1.54], [0, yaw, 0]);
     const count = Math.floor(height / 0.52);
     for (let i = 0; i < count; i += 1) {
-      batch.add(BOX, i % 3 ? 0x64546e : 0x74617b,
+      batch.solid(BOX, i % 3 ? 0x64546e : 0x74617b,
         [x + i * yaw * 0.058, y + 0.52 + i * 0.52, z], [1.18, 0.49, 1.15], [0, yaw + 0.028 * Math.sin(i * 3), 0]);
     }
-    batch.add(BOX, 0x806b87, [x + count * yaw * 0.058, y + height, z], [1.54, 0.35, 1.47], [0, yaw, 0]);
+    batch.solid(BOX, 0x806b87, [x + count * yaw * 0.058, y + height, z], [1.54, 0.35, 1.47], [0, yaw, 0]);
   }
-  batch.add(BOX, 0x61506d, [-11.8, 17.55, -64.1], [3.32, 0.61, 1.15], [0, 0.68, -0.28]);
+  batch.solid(BOX, 0x61506d, [-11.8, 17.55, -64.1], [3.32, 0.61, 1.15], [0, 0.68, -0.28]);
 }
 
-function addSummit(batch, { center: { x, y, z } }) {
+function addSummit(batch, { center: { x, y, z } }, obstacles) {
   for (let i = 0; i < 42; i += 1) {
     const angle = i * Math.PI * 2 / 42;
     const radius = 8.8;
     batch.add(BOX, i % 3 ? 0x49394e : 0x584158,
       [x + Math.cos(angle) * radius, y + 0.04, z + Math.sin(angle) * radius],
-      [0.62, 0.08, 1.24], [0, -angle, 0]);
+      [0.62, 0.07, 1.24], [0, -angle, 0], undefined, true, 'ground');
   }
   for (let i = 0; i < 24; i += 1) {
     const angle = i * 2.399;
     const radius = 3.4 + 4.8 * Math.sin(i * 3.8) ** 2;
     const color = i % 4 ? 0xe14726 : 0xff9c52;
     batch.add(BOX, color, [x + radius * Math.cos(angle), y + 0.027, z + radius * Math.sin(angle)],
-      [0.065, 0.05, 1.4 + 1.45 * Math.sin(i * 7.8) ** 2], [0, angle * 1.7, 0], GLOW, false);
+      [0.065, 0.05, 1.4 + 1.45 * Math.sin(i * 7.8) ** 2], [0, angle * 1.7, 0], GLOW, false, 'ground');
   }
   for (const [dx, dz, h, tilt, width] of [[-8, -5, 6.2, 0.13, 1.5], [-4.5, -9, 8.4, -0.12, 1.8],
     [0.7, -11.4, 10.1, 0.076, 2.27], [5.7, -9.4, 8, 0.14, 1.72], [9, -5, 6.1, -0.14, 1.52]]) {
     const tx = x + dx;
     const tz = z + dz;
+    obstacles.push({ x: tx, z: tz, r: width / Math.SQRT2 });
     const s = Math.sin(tilt);
     const c = Math.cos(tilt);
-    batch.add(BOX, 0x2e2238, [tx - s * h * 0.5, y + c * h * 0.5, tz], [width, h, width], [0, 0, tilt]);
-    batch.add(BOX, 0x52304d, [tx - s * h, y + c * h, tz], [width * 1.25, 0.48, width * 1.25], [0, 0, tilt]);
-    batch.add(SPIRE, 0x2a1c36, [tx - s * (h + 1.6), y + c * (h + 1.6), tz],
+    batch.solid(BOX, 0x2e2238, [tx - s * h * 0.5, y + c * h * 0.5, tz], [width, h, width], [0, 0, tilt]);
+    batch.solid(BOX, 0x52304d, [tx - s * h, y + c * h, tz], [width * 1.25, 0.48, width * 1.25], [0, 0, tilt]);
+    batch.solid(SPIRE, 0x2a1c36, [tx - s * (h + 1.6), y + c * (h + 1.6), tz],
       [width * 0.83, 3.25, width * 0.83], [0, 0, tilt]);
     for (const wh of [h * 0.52, h * 0.83]) {
       batch.add(BOX, 0xff267d, [tx - s * wh, y + c * wh, tz + width * 0.503],

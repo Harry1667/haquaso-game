@@ -23,7 +23,6 @@ const WALL = { x: 1.5, width: 6.4, near: [10, -46], far: [12, -52] };
 const LAUNCH = { x: -3, width: 6.8, near: [12, -73], far: [23, -88] };
 const LANDING_Z = -98;
 const BOULDER_Z = -17.4;
-const BOULDER_DEPTH = 2.3;
 const SEA_Y = -5.5;
 
 export function buildMountain(game, startIndex, showHint) {
@@ -47,6 +46,8 @@ export function buildMountain(game, startIndex, showHint) {
     points: rimPoints(level),
     heightAt: () => level.center[1],
     colors: [level.grass, level.stone],
+    flare: 0.34,
+    maxZ: index === 3 ? LANDING_Z : undefined,
     zone: zones[index],
   }));
   const ramps = [STAIRS, WALL, LAUNCH].map((ramp, index) => ({
@@ -57,6 +58,9 @@ export function buildMountain(game, startIndex, showHint) {
       [[0x887e82, 0xa59694], [0x564559, 0x76617a]],
       [[0x63556a, 0x857187], [0x3f354f, 0x534161]],
     ][index],
+    flare: 2.6,
+    minZ: index === 2 ? LAUNCH.far[1] : undefined,
+    maxZ: index === 1 ? WALL.near[1] : undefined,
     zone: null,
   }));
   const surfaces = [...platforms, ...ramps];
@@ -85,9 +89,12 @@ export function buildMountain(game, startIndex, showHint) {
   const group = new THREE.Group();
   group.name = '海上山脈';
   game.scene.add(group);
-  group.add(buildRockMass(surfaces));
+  const foundation = { points: [[-17, 8], [-17, -114], [17, -114], [17, 8]], flare: 0,
+    heightAt: () => SEA_Y - 0.5, colors: [[0x514051, 0x514051], [0x483c4b, 0x514051]] };
+  const rockMass = buildRockMass([...surfaces, foundation]);
+  group.add(rockMass);
 
-  const { update: updateScenery, boulder } = buildScenery(game.scene, group, {
+  const { update: updateScenery, boulder, cameraSolids, colliders, fadeCanopies } = buildScenery(game.scene, group, {
     platforms, zones, forges, entries, stairs: STAIRS, wall: WALL, launch: LAUNCH, landingZ: LANDING_Z,
     boulderPosition: gates[0].position, seaY: SEA_Y, groundHeight, obstacles: world.obstacles,
   });
@@ -102,12 +109,6 @@ export function buildMountain(game, startIndex, showHint) {
     if (gate.open) return;
     gate.open = true;
     game.events.emit('gate:opened', { gate });
-  }
-
-  function blocksGate(x, y, z, radius) {
-    return !gates[0].open && y < rockFoot + 5.4 && y > rockFoot - 3
-      && Math.abs(x - STAIRS.x) < STAIRS.width / 2 + radius
-      && Math.abs(z - BOULDER_Z) < BOULDER_DEPTH / 2 + radius;
   }
 
   function aimsAtGate(origin, facing) {
@@ -160,7 +161,8 @@ export function buildMountain(game, startIndex, showHint) {
   }
 
   return {
-    world, entries, zoneAt, blocksGate, aimsAtGate, openGate, update,
+    world, entries, zoneAt, aimsAtGate, openGate, update, fadeCanopies,
+    cameraSolids: [rockMass, ...cameraSolids], colliders, boulder, rockMass,
     bounce(position) { fragments.emit(position, 0xffd363, 15, 3.5, true); },
   };
 }
@@ -170,8 +172,8 @@ function rampHeight({ near, far }, z) {
 }
 
 function rampPoints({ x, width, near, far }) {
-  return [[x - width / 2, near[1]], [x - width / 2, far[1]],
-    [x + width / 2, far[1]], [x + width / 2, near[1]]];
+  return subdivideRim([[x - width / 2, near[1]], [x - width / 2, far[1]],
+    [x + width / 2, far[1]], [x + width / 2, near[1]]]);
 }
 
 function rimPoints({ center: [x, , z], rim, edges }) {
@@ -180,7 +182,10 @@ function rimPoints({ center: [x, , z], rim, edges }) {
     const r = rim * (1 + 0.042 * Math.sin(angle * 4 + x) + 0.027 * Math.cos(angle * 7 - z));
     return [x + r * Math.cos(angle), z + r * Math.sin(angle)];
   });
-  const boundary = clipRim(clipRim(points, edges[0], 1), edges[1], -1);
+  return subdivideRim(clipRim(clipRim(points, edges[0], 1), edges[1], -1));
+}
+
+function subdivideRim(boundary) {
   return boundary.flatMap((a, index) => {
     const b = boundary[(index + 1) % boundary.length];
     const segments = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3.8);
@@ -219,6 +224,7 @@ function contains({ points, bounds: [minX, maxX, minZ, maxZ] }, x, z) {
 function buildRockMass(surfaces) {
   const vertices = [];
   const colors = [];
+  const rockEnds = [];
   const tint = new THREE.Color();
   function triangle(a, b, c, palette, shade) {
     vertices.push(...a, ...b, ...c);
@@ -226,38 +232,48 @@ function buildRockMass(surfaces) {
     for (let i = 0; i < 3; i += 1) colors.push(tint.r, tint.g, tint.b);
   }
 
-  surfaces.forEach(({ points, heightAt, colors: [topColors, rockColors], zone }, index) => {
+  surfaces.forEach(({ points, heightAt, colors: [topColors, rockColors], flare,
+    minZ = -Infinity, maxZ = Infinity }, index) => {
     const count = points.length;
     const [cx, cz] = points.reduce(([x, z], point) => [x + point[0] / count, z + point[1] / count], [0, 0]);
     const center = [cx, heightAt(cx, cz), cz];
     const top = points.map(([x, z]) => [x, heightAt(x, z), z]);
-    const shelf = top.map(([x, y, z], i) => [
-      THREE.MathUtils.lerp(cx, x, 0.89 + 0.11 * Math.sin(i * 2.8) ** 2),
-      y - Math.min(y - SEA_Y + 1, 2.8 + 3.6 * Math.sin(i * 2.61 + index) ** 2),
-      zone ? THREE.MathUtils.lerp(cz, z, 0.91 + 0.09 * Math.cos(i * 2.8) ** 2) : z,
-    ]);
-    const base = top.map(([x, , z], i) => [
-      THREE.MathUtils.lerp(cx, x, 0.78 + 0.21 * Math.cos(i * 3.13 + index) ** 2),
-      SEA_Y - 2 - Math.sin(i * 1.9) ** 2,
-      zone ? THREE.MathUtils.lerp(cz, z, 0.85 + 0.14 * Math.sin(i * 3.7) ** 2) : z,
-    ]);
+    const baseY = SEA_Y - 3;
+    const rim = top.map(([x, y, z]) => [x, y - Math.min(1, (y - baseY) / 4), z]);
+    function rockRing(depth, spread) {
+      return top.map(([x, y, z], i) => {
+        const jag = 0.72 + 0.28 * Math.sin(i * 2.8 + index) ** 2;
+        // 岩腳可以往兩側展開，斷崖兩面在水面上保持分離。
+        const edgeZ = THREE.MathUtils.clamp(z + (z - cz) * spread * jag * 0.27, minZ, maxZ);
+        return [x + (x - cx) * spread * jag * flare, THREE.MathUtils.lerp(y, baseY, depth), edgeZ];
+      });
+    }
+    const rings = [top, rim, rockRing(0.46, 0.58), rockRing(1, 1)];
+    const base = rings.at(-1);
     for (let i = 0; i < count; i += 1) {
       const next = (i + 1) % count;
       const shade = 0.5 + 0.5 * Math.sin(i * 2.174 + index);
       triangle(center, top[next], top[i], topColors, shade * 0.36 + 0.32);
-      triangle(top[i], top[next], shelf[i], rockColors, shade * 0.8 + 0.2);
-      triangle(top[next], shelf[next], shelf[i], rockColors, shade * 0.55 + 0.27);
-      triangle(shelf[i], shelf[next], base[next], rockColors, shade * 0.44 + 0.14);
-      triangle(shelf[i], base[next], base[i], rockColors, shade * 0.49 + 0.09);
+      for (let layer = 1; layer < rings.length; layer += 1) {
+        const upper = rings[layer - 1];
+        const lower = rings[layer];
+        const tint = shade * 0.56 + (3 - layer) * 0.14;
+        triangle(upper[i], upper[next], lower[i], rockColors, tint + 0.11);
+        triangle(upper[next], lower[next], lower[i], rockColors, tint);
+      }
+      triangle([cx, baseY, cz], base[i], base[next], rockColors, 0.1);
     }
+    rockEnds.push(vertices.length / 9);
   });
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
+  geometry.userData.rockEnds = rockEnds;
   const mountain = new THREE.Mesh(geometry, toonMaterial({ vertexColors: true }));
   mountain.name = '四層平台與岩壁';
+  mountain.userData.terrain = 'rock';
   mountain.receiveShadow = true;
   mountain.castShadow = true;
   return mountain;

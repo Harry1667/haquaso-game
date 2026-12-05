@@ -5,6 +5,9 @@ import { applyToonMaterial } from './toon.js';
 
 const MODEL_URL = '/assets/models/hero/Apprentice.glb';
 const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
+// run 的腳趾骨在觸地區間（第 3～6 格，30 FPS）向後移 0.54 公尺。
+export const RUN_REFERENCE_SPEED = 5.4;
+export const JUMP_START_TIME = 0.2;
 // 鍛造學徒的動作名稱已經和遊戲用的名稱一樣
 const CLIPS = Object.fromEntries(PLAYER_ACTIONS.map((name) => [name, name]));
 
@@ -42,14 +45,14 @@ export async function loadHero() {
   const handSlot = new THREE.Group();
   handSlot.scale.setScalar(1 / MODEL_SCALE);
   rightHand.add(handSlot);
-  const poseGlider = createGliderPose(model, rightHand, handSlot);
+  const poseEquipment = createEquipmentPose(model, rightHand, handSlot);
 
   const mixer = new THREE.AnimationMixer(model);
   const actions = new Map();
   for (const name of PLAYER_ACTIONS) {
     const source = THREE.AnimationClip.findByName(animations, CLIPS[name]);
     if (!source || source.duration <= 0) throw new Error(`主角模型缺少可播放的動作：${CLIPS[name]}`);
-    // 讓 fall 和 glide 各有自己的淡入淡出，並由物理系統處理根骨位移。
+    // 空中位移與翻滾距離交給物理，保留模型本身的身體姿勢。
     const clip = ['roll', 'jump', 'fall', 'glide'].includes(name) ? source.clone() : source;
     if (clip !== source) {
       const root = clip.tracks.find((track) => track.name === 'root.position');
@@ -68,39 +71,27 @@ export async function loadHero() {
     }
     actions.set(name, { action, ...ATTACKS[name] });
   }
-  return { model, rightHand, handSlot, poseGlider, mixer, actions, bodyMaterials };
+  return { model, handSlot, poseEquipment, mixer, actions, bodyMaterials };
 }
 
-function createGliderPose(model, grip, handSlot) {
-  const wrist = grip.parent.parent;
-  const forearm = wrist.parent;
-  const upperArm = forearm.parent;
-  const liftedUpper = new THREE.Vector3(-0.44, 0.87, 0.23).normalize();
-  const liftedFore = new THREE.Vector3(0.14, 0.94, 0.31).normalize();
-  const normalGrip = handSlot.quaternion.clone();
+function createEquipmentPose(model, grip, handSlot) {
+  const up = new THREE.Vector3(0, 1, 0);
+  const outward = new THREE.Vector3(-0.88, 0.46, -0.12).normalize();
   const modelRotation = new THREE.Quaternion();
-  const parentRotation = new THREE.Quaternion();
-  const delta = new THREE.Quaternion();
-  const current = new THREE.Vector3();
-  const desired = new THREE.Vector3();
+  const gripInverse = new THREE.Quaternion();
+  const target = new THREE.Quaternion();
 
-  function aim(bone, child, direction) {
-    current.copy(child.position).normalize().applyQuaternion(bone.quaternion);
-    bone.parent.getWorldQuaternion(parentRotation).invert();
-    desired.copy(direction).applyQuaternion(modelRotation).applyQuaternion(parentRotation);
-    bone.quaternion.premultiply(delta.setFromUnitVectors(current, desired));
-  }
-
-  return (active) => {
-    if (!active) {
-      handSlot.quaternion.copy(normalGrip);
-      return;
-    }
-    // 保留滯空的身體姿勢，抬起右臂，武器仍從手掌往上伸。
+  return (rollWeight, glideWeight) => {
+    handSlot.quaternion.identity();
+    handSlot.scale.setScalar(THREE.MathUtils.lerp(1, 0.52, rollWeight) / MODEL_SCALE);
+    if (!rollWeight && !glideWeight) return;
+    // 手臂由動畫控制。翻滾時武器朝外收短，滑翔時道具從掌心朝上。
     model.getWorldQuaternion(modelRotation);
-    aim(upperArm, forearm, liftedUpper);
-    aim(forearm, wrist, liftedFore);
-    grip.getWorldQuaternion(parentRotation).invert();
-    handSlot.quaternion.multiplyQuaternions(parentRotation, modelRotation);
+    grip.getWorldQuaternion(gripInverse).invert();
+    if (rollWeight) {
+      target.setFromUnitVectors(up, outward).premultiply(modelRotation).premultiply(gripInverse);
+      handSlot.quaternion.slerp(target, rollWeight);
+    }
+    if (glideWeight) handSlot.quaternion.slerp(target.copy(gripInverse).multiply(modelRotation), glideWeight);
   };
 }

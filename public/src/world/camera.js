@@ -6,6 +6,8 @@ const CAMERA_DEFAULT_PITCH = 0.17;
 const CAMERA_PITCH_LIMITS = { min: 0.15, max: 1.2 };
 const CAMERA_FOLLOW_RATE = 3;
 const CAMERA_POSITION_RATE = 12;
+const CAMERA_HEIGHT_RATE = 9;
+const CAMERA_CLEARANCE = 0.24;
 const CAMERA_MANUAL_HOLD = 0.9;
 const CAMERA_KEY_SPEED = 2.2;
 const CAMERA_DRAG_SPEED = { yaw: 0.005, pitch: 0.004 };
@@ -21,7 +23,7 @@ const LOCK_RING_COLOR = 0xffbf47;
 const LOCK_RING_HEIGHT = 0.035;
 const LOCK_RING_PADDING = 0.28;
 
-export function createCameraRig(game, player, blocksGate) {
+export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanopies }) {
   const { camera, input, scene } = game;
   const focus = player.position.clone().add(new THREE.Vector3(0, CAMERA_LOOK_HEIGHT, 0));
   const playerCenter = new THREE.Vector3();
@@ -36,6 +38,11 @@ export function createCameraRig(game, player, blocksGate) {
   const eye = new THREE.Vector3();
   const ideal = new THREE.Vector3();
   const sample = new THREE.Vector3();
+  const rayOrigin = new THREE.Vector3();
+  const sight = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  const obstructions = [];
+  const gateSolids = boulder.children.filter((part) => part.isMesh);
   let yaw = Math.atan2(-player.facing.x, -player.facing.z);
   let pitch = CAMERA_DEFAULT_PITCH;
   let freePitch = pitch;
@@ -166,7 +173,7 @@ export function createCameraRig(game, player, blocksGate) {
     }
     const blend = 1 - Math.exp(-CAMERA_POSITION_RATE * dt);
     focus.x = THREE.MathUtils.lerp(focus.x, focusGoal.x, blend);
-    focus.y = THREE.MathUtils.damp(focus.y, focusGoal.y, player.grounded ? 12 : 8, dt);
+    focus.y = THREE.MathUtils.damp(focus.y, focusGoal.y, CAMERA_HEIGHT_RATE, dt);
     focus.z = THREE.MathUtils.lerp(focus.z, focusGoal.z, blend);
     shoulder = THREE.MathUtils.lerp(shoulder, target ? 1 : 0, blend);
     distance = THREE.MathUtils.damp(distance, CAMERA_DISTANCE, CAMERA_POSITION_RATE, dt);
@@ -202,17 +209,22 @@ export function createCameraRig(game, player, blocksGate) {
     eye.copy(player.position);
     eye.y += CAMERA_LOOK_HEIGHT;
     ideal.copy(focus).add(cameraOffset);
-    // 從實際的主角位置往鏡頭找第一個岩面，拉近立即生效，離開才慢慢拉遠。
-    const steps = Math.ceil(eye.distanceTo(ideal) / 0.16);
-    let clear = 1;
-    for (let i = 1; i <= steps; i += 1) {
-      sample.lerpVectors(eye, ideal, i / steps);
-      const floor = game.world.groundHeight(sample.x, sample.z);
-      if (sample.y < floor + 0.24 || blocksGate(sample.x, sample.y, sample.z, 0.24)) {
-        clear = (i - 1) / steps;
-        break;
-      }
+    // 視線和近裁切面兩側都查場景實體，碰到障礙就立即拉近。
+    sight.subVectors(ideal, eye);
+    const reach = sight.length();
+    sight.normalize();
+    right.set(sight.z, 0, -sight.x).normalize();
+    let available = reach;
+    for (const side of [0, -1, 1]) {
+      rayOrigin.copy(eye).addScaledVector(right, side * 0.13);
+      raycaster.set(rayOrigin, sight);
+      raycaster.far = available;
+      obstructions.length = 0;
+      raycaster.intersectObjects(cameraSolids, false, obstructions);
+      if (boulder.visible) raycaster.intersectObjects(gateSolids, false, obstructions);
+      if (obstructions.length) available = Math.max(0, obstructions[0].distance - CAMERA_CLEARANCE);
     }
+    const clear = reach > 0 ? available / reach : 1;
     clearance = Math.min(clear, THREE.MathUtils.damp(clearance, clear, 6, dt));
     camera.position.lerpVectors(eye, ideal, clearance);
     if (camera.position.distanceToSquared(focus) < 0.3 ** 2) {
@@ -222,6 +234,7 @@ export function createCameraRig(game, player, blocksGate) {
       camera.lookAt(focus);
     }
     camera.updateMatrixWorld();
+    fadeCanopies(eye, camera.position, dt);
   }
 
   update(0, false);
