@@ -134,6 +134,11 @@ export function playKill(m, weapon, isLast) {
   cam = { m, t: 0, shot, aim };
 }
 
+const dissolveWhite = new THREE.Color(0xffffff);
+const dissolveSpot = new THREE.Vector3();
+const DISSOLVE_PARTICLES = { count: 4, speed: 0.6, up: 1.2, grav: -2.5, lifeTime: 1.2 };
+const DISSOLVE_SPARK = { count: 1, speed: 0.3, up: 1.5, grav: -2, lifeTime: 1 };
+
 // 每格更新屍體。回傳 true 表示已經完全消失。
 export function updateKill(m, dt) {
   const k = m.kill;
@@ -180,7 +185,7 @@ export function updateKill(m, dt) {
     // 身體越來越亮、越來越透明
     for (const mat of m.model.materials) {
       if (mat.emissive) {
-        mat.emissive.copy(k.color).lerp(new THREE.Color(0xffffff), 0.4);
+        mat.emissive.copy(k.color).lerp(dissolveWhite, 0.4);
         mat.emissiveIntensity = p * 3;
       }
       mat.opacity = mat.userData.startOpacity * (1 - p * p);
@@ -189,13 +194,13 @@ export function updateKill(m, dt) {
     k.lastEmit += dt;
     if (k.lastEmit > 0.03) {
       k.lastEmit = 0;
-      const spot = new THREE.Vector3(
+      const spot = dissolveSpot.set(
         m.position.x + (Math.random() - 0.5) * m.size * 0.8,
         m.position.y + Math.random() * m.size * 0.5,
         m.position.z + (Math.random() - 0.5) * m.size * 0.8,
       );
-      burst(spot, k.color, { count: 4, speed: 0.6, up: 1.2, grav: -2.5, lifeTime: 1.2 });
-      burst(spot, 0xffffff, { count: 1, speed: 0.3, up: 1.5, grav: -2, lifeTime: 1 });
+      burst(spot, k.color, DISSOLVE_PARTICLES);
+      burst(spot, 0xffffff, DISSOLVE_SPARK);
     }
     if (p >= 1) {
       const c = new THREE.Vector3(m.position.x, m.position.y + 0.5, m.position.z);

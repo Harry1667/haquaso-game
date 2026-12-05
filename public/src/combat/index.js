@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { calcDamage, MELEE_STYLES } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
-import { initFx, updateFx, burst, ring, shake, hitstop, elementColor } from './fx.js';
+import { initFx, updateFx, burst, elementBurst, ring, shake, hitstop, elementColor } from './fx.js';
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
@@ -534,12 +534,13 @@ function startAttack(m, dx, dz) {
 }
 
 // 被打中的反應。multiplier < 1（被抵抗）時不會硬直，攻擊也不會被打斷。
-function reactToHit(m, multiplier) {
+function reactToHit(m, multiplier, weapon) {
+  const tinted = weapon.id !== 'fist' && weapon.element && weapon.element !== '無';
   if (multiplier < 1) {
-    m.flash = { t: FLASH_TIME, color: new THREE.Color(m.type === 'boss' ? 0xffffff : 0x8892a6) };
+    m.flash = { t: FLASH_TIME, color: tinted ? elementColor(weapon.element) : new THREE.Color(m.type === 'boss' ? 0xffffff : 0x8892a6) };
     return;
   }
-  m.flash = { t: FLASH_TIME, color: new THREE.Color(m.type === 'boss' ? 0xffffff : multiplier > 1 ? 0xffd23f : 0xffffff) };
+  m.flash = { t: FLASH_TIME, color: tinted ? elementColor(weapon.element) : new THREE.Color(m.type === 'boss' ? 0xffffff : multiplier > 1 ? 0xffd23f : 0xffffff) };
   // 魔王攻擊不被硬直中斷，預告出現後必須有一致、可預測的落招時間。
   if (m.type === 'boss') return;
   const attacking = ['windup', 'recover', 'swoop'].includes(m.state);
@@ -602,6 +603,11 @@ function killMonster(m, weapon) {
 function updateCorpse(m, dt) {
   if (updateKill(m, dt)) {
     m.object3D.visible = false;
+    if (m.type === 'boss') {
+      clearBossAttack(m);
+      m.model.dispose();
+      m.object3D.removeFromParent();
+    }
     m.gone = true;
   }
 }
@@ -655,7 +661,7 @@ function hitMonster(m, weapon, point, dir) {
   trackStreak(m, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   if (m.hp <= 0) killMonster(m, weapon);
-  else reactToHit(m, multiplier);
+  else reactToHit(m, multiplier, weapon);
 }
 
 // 連續被擋住兩下：提示玩家換武器，並告訴他這隻怕什麼
@@ -678,9 +684,10 @@ function escapeHtml(text) {
 
 // 三種命中要一眼分得出來：弱點（大、亮、停頓、打退）、普通、被擋住（灰、彈開、怪物不痛不癢）
 function playHitFx(m, weapon, multiplier, at, dir) {
-  const color = elementColor(weapon.element);
+  const element = weapon.id === 'fist' ? '' : weapon.element;
+  const color = elementColor(element);
   if (multiplier > 1) {
-    burst(at, color, { count: 50, speed: 8, up: 2 });
+    elementBurst(at, element, { count: 50, speed: 8, up: 2 });
     burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
     ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
     ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
@@ -691,10 +698,11 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
     const back = new THREE.Vector3(-dir.x, 0.9, -dir.z).normalize();
     burst(at, RESIST_SPARK_COLOR, { count: 16, speed: 6, up: 1, dir: back, spread: 0.6, grav: 14, lifeTime: 0.45 });
+    if (element && element !== '無') elementBurst(at, element, { count: 8, speed: 3, dir: back, lifeTime: 0.3 });
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
     shake(0.12);
   } else {
-    burst(at, color, { count: 24, speed: 5 });
+    elementBurst(at, element, { count: 24, speed: 5 });
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
     shake(0.25);
   }

@@ -1,7 +1,7 @@
 // 乙：遠程攻擊的飛行物。shoot 飛出旋轉的武器圖，magic 飛出發光的球。
 // 碰到怪物才算傷害，飛到最遠距離就消失。
 import * as THREE from 'three';
-import { burst, elementColor, getGlowTexture } from './fx.js';
+import { burst, elementBurst, elementProfile, getGlowTexture } from './fx.js';
 
 const SPEED = { shoot: 20, magic: 13 }; // 每秒幾公尺
 const MAX_DISTANCE = 18; // 最遠飛多遠
@@ -9,11 +9,21 @@ const HOMING = 7; // 追蹤目標的轉向速度，越大轉得越快
 const AUTO_AIM_RANGE = 15; // 沒有鎖定時，自動瞄準這個範圍內的怪
 const AUTO_AIM_HALF_ANGLE = (28 * Math.PI) / 180;
 const LAUNCH_HEIGHT = 1.25; // 從主角胸口的高度飛出去
-const MAGIC_FALLBACK_COLOR = 0xb45cff; // 魔法球屬性對不到時用紫色
+const MAGIC_FALLBACK_COLOR = 0xb45cff; // 沒有屬性的魔法球維持原本紫色
+const POOL_SIZE = 16;
+const TRAIL_INTERVAL = 0.04;
+const TRAIL_OPTIONS = {
+  shoot: { count: 2, speed: 0.6, up: 0.2, grav: 0, lifeTime: 0.3 },
+  magic: { count: 4, speed: 0.6, up: 0.2, grav: 0, lifeTime: 0.3 },
+};
+const END_OPTIONS = { count: 8, speed: 1.5, up: 0.5, lifeTime: 0.3 };
+const plainShootColor = new THREE.Color(0xfff4d6);
+const plainMagicColor = new THREE.Color(MAGIC_FALLBACK_COLOR);
 
 let game;
 let onHit;
 const flying = [];
+const pool = [];
 const textureCache = new Map(); // imageUrl → Promise<Texture>
 const loader = new THREE.TextureLoader();
 let fallbackTexture = null;
@@ -22,6 +32,25 @@ let fallbackTexture = null;
 export function initProjectiles(g, onHitFn) {
   game = g;
   onHit = onHitFn;
+  // 正常攻速下同時最多約三發；預先保留十六組，發射和飛行皆重用外觀。
+  for (let i = 0; i < POOL_SIZE; i += 1) pool.push(createProjectile(true));
+}
+
+function createProjectile(pooled) {
+  const group = new THREE.Group();
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getFallbackTexture(), transparent: true, depthWrite: false }));
+  sprite.scale.setScalar(0.85);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getGlowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  const core = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getGlowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  core.scale.setScalar(0.45);
+  group.add(sprite, glow, core);
+  group.visible = false;
+  game.scene.add(group);
+  return { group, sprite, glow, core, dir: new THREE.Vector3(), pooled, active: false, generation: 0 };
 }
 
 // 怪物身體中間的高度（飛蟲會上下飛，所以用 height 往下算）
@@ -95,58 +124,59 @@ function loadWeaponTexture(url) {
 // 發射一個飛行物
 export function fire(weapon, origin, facing) {
   const style = weapon.attackStyle === 'magic' ? 'magic' : 'shoot';
-  const start = new THREE.Vector3(origin.x + facing.x * 0.7, origin.y + LAUNCH_HEIGHT, origin.z + facing.z * 0.7);
+  // 外部測試若超量發射，暫時配置並於消失時釋放，不能為了池滿而漏掉傷害。
+  const p = pool.find((slot) => !slot.active) || createProjectile(false);
+  p.active = true;
+  p.generation += 1;
+  const generation = p.generation;
+  const start = p.group.position.set(origin.x + facing.x * 0.7, origin.y + LAUNCH_HEIGHT, origin.z + facing.z * 0.7);
   const target = pickTarget(origin, facing);
-  const dir = new THREE.Vector3(facing.x, 0, facing.z).normalize();
-  if (target) dir.copy(centerOf(target)).sub(start).normalize();
-
-  const group = new THREE.Group();
-  group.position.copy(start);
-  let color;
-  let spin = null;
+  p.dir.set(facing.x, 0, facing.z).normalize();
+  if (target) p.dir.copy(centerOf(target, center)).sub(start).normalize();
+  const element = String(weapon.element || '').trim();
+  const elemental = weapon.id !== 'fist' && element !== '' && element !== '無';
+  const profile = elemental ? elementProfile(element) : null;
+  const color = profile?.primary || (style === 'magic' ? plainMagicColor : plainShootColor);
+  p.group.visible = true;
+  p.sprite.visible = style === 'shoot';
+  p.glow.visible = p.core.visible = style === 'magic';
+  p.sprite.material.rotation = 0;
   if (style === 'shoot') {
     // 旋轉的武器圖。圖還沒載好先用預設圖，載好再換。
-    color = elementColor(weapon.element);
-    const mat = new THREE.SpriteMaterial({ map: getFallbackTexture(), transparent: true, depthWrite: false });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.setScalar(0.85);
-    group.add(sprite);
+    const mat = p.sprite.material;
+    mat.map = getFallbackTexture();
+    mat.color.set(profile?.primary || 0xffffff);
+    mat.needsUpdate = true;
     if (weapon.imageUrl) {
       loadWeaponTexture(weapon.imageUrl).then((tex) => {
+        // 貼圖可能晚於飛行物消失；不讓舊請求覆寫已重用的那一格。
+        if (!p.active || p.generation !== generation) return;
         mat.map = tex;
         mat.needsUpdate = true;
       });
     }
-    spin = mat;
   } else {
-    // 發光的魔法球：外面一層屬性色的光暈，裡面一顆白色的核心
-    const el = String(weapon.element || '');
-    color = el && el !== '無' ? elementColor(el) : new THREE.Color(MAGIC_FALLBACK_COLOR);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: getGlowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    }));
-    glow.scale.setScalar(1.3);
-    const core = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: getGlowTexture(), color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    }));
-    core.scale.setScalar(0.45);
-    group.add(glow, core);
-    group.userData.glow = glow;
+    // 光暈與核心分別用主、副色；無屬性仍保留紫球白芯。
+    p.glow.material.color.copy(color);
+    p.core.material.color.set(profile?.secondary || 0xffffff);
+    p.glow.scale.setScalar(1.3);
   }
-  game.scene.add(group);
-  flying.push({
-    style, weapon, target, group, dir, color, spin,
-    zone: game.player.zone, // 飛行物只屬於發射時的那層，不能隔山打到其他層
-    speed: SPEED[style], traveled: 0, age: 0,
-  });
+  p.style = style; p.weapon = weapon; p.target = target; p.color = color;
+  p.element = element; p.elemental = elemental;
+  p.zone = game.player.zone; // 飛行物只屬於發射時的那層，不能隔山打到其他層
+  p.speed = SPEED[style]; p.traveled = 0; p.age = 0; p.trailTime = 0;
+  flying.push(p);
 }
 
 function removeAt(i) {
   const p = flying[i];
-  game.scene.remove(p.group);
-  p.group.traverse((o) => {
-    if (o.material) o.material.dispose();
-  });
+  p.active = false;
+  p.group.visible = false;
+  p.weapon = null; p.target = null;
+  if (!p.pooled) {
+    game.scene.remove(p.group);
+    p.sprite.material.dispose(); p.glow.material.dispose(); p.core.material.dispose();
+  }
   flying.splice(i, 1);
 }
 
@@ -173,9 +203,14 @@ export function updateProjectiles(dt) {
     p.traveled += step;
 
     // 外觀：武器圖旋轉、魔法球脈動，後面拖一點粒子
-    if (p.spin) p.spin.rotation -= dt * 16;
-    if (p.group.userData.glow) p.group.userData.glow.scale.setScalar(1.2 + Math.sin(p.age * 30) * 0.15);
-    burst(pos, p.color, { count: p.style === 'magic' ? 3 : 1, speed: 0.6, up: 0.2, grav: 0, lifeTime: 0.3 });
+    if (p.style === 'shoot') p.sprite.material.rotation -= dt * 16;
+    else p.glow.scale.setScalar(1.2 + Math.sin(p.age * 30) * 0.15);
+    p.trailTime += dt;
+    while (p.trailTime >= TRAIL_INTERVAL) {
+      p.trailTime -= TRAIL_INTERVAL;
+      if (p.elemental) elementBurst(pos, p.element, TRAIL_OPTIONS[p.style]);
+      else burst(pos, p.color, TRAIL_OPTIONS[p.style]);
+    }
 
     // 碰撞：打到第一隻碰到的活著的怪
     let hit = null;
@@ -197,7 +232,8 @@ export function updateProjectiles(dt) {
     // 飛太遠或撞到地面就消失
     const ground = game.world.groundHeight(pos.x, pos.z);
     if (p.traveled > MAX_DISTANCE || (Number.isFinite(ground) && pos.y < ground + 0.05)) {
-      burst(pos, p.color, { count: 8, speed: 1.5, up: 0.5, lifeTime: 0.3 });
+      if (p.elemental) elementBurst(pos, p.element, END_OPTIONS);
+      else burst(pos, p.color, END_OPTIONS);
       removeAt(i);
     }
   }

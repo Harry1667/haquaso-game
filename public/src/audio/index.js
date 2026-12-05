@@ -181,7 +181,14 @@ export async function init(g) {
   button.className = 'c-audio-toggle';
   document.getElementById('hud-audio').appendChild(button);
   // 開場透過 game 取得音效控制，讓對話框的鍵盤焦點也能到達靜音按鈕。
-  game.audio = { toggleButton: button };
+  game.audio = { toggleButton: button, playForgeHammer(element) {
+    cue('forge-hammer', () => {
+      const bright = /雷|電|鋼|鐵|冰/.test(element);
+      sound({ frequency: bright ? 1250 : 860, end: 320, duration: 0.16, type: 'triangle', volume: 0.085 });
+      sound({ noise: true, filter: bright ? 3400 : 1900, duration: 0.06, volume: 0.07 });
+      sound({ frequency: 125, end: 60, duration: 0.12, volume: 0.07 });
+    }, 0.3);
+  } };
   // 窄螢幕的鍛造面板可能頂到右上角，暫時收起聲音鈕以讓出關閉按鈕。
   game.events.on('forge:open', () => { button.hidden = true; });
   game.events.on('forge:close', () => { button.hidden = false; });
