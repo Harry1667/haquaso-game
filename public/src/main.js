@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { game } from './core/game.js';
 import { createInput } from './core/input.js';
+import { initPause } from './core/pause.js';
 import * as world from './world/index.js';
 import * as forge from './forge/index.js';
 import * as combat from './combat/index.js';
@@ -50,6 +51,8 @@ async function start() {
   await audio.init(game);
   await cutscene.init(game);
   await intro.init(game);
+  // 放在全部模組之後：這時 game.paused 已經是開場設好的值，暫停層也會蓋在其他介面上面
+  initPause(game);
 
   // 方便在瀏覽器主控台和自動測試裡查看狀態
   window.game = game;

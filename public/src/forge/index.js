@@ -193,7 +193,8 @@ export function update(dt = 0) {
   if (demoMode && game.player?.alive && game.player.hp < 30) game.player.hp = 30;
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
-  if (input.pressed('KeyF')) toggleForge();
+  // 玩家按 Esc 暫停時不開鍛造面板，不然面板會蓋在暫停畫面底下
+  if (input.pressed('KeyF') && !game.userPaused) toggleForge();
   else if (input.pressed('Escape')) panel.close();
   faceFlatToCamera();
   if (game.paused) return;
