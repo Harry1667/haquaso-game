@@ -47,6 +47,15 @@ function createBatches(root) {
     groups.get(key).items.push({ matrix: dummy.matrix.clone(), color: tint.set(color).clone() });
   }
   const toon = toonMaterial();
+  // 只擋人、不畫的碰撞盒：斜放的長形東西用一串小方盒貼住，避免整根的外框變成空氣牆
+  const blocks = [];
+  function block(position, scale, rotation = [0, 0, 0]) {
+    dummy.position.set(...position);
+    dummy.scale.set(...scale);
+    dummy.rotation.set(...rotation);
+    dummy.updateMatrix();
+    blocks.push(dummy.matrix.clone());
+  }
   function finish() {
     const cameraSolids = [];
     const colliders = [];
@@ -62,14 +71,19 @@ function createBatches(root) {
       });
       mesh.castShadow = shadow;
       mesh.receiveShadow = material === toon || material.userData.receiveShadow === true;
-      if (kind === 'solid') cameraSolids.push(mesh);
+      // 'camera'：只讓鏡頭會被擋住，碰撞另外用 block 貼合
+      if (kind === 'solid' || kind === 'camera') cameraSolids.push(mesh);
       if (kind === 'ground') mesh.userData.terrain = 'finish';
       root.add(mesh);
     }
+    for (const matrix of blocks) colliders.push({ bounds: tightBounds(BOX, matrix) });
     return { cameraSolids, colliders };
   }
   return {
-    add, finish,
+    add, finish, block,
+    visualSolid(geometry, color, position, scale, rotation) {
+      add(geometry, color, position, scale, rotation, toon, true, 'camera');
+    },
     solid(geometry, color, position, scale, rotation) {
       add(geometry, color, position, scale, rotation, toon, true, 'solid');
     },

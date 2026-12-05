@@ -7,6 +7,29 @@ import { BLADE, FALLEN, createSway } from './mountain-decor.js';
 // 會擋人的（斷柱、符文石、拱門柱）都用 batch.solid，碰撞盒跟著實際形狀；純裝飾沒有碰撞。
 
 const COLUMN = new THREE.CylinderGeometry(0.84, 1, 1, 9);
+
+// 會擋人的方盒。斜放的方盒如果直接當碰撞，外框會比看到的大一圈（空氣牆），
+// 所以斜的改成「畫面照畫，碰撞切成每 0.5 公尺一格的小方盒」。
+function solidBox(batch, geometry, color, position, scale, rotation = [0, 0, 0]) {
+  const yaw = rotation[1];
+  if (Math.abs(Math.sin(2 * yaw)) < 0.06) {
+    batch.solid(geometry, color, position, scale, rotation);
+    return;
+  }
+  batch.visualSolid(geometry, color, position, scale, rotation);
+  const nx = Math.max(1, Math.ceil(scale[0] / 0.5));
+  const nz = Math.max(1, Math.ceil(scale[2] / 0.5));
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  for (let i = 0; i < nx; i += 1) {
+    for (let j = 0; j < nz; j += 1) {
+      const lx = ((i + 0.5) / nx - 0.5) * scale[0];
+      const lz = ((j + 0.5) / nz - 0.5) * scale[2];
+      batch.block([position[0] + lx * cos + lz * sin, position[1], position[2] - lx * sin + lz * cos],
+        [scale[0] / nx, scale[1], scale[2] / nz], [0, yaw, 0]);
+    }
+  }
+}
 const DISC = new THREE.CylinderGeometry(1, 1, 1, 14);
 
 const STONE_TONES = [0x6d5b78, 0x7a6785, 0x5e4f6b, 0x84708f];
@@ -57,7 +80,7 @@ export function addRuinsDecor(ctx, tier) {
     obstacles.push({ x, z, r: radius * 1.25 });
     columns.push({ x, z, radius, height, tone, yaw, intact: i % 3 === 0 });
     // 底座
-    batch.solid(BOX, mix(tone, 0.82), [x, ground + 0.14, z], [radius * 2.7, 0.28, radius * 2.7], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 0.82), [x, ground + 0.14, z], [radius * 2.7, 0.28, radius * 2.7], [0, yaw, 0]);
     const shaft = height - 0.28;
     batch.solid(COLUMN, tone, [x, ground + 0.28 + shaft / 2, z], [radius, shaft, radius], [0, yaw, 0]);
     // 節與節之間的凸環
@@ -67,7 +90,7 @@ export function addRuinsDecor(ctx, tier) {
     const top = ground + height;
     if (i % 3 === 0) {
       // 完整的柱頭
-      batch.solid(BOX, mix(tone, 1.15), [x, top + 0.14, z], [radius * 2.8, 0.3, radius * 2.8], [0, yaw, 0]);
+      solidBox(batch, BOX, mix(tone, 1.15), [x, top + 0.14, z], [radius * 2.8, 0.3, radius * 2.8], [0, yaw, 0]);
     } else {
       // 斷口：斜削的一塊碎片留在頂端，另一半掉在旁邊
       batch.add(BOX, mix(tone, 1.08), [x + radius * 0.2, top + 0.08, z], [radius * 1.1, 0.26, radius * 1.3],
@@ -102,7 +125,14 @@ export function addRuinsDecor(ctx, tier) {
     const tone = pickOne(STONE_TONES);
     const yaw = random() * Math.PI;
     obstacles.push({ x, z, r: Math.min(1.2, length * 0.4) });
-    batch.solid(COLUMN, tone, [x, ground + radius * 0.92, z], [radius, length, radius], [0, yaw, Math.PI / 2]);
+    batch.visualSolid(COLUMN, tone, [x, ground + radius * 0.92, z], [radius, length, radius], [0, yaw, Math.PI / 2]);
+    // 碰撞：沿著柱子的方向切成每 0.45 公尺一個小方盒
+    const pieces = Math.ceil(length / 0.45);
+    for (let k = 0; k < pieces; k += 1) {
+      const t = ((k + 0.5) / pieces - 0.5) * length;
+      batch.block([x + Math.cos(yaw) * t, ground + radius * 0.92, z - Math.sin(yaw) * t],
+        [length / pieces, radius * 1.84, radius * 1.7], [0, yaw, 0]);
+    }
     // 躺著的柱子上的凸環和苔蘚
     for (const t of [-0.3, 0.12, 0.38]) {
       batch.add(COLUMN, mix(tone, 1.12), [x + Math.cos(yaw) * t * length, ground + radius * 0.92, z - Math.sin(yaw) * t * length],
@@ -130,8 +160,8 @@ export function addRuinsDecor(ctx, tier) {
       [left, right].forEach(([px, pz], side) => {
         const h = heights[side];
         obstacles.push({ x: px, z: pz, r: 0.75 });
-        batch.solid(BOX, mix(tone, 0.85), [px, ground + 0.16, pz], [1.5, 0.32, 1.5], [0, yaw, 0]);
-        batch.solid(BOX, tone, [px, ground + 0.32 + (h - 0.32) / 2, pz], [1.0, h - 0.32, 1.0], [0, yaw, 0]);
+        solidBox(batch, BOX, mix(tone, 0.85), [px, ground + 0.16, pz], [1.5, 0.32, 1.5], [0, yaw, 0]);
+        solidBox(batch, BOX, tone, [px, ground + 0.32 + (h - 0.32) / 2, pz], [1.0, h - 0.32, 1.0], [0, yaw, 0]);
         for (let k = 1; k < Math.floor(h / 0.8); k += 1) {
           batch.add(BOX, mix(tone, 1.1), [px, ground + k * 0.8, pz], [1.08, 0.07, 1.08], [0, yaw, 0]);
         }
@@ -142,7 +172,7 @@ export function addRuinsDecor(ctx, tier) {
       const high = heights[0] >= heights[1] ? left : right;
       const low = high === left ? right : left;
       const beamY = ground + Math.max(heights[0], heights[1]) + 0.25;
-      batch.solid(BOX, mix(tone, 1.1), [(high[0] * 2 + low[0]) / 3, beamY, (high[1] * 2 + low[1]) / 3],
+      batch.visualSolid(BOX, mix(tone, 1.1), [(high[0] * 2 + low[0]) / 3, beamY, (high[1] * 2 + low[1]) / 3],
         [2.4, 0.5, 0.95], [0, yaw, 0]);
       const [fx, fz] = around(low[0], low[1], 1.4, 2.2);
       if (allowed(tier, fx, fz)) {
@@ -166,8 +196,8 @@ export function addRuinsDecor(ctx, tier) {
     const lean = (random() - 0.5) * 0.08;
     runes.push({ x, z, width, height, yaw, color });
     obstacles.push({ x, z, r: width * 0.6 });
-    batch.solid(BOX, mix(tone, 0.8), [x, ground + 0.12, z], [width * 1.4, 0.24, 0.95], [0, yaw, 0]);
-    batch.solid(BOX, tone, [x, ground + 0.24 + height / 2, z], [width, height, 0.42], [0, yaw, lean]);
+    solidBox(batch, BOX, mix(tone, 0.8), [x, ground + 0.12, z], [width * 1.4, 0.24, 0.95], [0, yaw, 0]);
+    solidBox(batch, BOX, tone, [x, ground + 0.24 + height / 2, z], [width, height, 0.42], [0, yaw, lean]);
     // 石板頂端削出一個斜角
     batch.add(BOX, mix(tone, 1.15), [x, ground + 0.24 + height + 0.06, z], [width * 0.9, 0.16, 0.4], [0, yaw, lean + 0.18]);
     // 地面光圈
@@ -351,7 +381,7 @@ function addFineDetails(ctx, tier, { columns, runes, archPosts }) {
       const psi = random() * 6.28;
       const drop = random() * Math.min(shaft, 2.2);
       const size = 1.1 + random() * 0.9;
-      batch.add(FALLEN, pickOne(IVY), [x + Math.sin(psi) * radius * 1.0, ground + height - 0.2 - drop, z + Math.cos(psi) * radius * 1.0],
+      batch.add(FALLEN, pickOne(IVY), [x + Math.sin(psi) * radius * 0.9, ground + height - 0.2 - drop, z + Math.cos(psi) * radius * 0.9],
         [size, size, size], [0, psi + (random() - 0.5), Math.PI / 2 + (random() - 0.5) * 1.2], ivy, false);
     }
     // 柱腳邊的小葉叢
@@ -402,9 +432,11 @@ function addFineDetails(ctx, tier, { columns, runes, archPosts }) {
       batch.add(BOX, 0x6f5f7d, [x + lz * Math.sin(yaw), ground + 0.24 + height / 2, z + lz * Math.cos(yaw)],
         [width * 0.82, height * 0.88, 0.05], [0, yaw, 0], undefined, false);
     }
-    const gy = ground + 0.24 + height + 0.55 + 0.05 * Math.sin(x * 7);
-    batch.add(SPIRE, color, [x, gy, z], [0.1, 0.22, 0.1], [0, yaw, 0], RUNE_GLOW, false);
-    batch.add(SPIRE, color, [x, gy - 0.22, z], [0.1, 0.22, 0.1], [Math.PI, yaw, 0], RUNE_GLOW, false);
+    // 石板頂端立著一小簇水晶（長在石頭上，不是飄著）
+    const ty = ground + 0.24 + height + 0.1;
+    for (const [ox, h2, tilt] of [[-0.18, 0.28, -0.25], [0.02, 0.4, 0.05], [0.2, 0.24, 0.3]]) {
+      batch.add(SPIRE, color, [x + Math.cos(yaw) * ox, ty + h2 * 0.45, z - Math.sin(yaw) * ox], [0.07, h2, 0.07], [0, yaw, tilt], RUNE_GLOW, false);
+    }
   }
 
   // 發光的小菇和零碎的小石子，撒在苔蘚和碎磚之間
@@ -476,7 +508,7 @@ function addStructures(ctx, tier) {
       if (random() < collapse) h = 0.35 + random() * 0.25;
       const shade = mix(tone, 0.92 + random() * 0.18);
       obstacles.push({ x: cx, z: cz, r: secLen * 0.5 + thick * 0.3 });
-      batch.solid(BOX, shade, [cx, ground + h / 2, cz], [secLen * 0.995, h, thick], [0, yaw, 0]);
+      solidBox(batch, BOX, shade, [cx, ground + h / 2, cz], [secLen * 0.995, h, thick], [0, yaw, 0]);
       // 磚縫：每一層一條橫線，再加一條錯開的直縫
       for (let k = 1; k * COURSE < h; k += 1) {
         batch.add(BOX, mix(tone, 0.55), [cx, ground + k * COURSE, cz], [secLen * 1.002, 0.022, thick + 0.03], [0, yaw, 0], undefined, false);
@@ -609,8 +641,8 @@ function addStructures(ctx, tier) {
   // 牆端的方柱
   function stub(x, z, h, yaw, tone) {
     obstacles.push({ x, z, r: 0.6 });
-    batch.solid(BOX, mix(tone, 0.85), [x, ground + 0.15, z], [1.15, 0.3, 1.15], [0, yaw, 0]);
-    batch.solid(BOX, mix(tone, 1.05), [x, ground + 0.3 + (h - 0.3) / 2, z], [0.82, h - 0.3, 0.82], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 0.85), [x, ground + 0.15, z], [1.15, 0.3, 1.15], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 1.05), [x, ground + 0.3 + (h - 0.3) / 2, z], [0.82, h - 0.3, 0.82], [0, yaw, 0]);
     batch.add(BOX, mix(tone, 1.2), [x, ground + h + 0.07, z], [1.0, 0.14, 1.0], [0, yaw, 0], undefined, false);
     for (let k = 1; k * 0.8 < h - 0.3; k += 1) {
       batch.add(BOX, mix(tone, 0.6), [x, ground + 0.3 + k * 0.8, z], [0.85, 0.03, 0.85], [0, yaw, 0], undefined, false);
@@ -661,18 +693,11 @@ function addStructures(ctx, tier) {
     const [p2x, p2z] = W(hw, hd);
     stub(p1x, p1z, 3.5, yaw, tone);
     stub(p2x, p2z, 2.1, yaw, tone);
-    // 屋梁：左邊一整根從後牆搭到左前柱，右邊只剩一截
-    const [b1x, b1z] = W(-hw + 0.1, 0.1);
-    batch.add(BOX, mix(tone, 0.75), [b1x, ground + 3.38, b1z], [0.42, 0.3, hall.depth + 0.4], [0, yaw, 0], undefined, false);
-    const [b2x, b2z] = W(hw - 0.1, -hd + 1.0);
-    batch.add(BOX, mix(tone, 0.75), [b2x, ground + 3.1, b2z], [0.4, 0.3, 2.2], [0, yaw, 0.04], undefined, false);
-    const [b3x, b3z] = W(0, -hd + 0.3);
-    batch.add(BOX, mix(tone, 0.8), [b3x, ground + 3.52, b3z], [hall.width + 0.4, 0.3, 0.42], [0, yaw, 0], undefined, false);
     // 祭壇和發光的符文板、水晶
     const [ax, az] = W(0, -hd + 1.3);
     obstacles.push({ x: ax, z: az, r: 0.8 });
-    batch.solid(BOX, mix(tone, 0.85), [ax, ground + 0.2, az], [1.9, 0.4, 1.0], [0, yaw, 0]);
-    batch.solid(BOX, mix(tone, 1.0), [ax, ground + 0.6, az], [1.5, 0.45, 0.75], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 0.85), [ax, ground + 0.2, az], [1.9, 0.4, 1.0], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 1.0), [ax, ground + 0.6, az], [1.5, 0.45, 0.75], [0, yaw, 0]);
     batch.add(BOX, 0x7ff0ff, [ax, ground + 0.835, az], [1.1, 0.03, 0.4], [0, yaw, 0], RUNE_GLOW, false);
     for (const dxl of [-0.45, 0.4]) {
       const [kx, kz] = W(dxl, -hd + 1.3);
@@ -729,7 +754,7 @@ function addStructures(ctx, tier) {
       if (!free(px, pz, -0.4) || random() < 0.12) continue;
       const h = random() < 0.2 ? 0.45 : 0.95;
       const yaw = -ang;
-      batch.solid(BOX, 0x7a6785, [px, ground + h / 2, pz], [0.26, h, 0.26], [0, yaw, 0]);
+      solidBox(batch, BOX, 0x7a6785, [px, ground + h / 2, pz], [0.26, h, 0.26], [0, yaw, 0]);
       batch.add(BOX, 0x8e7a99, [px, ground + h + 0.04, pz], [0.36, 0.08, 0.36], [0, yaw, 0], undefined, false);
       // 兩根柱子之間的欄杆（下一根在不在都沒關係，就像斷掉的）
       const nx = zx + Math.cos(ang + 0.105) * r;
@@ -756,9 +781,9 @@ function addStructures(ctx, tier) {
     const yaw = random() * 6;
     const color = obelisks ? 0xc59bff : 0x7ff0ff;
     obstacles.push({ x: px, z: pz, r: 0.85 });
-    batch.solid(BOX, 0x5a4b66, [px, ground + 0.2, pz], [1.7, 0.4, 1.7], [0, yaw, 0]);
-    batch.solid(BOX, 0x6a5876, [px, ground + 0.55, pz], [1.3, 0.3, 1.3], [0, yaw, 0]);
-    batch.solid(BOX, 0x75627f, [px, ground + 0.7 + h / 2, pz], [0.85, h, 0.85], [0, yaw, 0]);
+    solidBox(batch, BOX, 0x5a4b66, [px, ground + 0.2, pz], [1.7, 0.4, 1.7], [0, yaw, 0]);
+    solidBox(batch, BOX, 0x6a5876, [px, ground + 0.55, pz], [1.3, 0.3, 1.3], [0, yaw, 0]);
+    solidBox(batch, BOX, 0x75627f, [px, ground + 0.7 + h / 2, pz], [0.85, h, 0.85], [0, yaw, 0]);
     batch.add(SPIRE, 0x84708f, [px, ground + 0.7 + h + 0.55, pz], [0.6, 1.1, 0.6], [0, yaw + Math.PI / 4, 0], undefined, true);
     for (const frac of [0.3, 0.55, 0.8]) {
       batch.add(BOX, color, [px, ground + 0.7 + h * frac, pz], [0.9, 0.07, 0.9], [0, yaw, 0], RUNE_GLOW, false);
@@ -857,8 +882,8 @@ function addProps(ctx, tier, info) {
     const headless = i === 1;
     const tone = pickOne(STONE_TONES);
     obstacles.push({ x, z, r: 0.75 });
-    batch.solid(BOX, mix(tone, 0.85), [x, ground + 0.2, z], [1.1, 0.4, 1.1], [0, yaw, 0]);
-    batch.solid(BOX, mix(tone, 1.0), [x, ground + 0.55, z], [0.8, 0.3, 0.8], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 0.85), [x, ground + 0.2, z], [1.1, 0.4, 1.1], [0, yaw, 0]);
+    solidBox(batch, BOX, mix(tone, 1.0), [x, ground + 0.55, z], [0.8, 0.3, 0.8], [0, yaw, 0]);
     batch.solid(COLUMN, tone, [x, ground + 0.7 + 0.65, z], [0.36, 1.3, 0.3], [0, yaw, 0]);
     // 長袍的皺褶
     for (let k = 0; k < 6; k += 1) {
@@ -916,18 +941,6 @@ function addProps(ctx, tier, info) {
       const bz = info.circle.z + Math.sin(ang) * 3.05;
       if (roomy(bx, bz, 0)) brazier(bx, bz);
     }
-    // 浮在魔法陣上方的碎片，緩緩圍成一圈（靜止的，只是擺好）
-    for (let k = 0; k < 9; k += 1) {
-      const ang = (k * Math.PI * 2) / 9 + random() * 0.3;
-      const rad = 0.6 + random() * 1.6;
-      const y = 1.2 + random() * 1.5;
-      batch.add(BOX, pickOne(STONE_TONES), [info.circle.x + Math.cos(ang) * rad, ground + y, info.circle.z + Math.sin(ang) * rad],
-        [0.16 + random() * 0.2, 0.1 + random() * 0.12, 0.14 + random() * 0.14], [random() * 3, random() * 6, random() * 3], undefined, true);
-      if (k % 3 === 0) {
-        batch.add(STONE, 0x7ff0ff, [info.circle.x + Math.cos(ang) * rad * 0.5, ground + y + 0.45, info.circle.z + Math.sin(ang) * rad * 0.5],
-          [0.05, 0.05, 0.05], [0, 0, 0], RUNE_GLOW, false);
-      }
-    }
     // 地上的符文線：從魔法陣中心連到每一座方尖碑，沿線有幾個發光節點
     for (const ob of info.obelisks) {
       const dx = ob.x - info.circle.x;
@@ -958,10 +971,10 @@ function addProps(ctx, tier, info) {
     const sin = Math.sin(yaw);
     obstacles.push({ x, z, r: 0.8 });
     for (const side of [-1, 1]) {
-      batch.solid(BOX, mix(tone, 0.85), [x + cos * side * 0.6, ground + 0.2, z - sin * side * 0.6], [0.3, 0.4, 0.5], [0, yaw, 0]);
+      solidBox(batch, BOX, mix(tone, 0.85), [x + cos * side * 0.6, ground + 0.2, z - sin * side * 0.6], [0.3, 0.4, 0.5], [0, yaw, 0]);
     }
     if (i % 2) {
-      batch.solid(BOX, tone, [x, ground + 0.47, z], [1.6, 0.14, 0.46], [0, yaw, 0]);
+      solidBox(batch, BOX, tone, [x, ground + 0.47, z], [1.6, 0.14, 0.46], [0, yaw, 0]);
     } else {
       batch.add(BOX, tone, [x + sin * 0.2, ground + 0.22, z + cos * 0.2], [1.4, 0.14, 0.46], [0.5, yaw + 0.3, 0.1], undefined, false);
     }
@@ -978,19 +991,6 @@ function addProps(ctx, tier, info) {
       batch.add(BOX, 0xffc060, [lx, door.y - 0.65, lz], [0.15, 0.2, 0.15], [0, 0, 0], FLAME_GLOW, false);
       batch.add(BOX, 0x2e2638, [lx, door.y - 0.8, lz], [0.2, 0.04, 0.2], [0, 0, 0], undefined, false);
       break;
-    }
-  }
-  // 神殿前也掛兩盞
-  if (info.hall) {
-    const { x, z, yaw, hw, hd } = info.hall;
-    const cos = Math.cos(yaw);
-    const sin = Math.sin(yaw);
-    for (const side of [-1, 1]) {
-      const lx = x + cos * side * (hw - 0.8) + sin * (hd - 0.4);
-      const lz = z - sin * side * (hw - 0.8) + cos * (hd - 0.4);
-      batch.add(BOX, 0x3a3042, [lx, ground + 2.6, lz], [0.025, 0.6, 0.025], [0, 0, 0], undefined, false);
-      batch.add(BOX, 0xffc060, [lx, ground + 2.2, lz], [0.15, 0.22, 0.15], [0, yaw, 0], FLAME_GLOW, false);
-      batch.add(BOX, 0x2e2638, [lx, ground + 2.07, lz], [0.2, 0.04, 0.2], [0, yaw, 0], undefined, false);
     }
   }
 }
