@@ -7,6 +7,8 @@ import { createInput } from './core/input.js';
 import * as world from './world/index.js';
 import * as forge from './forge/index.js';
 import * as combat from './combat/index.js';
+import * as audio from './audio/index.js';
+import * as intro from './intro/index.js';
 
 const canvas = document.getElementById('game-canvas');
 
@@ -44,6 +46,9 @@ async function start() {
     }
   }
 
+  await audio.init(game);
+  await intro.init(game);
+
   // 方便在瀏覽器主控台和自動測試裡查看狀態
   window.game = game;
 
@@ -55,12 +60,14 @@ async function start() {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     try {
+      intro.update(dt);
       if (!game.paused) {
         game.time += dt;
         world.update(dt);
         combat.update(dt);
       }
       forge.update(dt);
+      audio.update(dt);
       // 甲如果要加描邊之類的後製，設定 game.customRender 就會改用它來畫
       if (game.customRender) game.customRender();
       else game.renderer.render(game.scene, game.camera);

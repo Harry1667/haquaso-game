@@ -16,7 +16,7 @@ const styleText = (style) => `${STYLE_ICON[style] || ''}${STYLE_LABEL[style] || 
 // 怪物頭上的名牌：名字、血條、怕什麼／擋什麼，靠近時多一行理由
 export function createLabel(m) {
   const el = document.createElement('div');
-  el.className = 'c-label';
+  el.className = m.type === 'boss' ? 'c-label c-boss-label' : 'c-label';
   el.innerHTML = `
     <div class="c-name"></div>
     <div class="c-bar"><div class="c-fill"></div></div>
@@ -45,7 +45,15 @@ export function updateLabel(m, label, screen, focus, style) {
     return;
   }
   el.style.display = '';
-  el.style.transform = `translate(-50%, -100%) translate(${screen.x}px, ${screen.y}px)`;
+  if (m.type === 'boss') {
+    // 魔王血條不隨頭頂投影跑出畫面，手機也能一直讀到血量與弱點。
+    el.style.transform = '';
+    el.querySelector('.c-name').textContent = `${m.name} · ${Math.ceil(m.hp)} / ${m.maxHp}`;
+  } else {
+    const half = Math.min(150, (innerWidth - 24) / 2);
+    const x = Math.max(half + 12, Math.min(innerWidth - half - 12, screen.x));
+    el.style.transform = `translate(-50%, -100%) translate(${x}px, ${screen.y}px)`;
+  }
   label.fill.style.width = `${(m.hp / m.maxHp) * 100}%`;
   // 手上的武器打這隻有沒有效：有效亮綠色、會被擋亮紅色。只在狀態改變時才動 class。
   const match = style === m.weak ? 'good' : style && (m.type === 'boss' || style === m.resist) ? 'bad' : '';

@@ -536,10 +536,10 @@ function startAttack(m, dx, dz) {
 // 被打中的反應。multiplier < 1（被抵抗）時不會硬直，攻擊也不會被打斷。
 function reactToHit(m, multiplier) {
   if (multiplier < 1) {
-    m.flash = { t: FLASH_TIME, color: new THREE.Color(0x8892a6) };
+    m.flash = { t: FLASH_TIME, color: new THREE.Color(m.type === 'boss' ? 0xffffff : 0x8892a6) };
     return;
   }
-  m.flash = { t: FLASH_TIME, color: new THREE.Color(multiplier > 1 ? 0xffd23f : 0xffffff) };
+  m.flash = { t: FLASH_TIME, color: new THREE.Color(m.type === 'boss' ? 0xffffff : multiplier > 1 ? 0xffd23f : 0xffffff) };
   // 魔王攻擊不被硬直中斷，預告出現後必須有一致、可預測的落招時間。
   if (m.type === 'boss') return;
   const attacking = ['windup', 'recover', 'swoop'].includes(m.state);
@@ -724,7 +724,11 @@ function updateLabels() {
   }
   const style = game.inventory?.current?.attackStyle;
   for (const m of game.monsters) {
-    if (m.alive) drawLabel(m, m.label, toScreen(m), m === focus, style);
+    if (!m.alive) continue;
+    const screen = toScreen(m);
+    if (m.type === 'boss') screen.visible = m.zone === p.zone;
+    else screen.visible = screen.visible && m.zone === p.zone && screen.x > -30 && screen.x < innerWidth + 30;
+    drawLabel(m, m.label, screen, m === focus, style);
   }
 }
 
