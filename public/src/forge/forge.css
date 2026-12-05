@@ -92,7 +92,8 @@
   .f-forgebtn { font-size: 22px; }
   .f-forgebtn span, .f-key { display: none; }
   .f-name { bottom: 66px; font-size: 13px; }
-  .f-starthint { font-size: 15px; width: 80vw; }
+  .f-starthint { font-size: 15px; width: 80vw; top: 30%; box-sizing: border-box; }
+  .f-title { font-size: 24px; }
 }
 .f-title { display: block; font-size: 30px; font-weight: 900; color: #ffd23f; letter-spacing: 2px; }
 .f-title small { font-size: 14px; color: #fff; letter-spacing: 0; opacity: .8; }
