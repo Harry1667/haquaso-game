@@ -3,12 +3,13 @@
 // 對外的介面（game.monsters、事件）要維持不變，定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
 import { calcDamage, MELEE_STYLES, STYLE_LABEL } from '../core/rules.js';
+import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
 
 // 三隻怪，弱點各不相同。模型檔在 public/assets/models/monsters/。
 const MONSTER_DEFS = [
-  { type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', color: 0xe8e2d0, hover: 0, pos: [7, -5], hint: '骨頭怕被敲碎，刀劍砍不太動' },
-  { type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', color: 0xa26bff, hover: 2.0, pos: [-8, -7], hint: '飛得很高，敲不太到，要用射的' },
-  { type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', color: 0x9fe3ff, hover: 0.4, pos: [0, -14], hint: '沒有實體，射什麼都會穿過去，要用魔法' },
+  { type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0, pos: [7, -5], hint: '骨頭怕被敲碎，刀劍砍不太動' },
+  { type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0, pos: [-8, -7], hint: '飛得很高，敲不太到，要用射的' },
+  { type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4, pos: [0, -14], hint: '沒有實體，射什麼都會穿過去，要用魔法' },
 ];
 
 const MELEE_RANGE = 2.6; // 近戰打得到的距離
@@ -29,29 +30,31 @@ const tmp = new THREE.Vector3();
 export async function init(g) {
   game = g;
   root = document.getElementById('hud-combat');
-  game.monsters = MONSTER_DEFS.map(createMonster);
+  await preloadModels([...new Set(MONSTER_DEFS.map((d) => d.type))]);
+  game.monsters = await Promise.all(MONSTER_DEFS.map(createMonster));
   game.events.on('player:attack', onPlayerAttack);
   game.events.on('player:died', () => endGame(false));
 }
 
 export function update(dt) {
   for (const m of game.monsters) {
+    m.model.mixer.update(dt);
     if (m.alive) updateMonster(m, dt);
     updateLabel(m);
   }
 }
 
 // ---------- 怪物 ----------
-function createMonster(def, i) {
+async function createMonster(def, i) {
   const object3D = new THREE.Group();
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.8, 16, 12),
-    new THREE.MeshLambertMaterial({ color: def.color, transparent: def.type === 'ghost', opacity: def.type === 'ghost' ? 0.6 : 1 }),
-  );
-  mesh.position.y = 0.8 + def.hover;
-  mesh.castShadow = true;
-  object3D.add(mesh);
+  const model = await createMonsterModel(def.type);
+  // 飛行怪的模型往上抬，object3D 本身留在地面（monster.position 是地面上的投影點）
+  const body = new THREE.Group();
+  body.position.y = def.hover;
+  body.add(model.root);
+  object3D.add(body);
   object3D.position.set(def.pos[0], 0, def.pos[1]);
+  object3D.rotation.y = Math.random() * Math.PI * 2;
   game.scene.add(object3D);
 
   const label = document.createElement('div');
@@ -69,7 +72,7 @@ function createMonster(def, i) {
     object3D,
     position: object3D.position, // 腳底的位置（飛行怪也是地面上的投影點）
     radius: 0.8,
-    height: 1.6 + def.hover, // 名牌要顯示在多高
+    height: MODEL_DEFS[def.type].targetHeight + def.hover, // 頭頂大約多高（名牌、鎖定鏡頭用）
     hp: def.hp,
     maxHp: def.hp,
     weak: def.weak,
@@ -77,25 +80,37 @@ function createMonster(def, i) {
     alive: true,
     cooldown: 0,
     label,
-    mesh,
+    model, // { root, mixer, play, materials }
+    body, // 模型的外層，用來做飛行怪的上下浮動
+    hover: def.hover,
+    bobPhase: Math.random() * Math.PI * 2,
   };
 }
 
 function updateMonster(m, dt) {
   const p = game.player;
-  if (!p.alive) return;
+  if (!p.alive) {
+    m.model.play('idle');
+    return;
+  }
   const dx = p.position.x - m.position.x;
   const dz = p.position.z - m.position.z;
   const dist = Math.hypot(dx, dz);
   m.cooldown = Math.max(0, m.cooldown - dt);
+  // 飛行怪上下浮動
+  if (m.hover > 0) m.body.position.y = m.hover + Math.sin(game.time * 2.2 + m.bobPhase) * 0.15;
+  let moving = false;
   if (dist < CHASE_RANGE && dist > TOUCH_RANGE) {
     m.position.x += (dx / dist) * MONSTER_SPEED * dt;
     m.position.z += (dz / dist) * MONSTER_SPEED * dt;
     m.object3D.rotation.y = Math.atan2(dx, dz);
+    moving = true;
   } else if (dist <= TOUCH_RANGE && m.cooldown === 0) {
     m.cooldown = MONSTER_COOLDOWN;
+    m.object3D.rotation.y = Math.atan2(dx, dz);
     p.takeDamage(MONSTER_DAMAGE);
   }
+  m.model.play(moving ? 'move' : 'idle');
 }
 
 // ---------- 主角攻擊 ----------
