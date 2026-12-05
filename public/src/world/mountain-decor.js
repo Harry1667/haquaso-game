@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonMaterial } from './toon.js';
+import { addRuinsDecor } from './mountain-ruins.js';
 
 // ───────────── 搖動材質（花、草、垂藤、樹冠共用，全部在顯示卡上算，不花 CPU） ─────────────
 const swayTime = { value: 0 };
@@ -876,11 +877,13 @@ export function buildDecor(layout) {
     bushes: 26, bush: [0x7d8a2c, 0x97a336, 0xb0b43f],
   });
   addOrchard(ctx);
+  const updateRuins = addRuinsDecor(ctx, 2);
   const updateMotes = createMotes(ctx);
   const updateLeaves = createFallingLeaves(ctx);
   return {
     update(dt, position, elapsed) {
       swayTime.value = elapsed;
+      updateRuins(elapsed);
       updateMotes(dt, position, elapsed);
       updateLeaves(dt, position, elapsed, position.y < 3 ? 0 : position.y < 9 ? 1 : position.y < 16 ? 2 : 3);
     },
