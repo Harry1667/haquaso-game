@@ -1,8 +1,10 @@
 // 所有聲音都在使用者操作後即時合成；不讀取音檔、不呼叫外部服務。
+import { createMusicDirector } from './music.js';
+
 const STORAGE_KEY = 'handy-arsenal-muted';
 const VOLUME_KEYS = { music: 'handy-arsenal-music-volume', effects: 'handy-arsenal-effects-volume' };
 const MAX_VOICES = 24;
-const MASTER_LEVEL = 0.24;
+const MASTER_LEVEL = 0.60;
 let game;
 let context;
 let master;
@@ -19,9 +21,7 @@ let lastMusicLevel;
 let lastEffectsLevel;
 let muted = false;
 let ended = false;
-let track = 'field';
-let nextBeat = 0;
-let beat = 0;
+let musicDirector;
 let resuming = false;
 let audioHud;
 let startingGameTime = 0;
@@ -39,6 +39,7 @@ let itemMotionUntil = 0;
 let stepDistance = 0;
 let stepElapsed = 0;
 let stepParity = 0;
+let stepStarted = false;
 let airTime = 0;
 let airPeak = 0;
 const voices = new Set();
@@ -47,11 +48,6 @@ const bossWeaknesses = new Map();
 const upgradedWeapons = new Set();
 const weaponKey = (weapon) => weapon?.id ?? weapon;
 
-// 自寫的兩段十六拍旋律，0 表示休止；以留白維持低干擾。
-const MUSIC = {
-  field: { step: 0.42, melody: [64, 0, 71, 67, 0, 62, 69, 0, 66, 0, 74, 71, 67, 0, 62, 0], bass: [40, 43, 38, 45] },
-  boss: { step: 0.29, melody: [52, 0, 59, 58, 0, 55, 62, 0, 57, 52, 0, 60, 58, 0, 54, 0], bass: [28, 31, 30, 26] },
-};
 const hz = (note) => 440 * 2 ** ((note - 69) / 12);
 
 function refreshButton() {
@@ -77,15 +73,17 @@ function readVolume(kind) {
 
 function mixVolumes() {
   if (!context) return;
-  const level = (game.paused ? 0.12 : 0.28) * musicVolume / 100;
+  const level = (game.paused ? 0.18 : 0.45) * musicVolume / 100;
   // 只有音量或暫停狀態改變才排淡變，不在每幀堆疊自動化事件。
   if (level !== lastMusicLevel) {
+    if (level === 0 && lastMusicLevel > 0) stopVoices(true);
     musicBus.gain.cancelScheduledValues(context.currentTime);
     musicBus.gain.setTargetAtTime(level, context.currentTime, 0.2);
     lastMusicLevel = level;
   }
   const effectsLevel = 0.8 * effectsVolume / 100;
   if (effectsLevel !== lastEffectsLevel) {
+    if (effectsLevel === 0 && lastEffectsLevel > 0) stopVoices(false, true);
     effectsBus.gain.cancelScheduledValues(context.currentTime);
     effectsBus.gain.setTargetAtTime(effectsLevel, context.currentTime, 0.025);
     lastEffectsLevel = effectsLevel;
@@ -269,7 +267,7 @@ async function unlock(event) {
       effectsBus = context.createGain();
       musicBus = context.createGain();
       effectsBus.gain.value = 0.8 * effectsVolume / 100;
-      musicBus.gain.value = (game.paused ? 0.12 : 0.28) * musicVolume / 100;
+      musicBus.gain.value = (game.paused ? 0.18 : 0.45) * musicVolume / 100;
       lastMusicLevel = musicBus.gain.value;
       lastEffectsLevel = effectsBus.gain.value;
       effectsBus.connect(limiter);
@@ -281,7 +279,6 @@ async function unlock(event) {
       for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
     }
     if (context.state !== 'running') await context.resume();
-    nextBeat = Math.max(nextBeat, context.currentTime + 0.04);
     setVolume();
     updateStart(0);
   } catch (error) {
@@ -292,9 +289,9 @@ async function unlock(event) {
   }
 }
 
-function stopVoices(musicOnly = false) {
+function stopVoices(musicOnly = false, effectsOnly = false) {
   for (const voice of voices) {
-    if (musicOnly && !voice.music) continue;
+    if (musicOnly && !voice.music || effectsOnly && voice.music) continue;
     // 切曲和靜音也走短淡出，避免直接切斷非零振幅而產生喀聲。
     const now = context.currentTime;
     const gain = voice.envelope.gain;
@@ -309,38 +306,51 @@ function stopVoices(musicOnly = false) {
   }
 }
 
-// 每個聲部都有短起音、指數衰減與結束斷線；音效保留四個聲部給配樂。
+// 乾聲直接混音，不用長殘響累積聲部；日常提示先讓出重要命中與受傷的空間。
 function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
-  type = 'sine', noise = false, filter = 1500, delay = 0, music = false, attack = 0.008 } = {}) {
+  type = 'sine', noise = false, filter = 1500, filterEnd = filter, q = noise ? 0.7 : 0.3,
+  delay = 0, music = false, attack = 0.004, hold = 0, variation = 0, priority = 1 } = {}) {
   if (!context || context.state !== 'running' || muted || document.hidden) return;
   if ((music ? musicVolume : effectsVolume) === 0) return;
-  if (voices.size >= (music || musicVolume === 0 ? MAX_VOICES : MAX_VOICES - 4)) return;
+  const limit = music ? MAX_VOICES : priority >= 2 ? MAX_VOICES - 4 : priority >= 1 ? 17 : 14;
+  if (voices.size >= limit) return;
   const at = context.currentTime + Math.max(0, delay);
+  const length = Math.max(0.025, Math.min(0.95, duration));
+  const rise = Math.max(0.001, Math.min(attack, length * 0.4));
+  const heldUntil = at + rise + Math.max(0, Math.min(hold, length - rise - 0.008));
+  const varied = Math.max(0, Math.min(0.04, variation));
+  const pitch = 1 + (Math.random() * 2 - 1) * varied;
+  const level = Math.min(0.18, volume * (1 + (Math.random() * 2 - 1) * Math.min(0.06, varied * 2)));
   const source = noise ? context.createBufferSource() : context.createOscillator();
   if (noise) source.buffer = noiseBuffer;
   else {
     source.type = type;
-    source.frequency.setValueAtTime(frequency, at);
-    source.frequency.exponentialRampToValueAtTime(Math.max(20, end), at + duration);
+    source.frequency.setValueAtTime(Math.max(20, frequency * pitch), at);
+    // 撞擊的音高只在起音短促鬆開；其餘尾韻保持共鳴，不拉成電子滑音。
+    if (end !== frequency) source.frequency.exponentialRampToValueAtTime(Math.max(20, end * pitch), at + Math.min(length * 0.4, 0.06));
   }
   const envelope = context.createGain();
   const tone = context.createBiquadFilter();
   tone.type = noise ? 'bandpass' : 'lowpass';
-  tone.frequency.value = filter;
-  tone.Q.value = noise ? 0.7 : 0.3;
+  const cutoff = (value) => Math.max(40, Math.min(context.sampleRate * 0.45, value * pitch));
+  tone.frequency.setValueAtTime(cutoff(filter), at);
+  if (filterEnd !== filter) tone.frequency.exponentialRampToValueAtTime(cutoff(filterEnd), at + length);
+  tone.Q.value = Math.max(0.1, Math.min(8, q));
   envelope.gain.setValueAtTime(0, at);
-  envelope.gain.linearRampToValueAtTime(Math.min(0.18, volume), at + attack);
-  envelope.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+  envelope.gain.linearRampToValueAtTime(level, at + rise);
+  if (heldUntil > at + rise) envelope.gain.setValueAtTime(level, heldUntil);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, at + length);
   source.connect(tone);
   tone.connect(envelope);
   envelope.connect(music ? musicBus : effectsBus);
-  const voice = { source, envelope, music, cleanup() {
+  const voice = { source, envelope, music, priority, cleanup() {
     source.disconnect(); tone.disconnect(); envelope.disconnect(); voices.delete(voice);
   } };
   voices.add(voice);
   source.onended = voice.cleanup;
-  source.start(at);
-  source.stop(at + duration + 0.015);
+  if (noise) source.start(at, Math.random() * Math.max(0, 1 - length - 0.02));
+  else source.start(at);
+  source.stop(at + length + 0.015);
 }
 
 function cue(key, play, gap = 0.07) {
@@ -351,89 +361,167 @@ function cue(key, play, gap = 0.07) {
   play();
 }
 
-function notes(pitches, step = 0.11, volume = 0.1, type = 'sine') {
-  pitches.forEach((pitch, i) => sound({ frequency: hz(pitch), duration: 0.24, delay: i * step, volume, type }));
+// 同一材質使用固定泛音關係；每次只改一點點力道與噪聲切片。
+function grain(filter = 900, duration = 0.12, volume = 0.04, options = {}) {
+  sound({ noise: true, filter, filterEnd: filter * 0.62, duration, volume,
+    attack: 0.002, variation: 0.035, ...options });
 }
 
-function swing(style) {
+function thud(frequency = 105, volume = 0.07, duration = 0.18, options = {}) {
+  sound({ frequency, end: frequency * 0.78, duration, volume, filter: 650,
+    attack: 0.003, variation: 0.035, ...options });
+}
+
+function metal(frequency = 640, volume = 0.055, duration = 0.28, options = {}) {
+  sound({ frequency, volume, duration, filter: 5200, filterEnd: 1800,
+    attack: 0.002, variation: 0.018, ...options });
+  sound({ frequency: frequency * 2.756, volume: volume * 0.27, duration: duration * 0.62,
+    filter: 7500, filterEnd: 2800, attack: 0.001, variation: 0.018, ...options });
+}
+
+function notes(pitches, step = 0.11, volume = 0.06, type = 'sine', priority = 1) {
+  pitches.forEach((pitch, i) => sound({ frequency: hz(pitch), duration: 0.32,
+    delay: i * step, volume, type, filter: 1900, filterEnd: 750, attack: 0.006, hold: 0.009, priority }));
+}
+
+// D–A–D 是鍛造學徒的辨識動機：啟程溫暖、成品明亮、治癒輕柔。
+function motif(kind) {
+  const heal = kind === 'heal';
+  const acquired = kind === 'acquired';
+  const timing = heal ? [0, 0.17, 0.36] : acquired ? [0, 0.08, 0.2] : [0, 0.12, 0.29];
+  const pitches = heal ? [74, 81, 86] : [62, 69, 74];
+  const level = heal ? 0.055 : acquired ? 0.065 : 0.06;
+  const priority = heal ? 2 : 1;
+  pitches.forEach((note, i) => sound({ frequency: hz(note), delay: timing[i],
+    volume: level * (i === 2 ? 0.9 : 1), duration: heal ? 0.42 : 0.33,
+    filter: acquired ? 3200 : 1600, filterEnd: 900, attack: heal ? 0.022 : 0.004,
+    hold: heal ? 0.035 : 0.012, priority }));
+  sound({ frequency: hz(pitches[2]) * (acquired ? 2.756 : 2), delay: timing[2],
+    volume: level * 0.18, duration: 0.22, filter: 6200, filterEnd: 1800, priority });
+  if (heal) grain(2100, 0.3, 0.025, { attack: 0.06, filterEnd: 900, priority });
+  else if (acquired) grain(2400, 0.045, 0.04, { priority });
+  else thud(hz(50), 0.045, 0.24, { variation: 0, priority });
+}
+
+function swing(weapon) {
+  const style = weapon.attackStyle;
   cue('swing', () => {
     if (style === 'smash') {
-      sound({ frequency: 155, end: 48, duration: 0.2, type: 'triangle' });
-      sound({ noise: true, filter: 360, duration: 0.16, volume: 0.08 });
+      grain(530, 0.19, 0.075, { attack: 0.025, filterEnd: 180, q: 0.5 });
+      thud(96, 0.045, 0.16, { delay: 0.025 });
     } else if (style === 'slash') {
-      sound({ noise: true, filter: 2600, duration: 0.19, volume: 0.12 });
-      sound({ frequency: 700, end: 240, duration: 0.12, volume: 0.04, type: 'triangle' });
+      grain(2700, 0.16, 0.085, { attack: 0.016, filterEnd: 750, q: 0.55 });
+      grain(5300, 0.055, 0.025, { delay: 0.025, filterEnd: 3100 });
     } else if (style === 'shoot') {
-      sound({ frequency: 980, end: 170, duration: 0.09, type: 'triangle', volume: 0.08 });
-      sound({ noise: true, filter: 4200, duration: 0.06, volume: 0.05 });
-    } else notes([73, 80, 85], 0.045, 0.07);
+      if (weapon.hold === 'bow') {
+        sound({ frequency: 270, end: 235, duration: 0.13, volume: 0.065, type: 'triangle', filter: 2200, filterEnd: 650, variation: 0.025 });
+        grain(2400, 0.065, 0.045, { filterEnd: 900, delay: 0.008 });
+      } else if (weapon.hold === 'gun') {
+        grain(3200, 0.045, 0.085, { filterEnd: 700, q: 0.5 });
+        thud(130, 0.085, 0.11, { delay: 0.004 });
+      } else {
+        grain(1800, 0.12, 0.065, { attack: 0.012, filterEnd: 650, q: 0.55 });
+        grain(3500, 0.04, 0.022, { delay: 0.025, filterEnd: 1600 });
+      }
+    } else {
+      sound({ frequency: hz(74), duration: 0.23, volume: 0.055, hold: 0.018, filter: 1800, filterEnd: 750 });
+      grain(1600, 0.19, 0.032, { attack: 0.035, filterEnd: 3200, q: 1.5 });
+    }
   });
 }
 
-// 特效在發生的那一刻呼叫；各自冷卻，不因同一顆炸彈打中多隻怪而疊音。
+// 特效的瞬態、本體、短尾韻各有分工，不把每次施放都變成一串音階。
 const EFFECT_CUES = {
-    explode: () => {
-      sound({ noise: true, filter: 380, duration: 0.55, volume: 0.14 });
-      sound({ frequency: 120, end: 28, duration: 0.45, type: 'triangle', volume: 0.14 });
-      sound({ noise: true, filter: 2200, duration: 0.09, volume: 0.055 });
-    },
-    burn: () => {
-      sound({ noise: true, filter: 1700, duration: 0.6, volume: 0.085, attack: 0.04 });
-      sound({ frequency: 210, end: 65, duration: 0.26, type: 'triangle', volume: 0.07 });
-    },
-    pull: () => {
-      sound({ frequency: 90, end: 330, duration: 0.65, type: 'sine', volume: 0.09, attack: 0.06 });
-      sound({ noise: true, filter: 720, duration: 0.6, volume: 0.065, attack: 0.12 });
-    },
-    'pull-end': () => {
-      sound({ frequency: 390, end: 42, duration: 0.28, type: 'triangle', volume: 0.11 });
-      sound({ noise: true, filter: 420, duration: 0.17, volume: 0.075 });
-    },
-    trap: () => {
-      sound({ frequency: 540, end: 240, duration: 0.09, type: 'triangle', volume: 0.075 });
-      sound({ noise: true, filter: 1800, duration: 0.055, volume: 0.05 });
-    },
-    'trap-trigger': () => {
-      sound({ frequency: 720, end: 170, duration: 0.28, type: 'triangle', volume: 0.11 });
-      sound({ noise: true, filter: 2600, duration: 0.18, volume: 0.075 });
-    },
-    heal: () => notes([72, 76, 79, 84], 0.08, 0.075),
-    dud: () => sound({ frequency: 230, end: 82, duration: 0.13, type: 'triangle', volume: 0.075 }),
+  explode: () => {
+    grain(2100, 0.065, 0.1, { filterEnd: 800, priority: 2 });
+    thud(72, 0.15, 0.38, { priority: 2 });
+    grain(420, 0.55, 0.095, { delay: 0.018, attack: 0.012, filterEnd: 95, q: 0.5, priority: 2 });
+  },
+  burn: () => {
+    grain(3100, 0.07, 0.065, { filterEnd: 1600 });
+    grain(1150, 0.42, 0.07, { delay: 0.03, attack: 0.035, hold: 0.025, filterEnd: 340, q: 0.5 });
+  },
+  pull: () => {
+    sound({ frequency: 142, end: 134, duration: 0.58, volume: 0.07, attack: 0.055, hold: 0.04, filter: 500 });
+    sound({ frequency: 214, duration: 0.46, volume: 0.027, attack: 0.08, filter: 850 });
+    grain(550, 0.48, 0.05, { attack: 0.09, filterEnd: 1700, q: 2.2 });
+  },
+  'pull-end': () => {
+    thud(78, 0.095, 0.22, { priority: 2 });
+    grain(1400, 0.13, 0.065, { filterEnd: 260, q: 1.2, priority: 2 });
+  },
+  trap: () => {
+    grain(1800, 0.04, 0.045, { filterEnd: 900 });
+    thud(235, 0.045, 0.08, { delay: 0.018 });
+  },
+  'trap-trigger': () => {
+    grain(2700, 0.2, 0.075, { attack: 0.012, filterEnd: 500, priority: 2 });
+    thud(115, 0.065, 0.14, { delay: 0.055, priority: 2 });
+  },
+  heal: () => motif('heal'),
+  dud: () => {
+    thud(190, 0.035, 0.075, { priority: 0 });
+    grain(1050, 0.05, 0.022, { delay: 0.012, priority: 0 });
+  },
 };
 function playEffect(effect) {
   if (Object.hasOwn(EFFECT_CUES, effect)) cue(`effect:${effect}`, EFFECT_CUES[effect], effect === 'burn' || effect === 'pull' ? 0.2 : 0.09);
 }
 
-// 介面與移動提示比戰鬥音輕，避免遮住命中、受傷和弱點提示。
+// 介面用短木質觸點；移動是鞋底與布料，重要提示才出現旋律。
 const INTERACTION_CUES = {
-  start: () => notes([60, 67, 72], 0.075, 0.06),
-  equip: () => sound({ frequency: 600, end: 900, duration: 0.075, volume: 0.045, type: 'triangle' }),
-  upgrade: () => notes([76, 83], 0.07, 0.055),
-  'forge-open': () => notes([55, 60], 0.06, 0.04, 'triangle'),
-  'forge-close': () => sound({ frequency: 400, end: 260, duration: 0.09, volume: 0.04 }),
-  reading: () => notes([67, 71], 0.065, 0.04),
+  start: () => motif('start'),
+  equip: () => {
+    grain(1500, 0.055, 0.035, { priority: 0 });
+    sound({ frequency: 760, duration: 0.11, volume: 0.022, filter: 2800, variation: 0.025, delay: 0.012, priority: 0 });
+  },
+  upgrade: () => { metal(hz(74), 0.045, 0.3); notes([81], 0, 0.033); },
+  'forge-open': () => {
+    thud(172, 0.04, 0.1, { priority: 0 });
+    metal(480, 0.025, 0.17, { delay: 0.02, priority: 0 });
+  },
+  'forge-close': () => {
+    grain(1100, 0.055, 0.035, { priority: 0 });
+    thud(145, 0.03, 0.09, { delay: 0.015, priority: 0 });
+  },
+  reading: () => {
+    grain(2200, 0.17, 0.025, { attack: 0.018, filterEnd: 1100, priority: 0 });
+    sound({ frequency: hz(69), duration: 0.19, volume: 0.03, attack: 0.018, filter: 1400, priority: 0 });
+  },
   drawing: () => {
-    sound({ frequency: 880, end: 440, duration: 0.14, volume: 0.055, type: 'triangle' });
-    sound({ noise: true, filter: 2200, duration: 0.055, volume: 0.035 });
+    grain(2600, 0.038, 0.04);
+    metal(590, 0.035, 0.24, { delay: 0.008 });
   },
-  failed: () => notes([64, 58], 0.12, 0.055, 'triangle'),
-  fell: () => notes([60, 48], 0.12, 0.065, 'triangle'),
+  failed: () => {
+    thud(135, 0.04, 0.14);
+    notes([62, 60], 0.13, 0.035);
+  },
+  fell: () => {
+    grain(850, 0.3, 0.05, { attack: 0.02, filterEnd: 260 });
+    notes([57, 50], 0.13, 0.04);
+  },
   'gate-hit': () => {
-    sound({ frequency: 105, end: 55, duration: 0.12, volume: 0.06, type: 'triangle' });
-    sound({ noise: true, filter: 550, duration: 0.1, volume: 0.055 });
+    grain(1500, 0.075, 0.06, { priority: 2 });
+    thud(85, 0.075, 0.19, { priority: 2 });
   },
-  jump: () => sound({ frequency: 220, end: 520, duration: 0.16, volume: 0.065, type: 'triangle' }),
+  jump: () => {
+    grain(1050, 0.13, 0.04, { attack: 0.009, filterEnd: 2200, priority: 0 });
+    thud(132, 0.027, 0.075, { priority: 0 });
+  },
   roll: () => {
-    sound({ noise: true, filter: 700, duration: 0.2, volume: 0.055 });
-    sound({ frequency: 140, end: 75, duration: 0.16, volume: 0.04 });
+    grain(700, 0.22, 0.05, { attack: 0.016, hold: 0.018, filterEnd: 330, priority: 0 });
+    grain(1500, 0.08, 0.022, { delay: 0.11, filterEnd: 700, priority: 0 });
   },
   land: () => {
-    sound({ frequency: 90, end: 48, duration: 0.12, volume: 0.06 });
-    sound({ noise: true, filter: 500, duration: 0.09, volume: 0.04 });
+    thud(88, 0.06, 0.15, { priority: 0 });
+    grain(1400, 0.085, 0.045, { delay: 0.008, filterEnd: 450, priority: 0 });
   },
-  'ui-open': () => sound({ frequency: 620, end: 830, duration: 0.07, volume: 0.035 }),
-  'ui-close': () => sound({ frequency: 620, end: 460, duration: 0.065, volume: 0.03 }),
-  'ui-confirm': () => notes([76, 79], 0.065, 0.045),
+  'ui-open': () => {
+    thud(410, 0.024, 0.045, { variation: 0, priority: 0 });
+    sound({ frequency: 1230, duration: 0.07, volume: 0.009, filter: 1900, delay: 0.008, priority: 0 });
+  },
+  'ui-close': () => thud(320, 0.023, 0.045, { variation: 0, priority: 0 }),
+  'ui-confirm': () => notes([74, 81], 0.075, 0.027, 'sine', 0),
 };
 
 function interaction(name, gap = 0.1) {
@@ -445,6 +533,16 @@ function resetMotion() {
   motionSample = null;
   motionReady = false;
   stepDistance = stepElapsed = airTime = 0;
+  stepStarted = false;
+}
+
+// 中頻鞋底摩擦加上短促踩地聲，讓筆電喇叭也能辨認左右腳的節奏。
+function footstep() {
+  cue('footstep', () => {
+    const right = stepParity++ % 2;
+    grain(right ? 1450 : 1250, 0.055, 0.028, { filterEnd: 450, priority: 0 });
+    thud(right ? 158 : 145, 0.018, 0.065, { delay: 0.006, priority: 0 });
+  }, 0.22);
 }
 
 function updateStart(dt) {
@@ -476,6 +574,7 @@ function updateInteractions(dt) {
   if (!active || !previous || !motionReady || now < motionSuppressedUntil) {
     motionReady = Boolean(active);
     stepDistance = stepElapsed = airTime = 0;
+    stepStarted = false;
     airPeak = y;
     return;
   }
@@ -483,6 +582,7 @@ function updateInteractions(dt) {
   // 傳送、回紀錄點或大幅定位改變都只更新基準，不製造假腳步或假落地。
   if (distance > Math.max(1, dt * 18) || Math.abs(y - previous.y) > Math.max(1.8, dt * 45)) {
     stepDistance = stepElapsed = airTime = 0;
+    stepStarted = false;
     airPeak = y;
     return;
   }
@@ -501,11 +601,17 @@ function updateInteractions(dt) {
   if (sample.grounded && previous.grounded && sample.action === 'run' && distance > dt * 0.2) {
     stepDistance += distance;
     stepElapsed += dt;
-    if (stepDistance >= 1.25 && stepElapsed >= 0.28) {
-      cue('footstep', () => sound({ noise: true, filter: stepParity++ % 2 ? 700 : 500, duration: 0.055, volume: 0.022 }), 0.28);
+    // 起步先給一次回饋，之後隨實際移動速度調整步幅；慢推搖桿也有腳步。
+    const stride = stepStarted ? Math.max(0.18, Math.min(1.25, distance / dt * 0.36)) : 0.2;
+    if (stepDistance >= stride && stepElapsed >= (stepStarted ? 0.26 : 0.10)) {
+      footstep();
+      stepStarted = true;
       stepDistance = stepElapsed = 0;
     }
-  } else stepDistance = stepElapsed = 0;
+  } else {
+    stepDistance = stepElapsed = 0;
+    stepStarted = false;
+  }
 }
 
 function checkWeakness(monster) {
@@ -513,19 +619,19 @@ function checkWeakness(monster) {
   const before = bossWeaknesses.get(monster.id);
   bossWeaknesses.set(monster.id, monster.weak);
   if (before && before !== monster.weak) cue('weakness', () => {
-    sound({ noise: true, filter: 620, duration: 0.5, volume: 0.1 });
-    notes([50, 62, { smash: 69, slash: 71, shoot: 74, magic: 77 }[monster.weak] || 69], 0.14);
+    grain(780, 0.24, 0.05, { attack: 0.035, filterEnd: 1900, priority: 2 });
+    notes([62, { smash: 69, slash: 71, shoot: 74, magic: 77 }[monster.weak] || 69], 0.11, 0.07, 'sine', 2);
   }, 0.3);
 }
 
 export async function init(g) {
   game = g;
+  musicDirector = createMusicDirector({ game, sound, stopMusic: () => stopVoices(true) });
   startingGameTime = Number.isFinite(game.time) ? game.time : 0;
   selectedWeapon = weaponKey(game.inventory?.current);
   for (const weapon of game.inventory?.weapons || []) upgradedWeapons.add(weaponKey(weapon));
   if (selectedWeapon != null) upgradedWeapons.add(selectedWeapon);
   currentZone = game.player?.zone?.id;
-  track = currentZone === 'tier4' ? 'boss' : 'field';
   try { muted = localStorage.getItem(STORAGE_KEY) === '1'; }
   catch (error) { console.warn('[音效] 無法讀取靜音偏好，使用本次工作階段設定：', error); }
   musicVolume = readVolume('music');
@@ -541,9 +647,9 @@ export async function init(g) {
   game.audio = { toggleButton: button, playEffect, playForgeHammer(element) {
     cue('forge-hammer', () => {
       const bright = /雷|電|鋼|鐵|冰/.test(element);
-      sound({ frequency: bright ? 1250 : 860, end: 320, duration: 0.16, type: 'triangle', volume: 0.085 });
-      sound({ noise: true, filter: bright ? 3400 : 1900, duration: 0.06, volume: 0.07 });
-      sound({ frequency: 125, end: 60, duration: 0.12, volume: 0.07 });
+      grain(bright ? 3300 : 2300, 0.04, 0.07, { filterEnd: 1200 });
+      metal(bright ? 780 : 560, 0.08, 0.27, { delay: 0.003 });
+      thud(118, 0.055, 0.1, { delay: 0.005 });
     }, 0.3);
   } };
   // 窄螢幕的鍛造面板可能頂到右上角，暫時收起聲音鈕以讓出關閉按鈕。
@@ -570,6 +676,7 @@ export async function init(g) {
   window.addEventListener('keydown', unlock, true);
   document.addEventListener('visibilitychange', async () => {
     resetMotion();
+    musicDirector.reset();
     if (document.hidden) updateStart(0);
     if (!context) return;
     setVolume();
@@ -578,19 +685,43 @@ export async function init(g) {
       try { await context.suspend(); }
       catch (error) { console.warn('[音效] 暫停聲音失敗：', error); }
     } else {
-      nextBeat = context.currentTime + 0.05;
       await unlock();
     }
   });
-  game.events.on('player:attack', ({ weapon }) => swing(weapon.attackStyle));
+  game.events.on('player:attack', ({ weapon }) => swing(weapon));
   game.events.on('monster:hit', ({ monster, multiplier, weapon }) => {
     checkWeakness(monster);
-    cue('hit', () => {
-      if (multiplier < 1) sound({ frequency: 1200, end: 850, duration: 0.1, volume: 0.1, type: 'triangle' });
-      else {
-        sound({ frequency: weapon.attackStyle === 'smash' ? 95 : 190, end: 45, duration: 0.16, volume: 0.15 });
-        sound({ noise: true, filter: 1100, duration: 0.11, volume: 0.1 });
-        if (multiplier > 1) notes([81, 88], 0.045, 0.07);
+    const kind = multiplier > 1 ? 'weak' : multiplier < 1 ? 'resist' : 'normal';
+    cue(`hit:${kind}`, () => {
+      if (multiplier < 1) {
+        grain(2100, 0.045, 0.055, { filterEnd: 700 });
+        metal(460, 0.07, 0.15, { filter: 2400, filterEnd: 900 });
+      } else {
+        const priority = multiplier > 1 ? 2 : 1;
+        // 同一揮擊先中一般怪，也不能吞掉弱點；先保留雙音與破裂瞬態的三個聲部。
+        if (multiplier > 1) {
+          notes([86, 93], 0.055, 0.07, 'sine', 2);
+          grain(5100, 0.032, 0.09, { filterEnd: 2800, priority: 2 });
+        }
+        if (weapon.attackStyle === 'smash') {
+          thud(82, 0.14, 0.23, { priority });
+          grain(1050, 0.095, 0.09, { filterEnd: 320, priority });
+        } else if (weapon.attackStyle === 'slash') {
+          grain(3400, 0.1, 0.09, { filterEnd: 1500, q: 0.55, priority });
+          thud(185, 0.09, 0.085, { priority });
+          sound({ frequency: 1120, duration: 0.095, volume: 0.026, filter: 3200, variation: 0.025, priority });
+        } else if (weapon.attackStyle === 'shoot') {
+          grain(4200, 0.035, 0.075, { filterEnd: 1800, priority });
+          thud(210, 0.09, 0.085, { delay: 0.005, priority });
+        } else {
+          sound({ frequency: hz(67), duration: 0.25, volume: 0.08, hold: 0.018, filter: 1700, filterEnd: 650, variation: 0.015, priority });
+          grain(1300, 0.14, 0.05, { attack: 0.012, filterEnd: 2300, q: 2.5, priority });
+        }
+        if (multiplier <= 1) {
+          if (/火|炎/.test(weapon.element || '')) grain(1900, 0.16, 0.025, { delay: 0.015, filterEnd: 580 });
+          else if (/雷|電|鋼|鐵|冰/.test(weapon.element || '')) sound({ frequency: 1780, duration: 0.14, volume: 0.021, filter: 5000, variation: 0.025, delay: 0.01 });
+          else if (/水|風|草/.test(weapon.element || '')) grain(1100, 0.16, 0.025, { delay: 0.015, attack: 0.025, filterEnd: 2100 });
+        }
       }
     });
   });
@@ -598,28 +729,33 @@ export async function init(g) {
     if (monster.type === 'boss') { ended = true; stopVoices(true); }
     cue('death', () => {
     if (monster.type === 'boss') {
-      sound({ noise: true, filter: 280, duration: 0.9, volume: 0.16 });
-      notes([45, 40, 33], 0.2, 0.13, 'triangle');
+      thud(55, 0.14, 0.5, { priority: 2 });
+      grain(460, 0.7, 0.11, { attack: 0.018, filterEnd: 100, priority: 2 });
+      metal(225, 0.045, 0.4, { delay: 0.05, priority: 2 });
     } else {
-      sound({ frequency: 260, end: 60, duration: 0.4, volume: 0.12, type: 'triangle' });
-      sound({ noise: true, filter: 900, duration: 0.25, volume: 0.07 });
+      thud(125, 0.07, 0.2);
+      grain(1700, 0.23, 0.055, { filterEnd: 380, delay: 0.02 });
+      sound({ frequency: 350, duration: 0.18, volume: 0.024, filter: 1400, delay: 0.025 });
     }
     });
   });
   game.events.on('player:hurt', () => cue('hurt', () => {
-    sound({ frequency: 185, end: 76, duration: 0.24, type: 'sawtooth', filter: 650, volume: 0.12 });
+    thud(74, 0.13, 0.2, { priority: 2 });
+    grain(850, 0.115, 0.09, { filterEnd: 220, priority: 2 });
   }, 0.15));
   game.events.on('player:blocked', () => cue('blocked', () => {
-    sound({ frequency: 1480, end: 720, duration: 0.19, type: 'triangle', volume: 0.10 });
-    sound({ frequency: 970, end: 530, duration: 0.15, volume: 0.065 });
-    sound({ noise: true, filter: 3600, duration: 0.065, volume: 0.075 });
+    grain(3700, 0.045, 0.075, { filterEnd: 1700, priority: 2 });
+    metal(740, 0.10, 0.3, { priority: 2 });
   }, 0.09));
   game.events.on('player:died', () => {
     ended = true; stopVoices(true);
     closeSettings(); button.hidden = true;
-    cue('lost', () => notes([59, 54, 47, 40], 0.22, 0.1, 'triangle'), 1);
+    cue('lost', () => {
+      notes([62, 57, 50], 0.19, 0.065, 'sine', 2);
+      grain(580, 0.38, 0.032, { attack: 0.06, filterEnd: 180, priority: 2 });
+    }, 1);
   });
-  game.events.on('weapon:added', () => cue('forge', () => notes([64, 71, 78, 83], 0.13, 0.11), 0.3));
+  game.events.on('weapon:added', () => cue('forge', () => motif('acquired'), 0.3));
   game.events.on('weapon:changed', ({ weapon }) => {
     const next = weaponKey(weapon);
     if (next == null || next === selectedWeapon) return;
@@ -636,12 +772,14 @@ export async function init(g) {
     interaction('upgrade', 0.15);
   });
   game.events.on('weapon:broken', () => cue('break', () => {
-    sound({ noise: true, filter: 3200, duration: 0.25, volume: 0.12 });
-    notes([82, 69, 55], 0.055, 0.07, 'triangle');
+    grain(3900, 0.065, 0.085, { filterEnd: 1900, priority: 2 });
+    metal(1250, 0.04, 0.16, { priority: 2 });
+    grain(1600, 0.13, 0.045, { delay: 0.07, filterEnd: 400, priority: 2 });
   }));
   game.events.on('gate:opened', () => cue('gate', () => {
-    sound({ noise: true, filter: 340, duration: 0.7, volume: 0.13 });
-    notes([52, 59, 66], 0.16, 0.09);
+    thud(70, 0.1, 0.33);
+    grain(1000, 0.43, 0.085, { filterEnd: 180, delay: 0.025 });
+    notes([62, 69], 0.15, 0.045);
   }, 0.3));
   game.events.on('gate:hit', () => interaction('gate-hit', 0.12));
   game.events.on('player:fell', () => {
@@ -650,23 +788,27 @@ export async function init(g) {
     interaction('fell', 0.3);
   });
   game.events.on('zone:entered', ({ zone }) => {
-    const next = zone.id === 'tier4' ? 'boss' : 'field';
-    if (next !== track) { track = next; beat = 0; stopVoices(true); nextBeat = 0; }
     if (zone.id === currentZone) return;
     currentZone = zone.id;
-    cue('zone', () => notes(zone.id === 'tier4' ? [40, 41, 52] : [66, 71, 78], 0.18, 0.075), 0.5);
+    cue('zone', () => notes(zone.id === 'tier4' ? [38, 45, 50] : [62, 69, 78], 0.18, 0.055), 0.5);
   });
   game.events.on('item:used', ({ weapon }) => {
     itemMotionUntil = (game.time || 0) + 0.18;
     cue('item', () => {
-      if (weapon.use === 'glide') sound({ noise: true, filter: 1400, duration: 0.5, volume: 0.065, attack: 0.1 });
-      else sound({ frequency: 150, end: 680, duration: 0.3, volume: 0.1, type: 'triangle' });
+      if (weapon.use === 'glide') grain(1600, 0.4, 0.055, { attack: 0.07, hold: 0.03, filterEnd: 650, q: 0.5 });
+      else {
+        thud(165, 0.05, 0.15);
+        grain(1100, 0.18, 0.045, { attack: 0.015, filterEnd: 2300 });
+      }
     }, 0.15);
   });
   game.events.on('game:won', () => {
     ended = true; stopVoices(true);
     closeSettings(); button.hidden = true;
-    cue('won', () => notes([62, 69, 66, 74, 81, 78], 0.17, 0.12), 2);
+    cue('won', () => {
+      notes([62, 69, 74, 78, 81], 0.14, 0.075, 'sine', 2);
+      sound({ frequency: hz(50), duration: 0.55, volume: 0.045, filter: 900, attack: 0.02, priority: 2 });
+    }, 2);
   });
 }
 
@@ -677,18 +819,11 @@ export function update(dt) {
   if (ended) { closeSettings(); button.hidden = true; }
   // 不增加跨模組事件；也涵蓋主控台直接調血量的測試情境。
   for (const monster of game.monsters) checkWeakness(monster);
-  if (!context || context.state !== 'running' || muted || document.hidden || ended) return;
-  const now = context.currentTime;
+  if (!context || context.state !== 'running' || muted || document.hidden || ended) {
+    musicDirector.reset();
+    return;
+  }
   mixVolumes();
-  const score = MUSIC[track];
-  if (nextBeat < now - score.step) nextBeat = now + 0.03;
-  // 只預排極短片段，切換分頁或掉幀時不追補積欠的音符。
-  if (nextBeat > now + 0.1) return;
-  const delay = Math.max(0, nextBeat - now);
-  const note = score.melody[beat % 16];
-  if (note) sound({ frequency: hz(note), duration: score.step * 0.8, volume: 0.055, type: 'triangle', music: true, delay });
-  if (beat % 4 === 0) sound({ frequency: hz(score.bass[(beat / 4) % 4]), duration: score.step * 2.8, volume: 0.07, music: true, delay });
-  if (track === 'boss' && beat % 2 === 0) sound({ noise: true, filter: 250, duration: 0.09, volume: 0.045, music: true, delay });
-  beat = (beat + 1) % 16;
-  nextBeat += score.step;
+  if (musicVolume === 0) { musicDirector.reset(); return; }
+  musicDirector.update(context.currentTime);
 }

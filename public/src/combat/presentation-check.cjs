@@ -239,7 +239,7 @@ async function checkIntro() {
 
 async function checkAudioIntro() {
   // 共用音效測試的 Web Audio 替身，並把真正的 audio、intro、core.input 放在同一個頁面環境。
-  const { makeAudioHarness } = require('../audio/audio-check.cjs');
+  const { makeAudioHarness, routedSources, createModuleLoader } = require('../audio/audio-check.cjs');
   const audioFixture = await makeAudioHarness();
   const { document, root, Element } = introDocument();
   const window = new KeyboardWindow();
@@ -254,12 +254,7 @@ async function checkAudioIntro() {
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     console: { error: (...args) => errors.push(args), warn: (...args) => errors.push(args) },
   });
-  async function load(relative) {
-    const source = await fs.readFile(path.join(__dirname, relative), 'utf8');
-    const mod = new vm.SourceTextModule(source, { context: sandbox });
-    await mod.link(() => { throw new Error('音效開場整合檢查未預期的 import'); });
-    await mod.evaluate(); return mod.namespace;
-  }
+  const load = createModuleLoader(sandbox, __dirname);
   const core = await load('../core/input.js');
   const listeners = new Map();
   const game = { input: core.createInput(canvas), paused: false, time: 0, monsters: [],
@@ -319,8 +314,8 @@ async function checkAudioIntro() {
   await mute.dispatch('click', { target: mute });
   const context = audioFixture.contexts.at(-1);
   const effectsBus = context.gains[1];
-  const effectCount = () => context.sources.filter((source) => source.connections[0]?.connections[0]?.connections[0] === effectsBus).length;
-  // 不推進 AudioContext，保留連線以便統計這一小段測試中新增的音效聲部。
+  const effectCount = () => routedSources(context, effectsBus).length;
+  // 記錄聲源啟動時的通道，不依賴固定合成節點層數或聲部清理時機。
   const beforeWaiting = effectCount();
   for (let i = 0; i < 10; i++) { intro.update(0.016); audio.update(0.016); }
   assert.equal(effectCount(), beforeWaiting, '音效解鎖且開場尚在時，不可提早播放進入遊戲提示');
