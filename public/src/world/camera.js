@@ -8,9 +8,13 @@ const CAMERA_FOLLOW_RATE = 3;
 const CAMERA_POSITION_RATE = 12;
 const CAMERA_MANUAL_HOLD = 0.9;
 const CAMERA_KEY_SPEED = 2.2;
-const CAMERA_MOUSE_SPEED = { yaw: 0.005, pitch: 0.004 };
+const CAMERA_DRAG_SPEED = { yaw: 0.005, pitch: 0.004 };
 const LOCK_CAMERA_PITCH = 0.38;
 const LOCK_CAMERA_RATE = 8;
+const LOCK_SHOULDER_OFFSET = 1.2;
+const LOCK_SHOULDER_HEIGHT = 0.55;
+const LOCK_CLOSE_YAW = THREE.MathUtils.degToRad(56);
+const LOCK_CLOSE_DISTANCE = { full: 1.7, start: 4.5 };
 const LOCK_FRAME_FILL = 0.88;
 const PLAYER_FRAME_HEIGHT = 1.7;
 const LOCK_RING_COLOR = 0xffbf47;
@@ -23,18 +27,22 @@ export function createCameraRig(game, player) {
   const playerCenter = new THREE.Vector3();
   const targetCenter = new THREE.Vector3();
   const focusGoal = new THREE.Vector3();
+  const orbitBack = new THREE.Vector3();
   const back = new THREE.Vector3();
   const right = new THREE.Vector3();
   const up = new THREE.Vector3();
+  const cameraOffset = new THREE.Vector3();
   const offset = new THREE.Vector3();
   let yaw = Math.atan2(-player.facing.x, -player.facing.z);
   let pitch = CAMERA_DEFAULT_PITCH;
   let freePitch = pitch;
   let distance = CAMERA_DISTANCE;
+  let shoulder = 0;
   let manualHold = 0;
   let moveYaw = yaw;
   let lastForward = 0;
   let lastSide = 0;
+  let lastStickMoving = false;
   let lockOrder = [];
 
   const ring = new THREE.Mesh(
@@ -51,6 +59,7 @@ export function createCameraRig(game, player) {
     lockOrder = [];
     lastForward = 0;
     lastSide = 0;
+    lastStickMoving = false;
     ring.visible = false;
   }
 
@@ -79,18 +88,24 @@ export function createCameraRig(game, player) {
     if (turn || input.mouse.right) manualHold = CAMERA_MANUAL_HOLD;
     else manualHold = Math.max(0, manualHold - dt);
     yaw -= turn * CAMERA_KEY_SPEED * dt;
-    if (input.mouse.right) {
-      yaw -= input.mouse.dx * CAMERA_MOUSE_SPEED.yaw;
-      freePitch = THREE.MathUtils.clamp(freePitch + input.mouse.dy * CAMERA_MOUSE_SPEED.pitch,
-        CAMERA_PITCH_LIMITS.min, CAMERA_PITCH_LIMITS.max);
-    }
+    if (input.mouse.right) drag(input.mouse.dx, input.mouse.dy);
   }
 
-  function getMoveYaw(forward, side) {
+  function drag(dx, dy) {
+    if (player.lockTarget) return;
+    manualHold = CAMERA_MANUAL_HOLD;
+    yaw -= dx * CAMERA_DRAG_SPEED.yaw;
+    freePitch = THREE.MathUtils.clamp(freePitch + dy * CAMERA_DRAG_SPEED.pitch,
+      CAMERA_PITCH_LIMITS.min, CAMERA_PITCH_LIMITS.max);
+  }
+
+  function getMoveYaw(forward, side, stickMoving) {
     // 以輸入開始時的鏡頭為準，避免按住側移或後退時被自動轉鏡頭帶著繞圈。
-    if (player.lockTarget || manualHold > 0 || forward !== lastForward || side !== lastSide) moveYaw = yaw;
+    const inputChanged = forward !== lastForward || side !== lastSide || stickMoving !== lastStickMoving;
+    if (player.lockTarget || manualHold > 0 || inputChanged) moveYaw = yaw;
     lastForward = forward;
     lastSide = side;
+    lastStickMoving = stickMoving;
     return moveYaw;
   }
 
@@ -104,7 +119,15 @@ export function createCameraRig(game, player) {
   function update(dt, moving) {
     const target = player.lockTarget;
     if (target || (moving && manualHold === 0)) {
-      const rearYaw = Math.atan2(-player.facing.x, -player.facing.z);
+      let rearYaw = Math.atan2(-player.facing.x, -player.facing.z);
+      if (target) {
+        offset.subVectors(player.position, target.position).setY(0);
+        const gap = offset.length();
+        if (gap > 0) rearYaw = Math.atan2(offset.x, offset.z);
+        // 貼身時逐漸繞到右側，讓兩個模型的輪廓拉開。
+        const close = 1 - THREE.MathUtils.smoothstep(gap, LOCK_CLOSE_DISTANCE.full, LOCK_CLOSE_DISTANCE.start);
+        rearYaw += LOCK_CLOSE_YAW * close;
+      }
       const delta = rearYaw - yaw;
       const rate = target ? LOCK_CAMERA_RATE : CAMERA_FOLLOW_RATE;
       yaw += THREE.MathUtils.damp(0, Math.atan2(Math.sin(delta), Math.cos(delta)), rate, dt);
@@ -124,27 +147,44 @@ export function createCameraRig(game, player) {
       ring.position.y += LOCK_RING_HEIGHT;
       ring.scale.setScalar(target.radius + LOCK_RING_PADDING);
     }
-    focus.lerp(focusGoal, 1 - Math.exp(-CAMERA_POSITION_RATE * dt));
+    const blend = 1 - Math.exp(-CAMERA_POSITION_RATE * dt);
+    focus.lerp(focusGoal, blend);
+    shoulder = THREE.MathUtils.lerp(shoulder, target ? 1 : 0, blend);
+    distance = THREE.MathUtils.damp(distance, CAMERA_DISTANCE, CAMERA_POSITION_RATE, dt);
 
+    const sinYaw = Math.sin(yaw);
+    const cosYaw = Math.cos(yaw);
     const flat = Math.cos(pitch);
-    back.set(Math.sin(yaw) * flat, Math.sin(pitch), Math.cos(yaw) * flat);
-    let requiredDistance = CAMERA_DISTANCE;
+    orbitBack.set(sinYaw * flat, Math.sin(pitch), cosYaw * flat);
+    cameraOffset.copy(orbitBack).multiplyScalar(distance);
+    cameraOffset.x += cosYaw * LOCK_SHOULDER_OFFSET * shoulder;
+    cameraOffset.y += LOCK_SHOULDER_HEIGHT * shoulder;
+    cameraOffset.z -= sinYaw * LOCK_SHOULDER_OFFSET * shoulder;
     if (target) {
-      right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-      up.crossVectors(back, right);
       const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * LOCK_FRAME_FILL / camera.zoom;
       const tanX = tanY * camera.aspect;
-      // 依長寬比與鏡頭目前的方向計算兩個包圍球需要的取景距離。
-      requiredDistance = Math.max(requiredDistance,
-        distanceToFrame(playerCenter, Math.hypot(player.radius, PLAYER_FRAME_HEIGHT / 2), tanX, tanY),
-        distanceToFrame(targetCenter, Math.hypot(target.radius, target.height / 2), tanX, tanY));
+      const playerBounds = Math.hypot(player.radius, PLAYER_FRAME_HEIGHT / 2);
+      const targetBounds = Math.hypot(target.radius, target.height / 2);
+      // 越肩後鏡頭仍朝向兩者之間。拉遠會稍微改變視線角度，所以用新的鏡頭方向重新取景。
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const lookDistance = cameraOffset.length();
+        back.copy(cameraOffset).divideScalar(lookDistance);
+        right.set(back.z, 0, -back.x).normalize();
+        up.crossVectors(back, right);
+        const required = Math.max(
+          distanceToFrame(playerCenter, playerBounds, tanX, tanY),
+          distanceToFrame(targetCenter, targetBounds, tanX, tanY));
+        if (required <= lookDistance) break;
+        const pullBack = required - lookDistance;
+        distance += pullBack;
+        cameraOffset.addScaledVector(orbitBack, pullBack);
+      }
     }
-    distance = Math.max(requiredDistance, THREE.MathUtils.damp(distance, CAMERA_DISTANCE, CAMERA_POSITION_RATE, dt));
-    camera.position.copy(focus).addScaledVector(back, distance);
+    camera.position.copy(focus).add(cameraOffset);
     camera.lookAt(focus);
     camera.updateMatrixWorld();
   }
 
   update(0, false);
-  return { getMoveYaw, updateControls, update };
+  return { drag, getMoveYaw, updateControls, update };
 }
