@@ -571,6 +571,15 @@ function createEnvironment(scene, root, summit, seaY) {
           float twinkle = 0.55 + 0.45 * sin(time * 2.0 + starHash * 60.0);
           float stars = step(0.9962, starHash) * twinkle * smoothstep(0.08, 0.4, dir.y) * dusk * (1.0 - storm);
           sky += vec3(0.85, 0.8, 1.0) * stars;
+          // 山頂的月亮：一個亮盤加一圈柔光
+          vec3 moonDir = normalize(vec3(-0.62, 0.52, -0.45));
+          float md = max(dot(dir, moonDir), 0.0);
+          sky += vec3(0.92, 0.9, 1.0) * (smoothstep(0.9985, 0.9993, md) * 0.95 + pow(md, 90.0) * 0.22) * dusk * (1.0 - storm * 0.8);
+          // 極光：高空一條緩緩扭動的青綠色光帶
+          float bandY = dir.y - 0.5 - 0.07 * sin(dir.x * 5.5 + time * 0.25) - 0.04 * sin(dir.z * 9.0 - time * 0.4);
+          float aurora = exp(-bandY * bandY * 70.0) * (0.55 + 0.45 * sin(dir.x * 16.0 + dir.z * 8.0 + time * 0.6))
+            * dusk * (1.0 - storm) * smoothstep(0.25, 0.5, dir.y);
+          sky += mix(vec3(0.1, 0.95, 0.65), vec3(0.6, 0.3, 1.0), smoothstep(0.4, 0.62, dir.y)) * aurora * 0.3;
           gl_FragColor = vec4(sky, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -602,7 +611,11 @@ function createEnvironment(scene, root, summit, seaY) {
         float crest = smoothstep(.84, 1., wave) * smoothstep(.48, .94, wave2);
         float island = 1. - smoothstep(15., 30., length(p * vec2(1.0, .73)));
         vec3 base = mix(vec3(.012, .10, .31), vec3(.015, .34, .52), island);
-        gl_FragColor = vec4(base + vec3(.08, .2, .25) * (wave * .07 + crest * .3), 1.);
+        // 水面的碎光：隨機的小格子一閃一閃
+        vec2 cell = floor(p * 3.4);
+        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        float glint = step(0.955, h) * (.5 + .5 * sin(time * 3.0 + h * 40.0));
+        gl_FragColor = vec4(base + vec3(.08, .2, .25) * (wave * .07 + crest * .3) + vec3(.55, .7, .8) * glint * .35, 1.);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,

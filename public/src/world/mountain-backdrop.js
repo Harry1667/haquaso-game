@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FLAME_GLOW, makeRng } from './mountain-ruins.js';
+import { createSway } from './mountain-decor.js';
 
 // ───────────── 遠景：海上的島、山、帆船、浮空島、雲、海鳥 ─────────────
 // 島、山、船全部走批次畫法（跟著霧一起淡出）；遠方的山脈環是一個物件，永遠在地平線上；
@@ -105,6 +106,53 @@ export function createBackdrop(ctx) {
   const lagoon = (x, z, R) => {
     add(CYL, 0x3fb8c8, [x, seaY + 0.02, z], [R * 1.8, 0.03, R * 1.8]);
     add(CYL, 0xe4f8ff, [x, seaY + 0.05, z], [R * 1.55, 0.04, R * 1.55]);
+    add(CYL, 0xe8d9a0, [x, seaY + 0.12, z], [R * 1.25, 0.35, R * 1.25]);
+    // 水裡冒出來的幾塊小礁石
+    for (let k = 0; k < 3; k += 1) {
+      const a = random() * 6.28;
+      const s = 0.5 + random() * 0.9;
+      add(STONE, pickOne(ROCK), [x + Math.cos(a) * R * 1.45, seaY + s * 0.25, z + Math.sin(a) * R * 1.45], [s, s * 0.7, s], [random() * 3, random() * 6, 0]);
+    }
+  };
+  const sailMaterial = createSway(BOX, { amp: 0.14, speed: 1.4 });
+  const flagMaterial = createSway(BOX, { amp: 0.2, speed: 3.2 });
+  // 碼頭：木板一路伸進水裡，兩側有樁，盡頭繫著一艘小艇
+  const pier = (x, z, R, yaw) => {
+    const at = local(x, z, yaw);
+    const len = R * 1.7;
+    for (let k = 0; k < 9; k += 1) {
+      const [px, pz] = at(0, R * 0.6 + k * (len / 9));
+      add(BOX, pickOne([0x8a6a4a, 0x75583c, 0x9a7a56]), [px, seaY + 0.7, pz], [1.5, 0.12, len / 9 * 0.9], [0, yaw, 0]);
+    }
+    for (let k = 0; k < 4; k += 1) {
+      for (const side of [-1, 1]) {
+        const [px, pz] = at(side * 0.8, R * 0.6 + k * (len / 3.2));
+        add(TRUNK, 0x4a3a2e, [px, seaY + 0.5, pz], [0.14, 1.6, 0.14]);
+      }
+    }
+    const [bx, bz] = at(1.9, R * 0.6 + len);
+    add(BOX, 0x8a5a3a, [bx, seaY + 0.25, bz], [1.0, 0.45, 2.6], [0, yaw + 0.15, 0]);
+    add(BOX, 0xe8dcc0, [bx, seaY + 0.5, bz], [0.8, 0.08, 2.2], [0, yaw + 0.15, 0]);
+    add(BOX, 0xffc060, [at(0, R * 0.6 + len)[0], seaY + 1.4, at(0, R * 0.6 + len)[1]], [0.2, 0.3, 0.2], [0, 0, 0], FLAME_GLOW);
+  };
+  // 煙囪的煙：往上越來越淡的幾團
+  const smoke = (x, y, z) => {
+    for (let k = 0; k < 4; k += 1) {
+      add(STONE, mix(0xf0f0f4, 0x9aa0b0, k / 5), [x + k * 0.5 + (random() - 0.5) * 0.3, y + k * 1.2, z + (random() - 0.5) * 0.3], [0.5 + k * 0.28, 0.4 + k * 0.2, 0.5 + k * 0.28]);
+    }
+  };
+  const flowers = (x, y, z, R, count) => {
+    for (let k = 0; k < count; k += 1) {
+      const a = random() * 6.28;
+      const d = random() * R * 0.6;
+      add(STONE, pickOne([0xffd23c, 0xff8ab0, 0xffffff, 0xb48cff]), [x + Math.cos(a) * d, y + R * 0.2, z + Math.sin(a) * d], [0.28, 0.18, 0.28]);
+    }
+  };
+  const PINE = (x, y, z, s) => {
+    add(TRUNK, 0x5a4636, [x, y + s * 0.4, z], [s * 0.18, s * 0.8, s * 0.18]);
+    const green = pickOne([0x2f6a3a, 0x3a7a3e, 0x2a5a36]);
+    add(SPIRE, green, [x, y + s * 1.2, z], [s * 0.9, s * 1.5, s * 0.9]);
+    add(SPIRE, mix(green, 0xffffff, 0.12), [x, y + s * 1.9, z], [s * 0.65, s * 1.2, s * 0.65]);
   };
   const rocks = (x, z, R, count = 4) => {
     for (let k = 0; k < count; k += 1) {
@@ -139,6 +187,15 @@ export function createBackdrop(ctx) {
     const [hx, hz] = [x + R * 0.1, z - R * 0.15];
     add(BOX, 0xe8dcc0, [hx, top + R * 0.28, hz], [2.4, 1.8, 2.0], [0, random() * 3, 0]);
     add(SPIRE, 0xb0503a, [hx, top + R * 0.28 + 1.7, hz], [2.0, 1.5, 1.8], [0, 0.78, 0]);
+    add(BOX, 0x6a4a3a, [hx + 0.7, top + R * 0.28 + 2.4, hz - 0.3], [0.45, 1.0, 0.45]);
+    smoke(hx + 0.7, top + R * 0.28 + 3.1, hz - 0.3);
+    add(BOX, 0xffc060, [hx, top + R * 0.28 + 0.2, hz + 1.02], [0.5, 0.5, 0.06], [0, 0, 0], FLAME_GLOW);
+    flowers(x, top + R * 0.1, z, R, 9);
+    for (let k = 0; k < 3; k += 1) {
+      const a = random() * 6.28;
+      PINE(x + Math.cos(a) * R * 0.45, top + R * 0.1, z + Math.sin(a) * R * 0.45, 1.6 + random());
+    }
+    pier(x, z, R, random() * 6.28);
   };
   const LIGHTHOUSE = (x, z, R) => {
     rocks(x, z, R);
@@ -154,6 +211,8 @@ export function createBackdrop(ctx) {
       const a = k * 2.1 + random();
       tree(x + Math.cos(a) * R * 0.5, top + R * 0.1, z + Math.sin(a) * R * 0.5, 1.2 + random());
     }
+    flowers(x, top + R * 0.1, z, R, 6);
+    pier(x, z, R, random() * 6.28);
   };
   const RUINED = (x, z, R) => {
     rocks(x, z, R);
@@ -227,11 +286,38 @@ export function createBackdrop(ctx) {
     add(SPIRE, 0xf2f6ff, [x, seaY + h * 0.82, z], [r * 0.4, h * 0.36, r * 0.4], [0, 0, 0]);
     add(STONE, 0x4f8a30, [x, seaY + 2, z], [r * 1.05, 5, r * 1.05], [0, 0, 0]);
     add(STONE, 0x3f7a2a, [x + r * 0.4, seaY + 4, z - r * 0.2], [r * 0.7, 6, r * 0.7], [0, 1, 0]);
+    // 山腳的松林
+    for (let k = 0; k < 22; k += 1) {
+      const a = random() * 6.28;
+      const d = r * (0.55 + random() * 0.35);
+      PINE(x + Math.cos(a) * d, seaY + 3.6 - d * 0.04, z + Math.sin(a) * d, 2.4 + random() * 1.6);
+    }
+    // 山腰的雲帶和山肩的小雪峰
+    for (let k = 0; k < 4; k += 1) {
+      const a = random() * 6.28;
+      add(STONE, 0xf4f8ff, [x + Math.cos(a) * r * 0.5, seaY + h * (0.42 + random() * 0.12), z + Math.sin(a) * r * 0.5],
+        [r * 0.7, 2.2, r * 0.45], [0, a, 0]);
+    }
+    add(SPIRE, 0xf2f6ff, [x + r * 0.55, seaY + h * 0.52, z + r * 0.25], [r * 0.2, h * 0.2, r * 0.2]);
+    // 山壁上的一道瀑布
+    const wa = random() * 6.28;
+    add(BOX, 0xd8f4ff, [x + Math.cos(wa) * r * 0.38, seaY + h * 0.3, z + Math.sin(wa) * r * 0.38], [1.4, h * 0.45, 0.6], [0.35, wa, 0]);
   }
 
   // ── 浮空島：底下是倒過來的岩錐，頂上有草、樹或遺跡，邊緣有瀑布 ──
-  for (const [x, y, z, R] of [[-95, 24, -30, 9], [105, 34, -70, 11], [-110, 40, -125, 10], [88, 22, 10, 7], [-70, 52, -170, 12], [130, 48, -150, 9]]) {
+  const sky = [[-95, 24, -30, 9], [105, 34, -70, 11], [-110, 40, -125, 10], [88, 22, 10, 7], [-70, 52, -170, 12], [130, 48, -150, 9]];
+  for (const [x, y, z, R] of sky) {
     reserve(x, z, R * 1.6);
+    // 垂下來的藤蔓和島底的發光水晶
+    for (let k = 0; k < 7; k += 1) {
+      const a = random() * 6.28;
+      const len = 3 + random() * 6;
+      add(BOX, pickOne(GRASS), [x + Math.cos(a) * R * 0.8, y - len / 2, z + Math.sin(a) * R * 0.8], [0.14, len, 0.14], [0, a, (random() - 0.5) * 0.1]);
+    }
+    for (let k = 0; k < 3; k += 1) {
+      const a = random() * 6.28;
+      add(SPIRE, pickOne([0x7ff0ff, 0xc59bff]), [x + Math.cos(a) * R * 0.4, y - R * 1.3 - 1, z + Math.sin(a) * R * 0.4], [0.5, 2 + random() * 1.5, 0.5], [Math.PI, a, 0], FLAME_GLOW);
+    }
     add(SPIRE, 0x5a5262, [x, y - R * 0.9, z], [R * 0.95, R * 1.8, R * 0.95], [Math.PI, random() * 3, 0]);
     add(SPIRE, 0x6a6070, [x + R * 0.35, y - R * 0.6, z + R * 0.2], [R * 0.5, R * 1.2, R * 0.5], [Math.PI, random() * 3, 0]);
     add(CYL, 0x6a6070, [x, y - 0.3, z], [R, 0.8, R]);
@@ -277,25 +363,107 @@ export function createBackdrop(ctx) {
     const masts = big ? [[0, 1.2], [0, -1.2]] : [[0, 0.3]];
     for (const [mx, mz] of masts) {
       add(TRUNK, 0x5a4636, place3(mx, 3.4, mz), [0.12 * scale, 5.4 * scale, 0.12 * scale], [0, yaw, 0]);
-      add(BOX, pickOne([0xf4ecd8, 0xe8dcc0, 0xf2e0c8]), place3(mx, 3.8, mz - 0.2), [0.06, 3.6 * scale, 2.4 * scale], [0, yaw, 0.04]);
-      add(BOX, 0xc0504a, place3(mx, 6.3, mz + 0.35), [0.04, 0.4 * scale, 0.9 * scale], [0, yaw, 0]);
+      add(BOX, pickOne([0xf4ecd8, 0xe8dcc0, 0xf2e0c8]), place3(mx, 3.8, mz - 0.2), [0.06, 3.6 * scale, 2.4 * scale], [0, yaw, 0.04], sailMaterial);
+      add(BOX, 0xc0504a, place3(mx, 6.3, mz + 0.35), [0.04, 0.4 * scale, 0.9 * scale], [0, yaw, 0], flagMaterial);
     }
     add(BOX, 0xffc060, place3(0.5, 1.5, -2.3), [0.3, 0.4, 0.3], [0, yaw, 0], FLAME_GLOW);
+  }
+
+  // ── 鯨魚：露出半個背和尾鰭，噴出水柱 ──
+  for (let i = 0; i < 2; i += 1) {
+    const spot = place(70, 180, 30);
+    if (!spot) continue;
+    reserve(spot[0], spot[1], 16);
+    const [x, z] = spot;
+    const yaw = random() * 6.28;
+    const at = local(x, z, yaw);
+    add(STONE, 0x3a4a64, [x, seaY + 0.2, z], [2.2, 1.3, 5.6], [0, yaw, 0]);
+    add(STONE, 0x8a9ab4, [x, seaY - 0.1, z], [1.9, 0.9, 5.0], [0, yaw, 0]);
+    const [tx, tz] = at(0, -5.4);
+    add(BOX, 0x3a4a64, [tx, seaY + 1.0, tz], [3.6, 0.2, 1.2], [0.5, yaw, 0]);
+    add(BOX, 0xe4f8ff, [x, seaY + 0.1, z], [3.0, 0.04, 8.0], [0, yaw, 0]);
+    const [sx, sz] = at(0, 2.2);
+    add(SPIRE, 0xe4f8ff, [sx, seaY + 2.4, sz], [0.35, 3.6, 0.35]);
+    add(STONE, 0xeaf9ff, [sx, seaY + 4.4, sz], [1.0, 0.5, 1.0]);
+  }
+
+  // ── 熱氣球飛船：氣球加船艙，吊在雲層下 ──
+  for (const [x, y, z] of [[-60, 36, -75], [75, 42, -120], [-90, 30, 25]]) {
+    reserve(x, z, 12);
+    const color = pickOne([0xc0504a, 0xd8963a, 0x4a78b0, 0x8a4a9a]);
+    add(STONE, color, [x, y + 5.5, z], [3.6, 4.4, 3.6]);
+    add(STONE, 0xf4ecd8, [x, y + 7.2, z], [2.4, 1.6, 2.4]);
+    add(STONE, mix(color, 0xffffff, 0.35), [x, y + 5.2, z], [3.7, 0.7, 3.7]);
+    for (const [ox, oz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
+      add(BOX, 0x4a3a2e, [x + ox * 0.9, y + 2.2, z + oz * 0.9], [0.06, 3.0, 0.06]);
+    }
+    add(BOX, 0x8a5a3a, [x, y + 0.5, z], [2.0, 1.0, 2.0]);
+    add(BOX, 0xffc060, [x, y + 1.2, z], [0.3, 0.3, 0.3], [0, 0, 0], FLAME_GLOW);
+  }
+
+  // ── 浮空島之間的繩橋：一格一格的木板，中間下垂 ──
+  for (const [a, b] of [[0, 3], [1, 5], [2, 4]]) {
+    const [x1, y1, z1, R1] = sky[a];
+    const [x2, y2, z2, R2] = sky[b];
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const length = Math.hypot(dx, dz);
+    if (length > 130) continue;
+    const yaw = Math.atan2(dx, dz);
+    const planks = Math.floor((length - R1 - R2) / 1.6);
+    for (let k = 0; k <= planks; k += 1) {
+      const f = k / planks;
+      const d = R1 * 0.9 + f * (length - R1 * 0.9 - R2 * 0.9);
+      const t = d / length;
+      const sag = Math.sin(f * Math.PI) * 4;
+      add(BOX, pickOne([0x8a6a4a, 0x75583c]), [x1 + dx * t, y1 + (y2 - y1) * f - sag + 0.3, z1 + dz * t], [1.8, 0.12, 1.1], [0, yaw, 0]);
+      if (k % 3 === 0) {
+        for (const side of [-1, 1]) {
+          add(BOX, 0xb09a72, [x1 + dx * t + Math.cos(yaw) * side * 0.95, y1 + (y2 - y1) * f - sag + 1.1, z1 + dz * t - Math.sin(yaw) * side * 0.95], [0.06, 1.6, 0.06]);
+        }
+      }
+    }
   }
 
   // 遠山環（一個物件）、雲（一個物件）、海鳥（一個物件）
   const ranges = createRanges(seaY, random);
   root.add(ranges);
+  // 地平線上的一圈薄霧：由下往上漸漸透明，讓遠山、海、天空之間有層次
+  const hazePositions = [];
+  const hazeColors = [];
+  for (let i = 0; i <= 120; i += 1) {
+    const a = (i / 120) * Math.PI * 2;
+    const x = Math.cos(a) * 235;
+    const z = Math.sin(a) * 235;
+    hazePositions.push(x, seaY, z, x, seaY + 26, z, x, seaY + 60, z);
+    hazeColors.push(FOG_DAY.r, FOG_DAY.g, FOG_DAY.b, 0.7, FOG_DAY.r, FOG_DAY.g, FOG_DAY.b, 0.32, FOG_DAY.r, FOG_DAY.g, FOG_DAY.b, 0);
+  }
+  const hazeIndex = [];
+  for (let i = 0; i < 120; i += 1) {
+    const k = i * 3;
+    hazeIndex.push(k, k + 1, k + 3, k + 1, k + 4, k + 3, k + 1, k + 2, k + 4, k + 2, k + 5, k + 4);
+  }
+  const hazeGeometry = new THREE.BufferGeometry();
+  hazeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(hazePositions, 3));
+  hazeGeometry.setAttribute('color', new THREE.Float32BufferAttribute(hazeColors, 4));
+  hazeGeometry.setIndex(hazeIndex);
+  const haze = new THREE.Mesh(hazeGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+  haze.frustumCulled = false;
+  haze.renderOrder = 2;
+  haze.name = '地平線薄霧';
+  root.add(haze);
 
   // ── 雲：二十四朵，每朵三團，緩緩往 +x 飄；避開山頂漩渦那一帶 ──
   const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const cloudSeeds = [];
-  while (cloudSeeds.length < 24) {
+  while (cloudSeeds.length < 32) {
     const a = random() * Math.PI * 2;
     const r = 110 + random() * 190;
     const z = -54 + Math.sin(a) * r;
     if (Math.abs(z + 112) < 70 && Math.abs(Math.cos(a) * r) < 130) continue;
-    cloudSeeds.push({ x0: Math.cos(a) * r, z, y: seaY + 46 + random() * 36, speed: 0.5 + random() * 0.8, size: 0.8 + random() * 0.9, tilt: random() * 3 });
+    const cirrus = cloudSeeds.length >= 24; // 後八朵是高處又長又薄的捲雲
+    cloudSeeds.push({ x0: Math.cos(a) * r, z, y: seaY + (cirrus ? 95 + random() * 30 : 46 + random() * 36), speed: (cirrus ? 1.6 : 0.5) + random() * 0.8,
+      size: cirrus ? 2.2 + random() : 0.8 + random() * 0.9, tilt: random() * 3, thin: cirrus ? 0.3 : 1 });
   }
   const clouds = new THREE.InstancedMesh(STONE, cloudMaterial, cloudSeeds.length * 3);
   clouds.frustumCulled = false;
@@ -326,13 +494,15 @@ export function createBackdrop(ctx) {
     ranges.position.set(position.x, 0, position.z);
     const shade = THREE.MathUtils.smoothstep(position.y, 1, 20);
     ranges.material.color.copy(white).lerp(night, shade);
+    haze.position.copy(ranges.position);
+    haze.material.color.copy(ranges.material.color);
     cloudMaterial.color.copy(white).lerp(new THREE.Color(0xc8b4e0), shade * 0.6);
     cloudSeeds.forEach((cloud, i) => {
       const x = ((cloud.x0 + elapsed * cloud.speed + 330) % 660) - 330;
       puffs.forEach(([ox, oy, oz, s], k) => {
         dummy.position.set(x + ox * 11 * cloud.size, cloud.y + oy * 6, cloud.z + oz * 8 * cloud.size);
         dummy.rotation.set(0, cloud.tilt, 0);
-        dummy.scale.set(12 * s * cloud.size, 3.6 * s * cloud.size, 7.5 * s * cloud.size);
+        dummy.scale.set(12 * s * cloud.size, 3.6 * s * cloud.size * cloud.thin, 7.5 * s * cloud.size * cloud.thin);
         dummy.updateMatrix();
         clouds.setMatrixAt(i * 3 + k, dummy.matrix);
       });
