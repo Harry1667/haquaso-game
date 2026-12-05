@@ -12,6 +12,7 @@ import { initUiAudio } from './ui-audio.js';
 
 const STORAGE_KEY = 'handy-arsenal-muted';
 const VOLUME_KEYS = { music: 'handy-arsenal-music-volume', effects: 'handy-arsenal-effects-volume' };
+const DEFAULT_VOLUME = { music: 60, effects: 100 }; // 玩家沒調過時的音量；配樂退到音效後面
 const MAX_VOICES = 24;
 const MASTER_LEVEL = 0.60;
 const MUSIC_RECORDING_TRIM = 0.55;
@@ -27,7 +28,7 @@ let button;
 let muteButton;
 let panel;
 let panelStatus;
-let musicVolume = 100;
+let musicVolume = 60;
 let effectsVolume = 100;
 let lastMusicLevel;
 let lastEffectsLevel;
@@ -85,7 +86,7 @@ function refreshButton() {
 function readVolume(kind) {
   try {
     const saved = localStorage.getItem(VOLUME_KEYS[kind]);
-    if (saved == null || String(saved).trim() === '') return 100;
+    if (saved == null || String(saved).trim() === '') return DEFAULT_VOLUME[kind];
     const value = Number(saved);
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
   } catch (error) {
@@ -394,7 +395,7 @@ function playMusicBuffer(buffer, { fadeIn = 0.25 } = {}) {
   const at = context.currentTime;
   source.buffer = buffer; source.loop = true;
   envelope.gain.setValueAtTime(0, at);
-  envelope.gain.linearRampToValueAtTime(MUSIC_RECORDING_TRIM, at + Math.max(0.01, Math.min(0.5, fadeIn)));
+  envelope.gain.linearRampToValueAtTime(MUSIC_RECORDING_TRIM, at + Math.max(0.01, Math.min(3, fadeIn)));
   source.connect(envelope); envelope.connect(musicBus);
   let cleaned = false, stopAt = Infinity;
   const voice = { source, envelope, music: true, category: 'music-track',
@@ -405,7 +406,7 @@ function playMusicBuffer(buffer, { fadeIn = 0.25 } = {}) {
     stop(seconds = 0) {
       if (cleaned) return;
       const now = context.currentTime;
-      const fade = Number.isFinite(seconds) ? Math.max(0, Math.min(0.5, seconds)) : 0;
+      const fade = Number.isFinite(seconds) ? Math.max(0, Math.min(3, seconds)) : 0;
       if (now + fade >= stopAt) return;
       stopAt = now + fade;
       if (fade === 0) { source.stop(now); voice.cleanup(); return; }
@@ -1073,7 +1074,7 @@ export async function init(g) {
   });
   musicDirector = createMusicDirector({ game, sound,
     stopMusic: () => stopVoices(true, false, undefined, 'music-track'),
-    playTrack: (mode) => musicTracks.play(mode),
+    playTrack: (mode) => musicTracks.play(mode === 'combat' ? 'explore' : mode), // 小怪戰不換曲
   });
   void musicTracks.preload();
   victoryPlayer = createVictoryPlayer({

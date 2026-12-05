@@ -17,6 +17,13 @@
 - **Esc 暫停已經做好**（`public/src/core/pause.js`），不要另外再做一套。`game.paused` 照舊讀寫即可：它現在是「別的模組設的值，或玩家按了暫停」。玩家暫停時 `game.userPaused` 是 true，並會發出 `game:paused`、`game:resumed` 事件。
 - 開工前先 `git fetch origin && git merge origin/main`，手上有還沒提交的處決分鏡改動就丟掉（`git checkout -- <檔案>`），其他改動先提交再合併。
 
+
+### 配樂（05:30 追加，隊長 Harry 決定）
+- 戰鬥曲不用了（太激昂、切換突兀）：`audio/music-manifest.js` 只留 explore 與 boss；遇到小怪照播探索曲（`audio/index.js` 的 playTrack 把 combat 對應到 explore）。不要把戰鬥曲加回去。
+- 探索曲改用 `assets/music-explore-slow.mp3`（原曲放慢成 0.85 倍、音高不變，ffmpeg atempo）。
+- 換曲淡入淡出 0.25 → 2 秒；配樂預設音量 100 → 60（玩家調過滑桿的照他存的值）。
+- 因此 `audio-check`、`music-check`、`music-loop-check`、`music-tracks-check`、`utility-world-check` 五支檢查會卡在舊數字（0.25 秒、0.45、三首曲目），是預期的；有空請把檢查裡的期望值改成新的，不要把程式改回去。
+
 ## 這個專案是什麼
 
 一款網頁上的第三人稱 3D 動作遊戲。玩家用鏡頭拍一樣現實物品，或在螢幕上畫一把武器，AI 把它鍛造成遊戲裡的武器。怪物各有弱點，玩家要造出對的武器才打得贏。
