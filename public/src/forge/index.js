@@ -127,6 +127,10 @@ function faceFlatToCamera() {
 }
 
 const LAUNCHER = /弓|弩|槍|砲|炮|銃|吹箭/;
+const BOW = /弓/; // 弓握在弓身正中間；弩、槍、砲握在尾端，發射時指向前方
+const GLIDER_SIZE = 1.5; // 不是長形的滑翔道具（降落傘、風箏）撐開的寬度
+// 拉弓動作拉滿時，「主角的正前方」在右手掛點座標裡的方向（demo-draw/hero-rig/rig.js 量出來的）
+const BOW_FORWARD = new THREE.Vector3(0.86, 0, 0.52);
 
 // ---------- 武器 ----------
 // 把鍛造結果（或測試資料）整理成遊戲裡的武器物件
@@ -140,6 +144,8 @@ export function makeWeapon(data) {
     attackStyle: data.attackStyle,
     // 射擊類分兩種：弓、弩、彈弓、槍是「拿在手上發射」（拉弓動作、射出箭矢）；其他是把武器本身丟出去
     attackAnim: data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`) ? 'attack_bow' : undefined,
+    // 拿法：bow＝握弓身中間、弓面對著前方；gun＝握尾端、發射時整把指向前方；其餘照一般握柄
+    hold: data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`) ? (BOW.test(data.kind || data.name || '') && !/弩/.test(data.kind || '') ? 'bow' : 'gun') : undefined,
     attack: data.attack,
     durability,
     maxDurability: durability,
@@ -217,7 +223,8 @@ function buildWeaponObject(weapon) {
     new THREE.PlaneGeometry(WEAPON_LENGTH, WEAPON_LENGTH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide }),
   );
-  flat.position.y = WEAPON_LENGTH * (0.5 - GRIP_RATIO); // 握柄在圖的下方，往上移讓握柄落在手的位置
+  // 握柄在圖的下方，往上移讓握柄落在手的位置；弓是握正中間
+  flat.position.y = weapon.hold === 'bow' ? 0 : WEAPON_LENGTH * (0.5 - GRIP_RATIO);
   flat.rotation.y = Math.PI / 2; // 側面朝前，揮起來才看得到整把
   group.add(flat);
   group.userData.flat = flat;
@@ -290,16 +297,40 @@ function normalizeModel(model, weapon) {
   if (!Number.isFinite(maxEdge) || maxEdge < 0.001) throw new Error('模型沒有可用的尺寸');
 
   // 手掌、背負與放置型道具以中心對準；握柄型模型則讓底端落在手掌心。
-  const centerOnHand = ['palm', 'back', 'place'].includes(mode);
+  const centerOnHand = ['palm', 'back', 'place'].includes(mode) || weapon.hold === 'bow';
   const gripY = centerOnHand ? center.y : box.min.y + size.y * GRIP_RATIO;
   oriented.position.set(-center.x, -gripY, -center.z);
   wrap.add(oriented);
-  wrap.scale.setScalar(isLong ? WEAPON_LENGTH / size.y : COMPACT_SIZE / maxEdge);
+  const compact = weapon.use === 'glide' && mode !== 'back' ? GLIDER_SIZE : COMPACT_SIZE;
+  wrap.scale.setScalar(isLong ? WEAPON_LENGTH / size.y : compact / maxEdge);
+  if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center);
 
   model.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
   });
   return wrap;
+}
+
+// 弓要讓「弓身和弦所在的那個面」對著前方，而且弓身（比較厚重的那一側）在前、弦在後。
+// 回傳要繞握柄軸轉幾度。
+function bowYaw(oriented, size, center) {
+  const alongX = size.x >= size.z; // 弓面比較寬的那個水平軸
+  // 頂點平均位置偏向哪一側，那一側就是弓身（弦很細，頂點少）
+  const sum = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  let count = 0;
+  oriented.traverse((o) => {
+    const pos = o.isMesh && o.geometry.attributes.position;
+    if (!pos) return;
+    const step = Math.max(1, Math.floor(pos.count / 2000));
+    for (let i = 0; i < pos.count; i += step) {
+      sum.add(point.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld));
+      count += 1;
+    }
+  });
+  const lean = count ? (alongX ? sum.x / count - center.x : sum.z / count - center.z) : 0;
+  const base = alongX ? Math.atan2(-BOW_FORWARD.z, BOW_FORWARD.x) : Math.atan2(BOW_FORWARD.x, BOW_FORWARD.z);
+  return base + (lean > 0 ? Math.PI : 0);
 }
 
 function createInventory() {

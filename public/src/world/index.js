@@ -594,7 +594,8 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       }
       actions.get('run').action.setEffectiveTimeScale(runSpeed / RUN_REFERENCE_SPEED);
       const overhead = game.inventory?.current?.use === 'glide' && game.inventory.current.mode !== 'back';
-      poseEquipment(actionWeight('roll'), overhead ? actionWeight('glide') : 0);
+      const aimForward = game.inventory?.current?.hold === 'gun' ? actionWeight('attack_bow') : 0;
+      poseEquipment(actionWeight('roll'), overhead ? actionWeight('glide') : 0, aimForward, overhead);
       if (flying) {
         exhaustCooldown -= dt;
         if (exhaustCooldown <= 0) {

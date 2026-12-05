@@ -93,7 +93,15 @@ function createEquipmentPose(model, grip, handSlot, upperBack, backSlot) {
   const backRotation = new THREE.Quaternion().setFromAxisAngle(up, Math.PI);
   const backOffset = new THREE.Vector3(0, 0, 0.15);
 
-  return (rollWeight, glideWeight) => {
+  const forward = new THREE.Vector3();
+  const aimRotation = new THREE.Quaternion();
+  const gripPosition = new THREE.Vector3();
+  const middle = new THREE.Vector3();
+  const leftHand = model.getObjectByName('handl');
+
+  // aimWeight：槍、砲這類武器在發射動作中要整把指向正前方
+  // overhead：手上是舉過頭的滑翔道具，沒在滑翔時縮小收在手邊，滑翔時才撐開
+  return (rollWeight, glideWeight, aimWeight = 0, overhead = false) => {
     model.getWorldQuaternion(modelRotation);
     // 掛點跟著胸骨移動，抵銷胸骨的轉動和縮放，讓裝備保持直立。
     upperBack.getWorldQuaternion(backSlot.quaternion).invert().multiply(modelRotation).multiply(backRotation);
@@ -101,14 +109,27 @@ function createEquipmentPose(model, grip, handSlot, upperBack, backSlot) {
     scale.set(1 / scale.x, 1 / scale.y, 1 / scale.z);
     backSlot.position.copy(backOffset).applyQuaternion(backSlot.quaternion).multiply(backSlot.scale);
     handSlot.quaternion.identity();
-    handSlot.scale.setScalar(THREE.MathUtils.lerp(1, 0.52, rollWeight) / MODEL_SCALE);
-    if (!rollWeight && !glideWeight) return;
+    handSlot.position.set(0, 0, 0);
+    handSlot.scale.setScalar(THREE.MathUtils.lerp(1, 0.52, rollWeight) * (overhead ? THREE.MathUtils.lerp(0.5, 1, glideWeight) : 1) / MODEL_SCALE);
+    if (!rollWeight && !glideWeight && !aimWeight) return;
     // 手臂由動畫控制。翻滾時武器朝外收短，滑翔時道具從掌心朝上。
     grip.getWorldQuaternion(gripInverse).invert();
     if (rollWeight) {
       target.setFromUnitVectors(up, outward).premultiply(modelRotation).premultiply(gripInverse);
       handSlot.quaternion.slerp(target, rollWeight);
     }
-    if (glideWeight) handSlot.quaternion.slerp(target.copy(gripInverse).multiply(modelRotation), glideWeight);
+    if (glideWeight) {
+      handSlot.quaternion.slerp(target.copy(gripInverse).multiply(modelRotation), glideWeight);
+      // 滑翔時雙手高舉：把道具從右手移到兩手正中間，看起來是兩隻手一起抓
+      if (leftHand) {
+        grip.getWorldPosition(gripPosition);
+        leftHand.getWorldPosition(middle).lerp(gripPosition, 0.5);
+        handSlot.position.copy(grip.worldToLocal(middle)).multiplyScalar(glideWeight);
+      }
+    }
+    if (aimWeight) {
+      forward.set(0, 0, 1).applyQuaternion(modelRotation).applyQuaternion(gripInverse);
+      handSlot.quaternion.slerp(aimRotation.setFromUnitVectors(up, forward), aimWeight);
+    }
   };
 }
