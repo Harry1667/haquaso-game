@@ -135,7 +135,28 @@ function toast(text) {
   setTimeout(() => item.remove(), TOAST_MS);
 }
 
+// 空手提示：每次變成空手時閃 3 秒就自己消失，不要一直擋在畫面中間。
+// 開場畫面還在、或鍛造面板開著的時候不算時間也不顯示。
+const START_HINT_MS = 3000;
+let hintLeft = START_HINT_MS;
+let hintTick = 0;
+let wasEmpty = false;
+function updateStartHint() {
+  if (!startHint || !game.inventory) return;
+  const nowMs = performance.now();
+  const passed = hintTick ? nowMs - hintTick : 0;
+  hintTick = nowMs;
+  const empty = game.inventory.weapons.length === 0;
+  if (empty && !wasEmpty) hintLeft = START_HINT_MS; // 剛變成空手（開場，或武器全壞了）：重新閃一次
+  wasEmpty = empty;
+  const busy = (panel && panel.isOpen) || document.getElementById('hud-intro')?.childElementCount > 0;
+  const show = empty && !busy && hintLeft > 0;
+  if (show) hintLeft -= Math.min(passed, 100);
+  startHint.hidden = !show;
+}
+
 export function update() {
+  updateStartHint();
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
   if (input.pressed('KeyF')) toggleForge();
@@ -568,5 +589,5 @@ function renderBar() {
   btn.innerHTML = '🔨<span>鍛造</span>';
   bar.appendChild(btn);
   // 身上沒有武器、鍛造台也沒開的時候，提醒玩家去鍛造
-  if (startHint) startHint.hidden = inv.weapons.length > 0 || (panel && panel.isOpen);
+  updateStartHint();
 }
