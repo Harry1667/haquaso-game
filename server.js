@@ -331,6 +331,45 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
   };
 }
 
+// 看畫好的武器圖，回答「怎麼拿」：前端用它決定模型的上下、握在哪、弓的弦朝哪。
+// 用幾何去猜常常猜反（弓身和弦的重量差很小），所以交給看得懂圖的 AI。
+const HOLD_PROMPT = `你會看到一張遊戲裝備的圖（單一物品、背景透明或純色）。請判斷角色要怎麼拿它，只回 JSON：
+{"tip":"up|down|left|right","grip":0到1的小數,"string":"left|right|none"}
+- tip：這件裝備「打人或發射的那一端」在圖上朝哪個方向。劍是劍尖、錘是錘頭、槍是槍口、法杖是有寶石的那端、弓是弓身上端（弓直立時填 up）、雨傘或降落傘是撐開的傘面那端。
+- grip：手握的位置，從「尾端」（tip 的反方向那一端）算起，佔整件裝備長度的比例。握柄在最尾端大約 0.1，長槍握中後段大約 0.35，弓握在弓身正中間是 0.5。
+- string：只有弓和弩要填，弦在圖上靠左還是靠右（弓身是粗的彎的那一條，弦是細的直的那一條）；其他裝備填 none。`;
+async function describeHold(apiKey, imageDataUrl, kind) {
+  const started = Date.now();
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: VISION_MODEL,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: HOLD_PROMPT },
+        { role: 'user', content: [{ type: 'text', text: `這件裝備的種類是「${kind || '不明'}」。` }, { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } }] },
+      ],
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(`OpenAI 判斷握法錯誤 ${res.status}：${body?.error?.message || '未知錯誤'}`);
+  let d;
+  try {
+    d = JSON.parse(body.choices?.[0]?.message?.content || '');
+  } catch {
+    throw new Error('判斷握法的回傳不是 JSON');
+  }
+  const grip = Number(d.grip);
+  return {
+    tip: ['up', 'down', 'left', 'right'].includes(d.tip) ? d.tip : 'up',
+    grip: Number.isFinite(grip) ? Math.min(0.6, Math.max(0.04, grip)) : 0.12,
+    string: ['left', 'right'].includes(d.string) ? d.string : 'none',
+    ms: Date.now() - started,
+  };
+}
+
 function safetyError(res, body, label) {
   const err = new Error(`OpenAI ${label}錯誤 ${res.status}：${body?.error?.message || '未知錯誤'}`);
   err.rejectedBySafety = /safety/i.test(body?.error?.message || '');
@@ -781,6 +820,33 @@ async function main() {
         }
         console.log(`[${now()}] 畫圖 ${(r.ms / 1000).toFixed(1)} 秒｜${info.source}｜${info.item} → ${info.weapon_kind}｜${info.style || 'cel'}${r.fallback ? '｜重畫被安全系統擋下，改用文字描述畫' : ''}`);
         sendJson(res, 200, r);
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/hold') {
+        const d = JSON.parse(await readBody(req, 6 * 1024 * 1024));
+        const key = readTicket(d.ticket);
+        if (key && cacheIndex[key]?.hold) {
+          sendJson(res, 200, cacheIndex[key].hold);
+          return;
+        }
+        // 有快取憑證時看伺服器自己存的那張武器圖
+        const source = (key && (await readCached(key, 'png', 'image/png'))) || d.image;
+        if (typeof source !== 'string' || !/^data:image\/(?:png|jpe?g|webp);base64,/i.test(source)) {
+          sendJson(res, 400, { error: '請傳入 PNG、JPEG 或 WebP 的武器圖' });
+          return;
+        }
+        const blocked = checkLimit('draw', req);
+        if (blocked) {
+          sendJson(res, 429, { error: blocked });
+          return;
+        }
+        const hold = await describeHold(apiKey, source, String(cacheIndex[key]?.kind || d.kind || '').slice(0, 30));
+        if (key && cacheIndex[key]) {
+          cacheIndex[key].hold = hold;
+          await saveCacheIndex();
+        }
+        console.log(`[${now()}] 握法 ${(hold.ms / 1000).toFixed(1)} 秒｜${cacheIndex[key]?.item || d.kind || '手繪'}｜尖端 ${hold.tip}｜握在 ${hold.grip}｜弦 ${hold.string}`);
+        sendJson(res, 200, hold);
         return;
       }
       if (req.method === 'GET' && (await serveStatic(req, res))) return;

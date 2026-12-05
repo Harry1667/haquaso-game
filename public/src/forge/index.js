@@ -3,7 +3,7 @@
 // 對外的介面（game.inventory、武器物件、事件）定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
+import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL, EFFECT_ICON, EFFECT_LABEL, EFFECT_DURABILITY, EFFECT_TIP, healAmount } from '../core/rules.js';
 import { createForgePanel } from './panel.js';
 
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
@@ -17,6 +17,18 @@ const DEV_WEAPONS = [
   { name: '登天竹梯', kind: '梯子', element: '草', attackStyle: 'smash', attack: 1, skillName: '步步高升', use: 'bounce', mode: 'climb', item: '尺', durability: 12 },
   { name: '衝天小火箭', kind: '火箭', element: '火', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', mode: 'back', item: '寶特瓶', durability: 12 },
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
+];
+
+// 第二組測試道具（網址帶 ?dev=2）：七種特殊效果各一個，加一把錘子過第一關
+const DEV_SPECIALS = [
+  DEV_WEAPONS[0],
+  { name: '轟隆隆爆裂彈', kind: '爆裂彈', element: '火', attackStyle: 'shoot', attack: 6, skillName: '一次炸一片', effect: 'explode', mode: 'palm', item: '鬧鐘' },
+  { name: '辣到噴火瓶', kind: '燃燒瓶', element: '火', attackStyle: 'shoot', attack: 4, skillName: '地板好燙', effect: 'burn', mode: 'palm', item: '辣椒醬' },
+  { name: '口袋小黑洞', kind: '迷你黑洞', element: '暗', attackStyle: 'magic', attack: 4, skillName: '通通過來', effect: 'pull', mode: 'palm', item: '吸塵器' },
+  { name: '真的只是垃圾', kind: '紙團', element: '無', attackStyle: 'shoot', attack: 0, skillName: '隨手一丟', effect: 'dud', mode: 'palm', item: '揉掉的發票' },
+  { name: '滑溜溜香蕉皮', kind: '香蕉皮陷阱', element: '草', attackStyle: 'shoot', attack: 3, skillName: '腳底抹油', effect: 'trap', mode: 'palm', item: '香蕉皮' },
+  { name: '元氣雞腿便當', kind: '補血便當', element: '愛', attackStyle: 'magic', attack: 6, skillName: '吃飽再打', effect: 'heal', mode: 'palm', item: '便當' },
+  { name: '鍋蓋守護盾', kind: '圓盾', element: '鋼', attackStyle: 'smash', attack: 3, skillName: '鏘的一聲', effect: 'guard', mode: 'palm', item: '鍋蓋' },
 ];
 
 // 身上沒有武器時用拳頭：打不壞，但很弱
@@ -59,7 +71,14 @@ export async function init(g) {
   const devMode = query.has('dev') || !status.forge;
   buildHud(status, devMode);
   // 耐久只在「打中怪」時扣，揮空不扣。一次揮擊掃到好幾隻、或一發打中好幾隻，都只算一下。
-  game.events.on('player:attack', ({ weapon }) => { weapon.swing = (weapon.swing || 0) + 1; });
+  // 例外：消耗品（爆裂彈、燃燒瓶、黑洞、垃圾、陷阱、補給品）用一次就少一個，不管有沒有打中。
+  game.events.on('player:attack', ({ weapon }) => {
+    weapon.swing = (weapon.swing || 0) + 1;
+    if (CONSUMED_ON_USE.includes(weapon.effect)) {
+      weapon.usedSwing = weapon.swing;
+      game.inventory.use(weapon);
+    }
+  });
   game.events.on('monster:hit', ({ weapon }) => {
     if (!weapon || weapon.usedSwing === weapon.swing) return;
     weapon.usedSwing = weapon.swing;
@@ -70,12 +89,17 @@ export async function init(g) {
   game.events.on('game:won', () => { bar.style.display = 'none'; });
   // 用了一次滑翔或彈跳道具：扣耐久
   game.events.on('item:used', ({ weapon }) => game.inventory.use(weapon));
+  // 盾牌擋下一次攻擊：也扣一點耐久（乙發出）
+  game.events.on('player:blocked', ({ weapon }) => game.inventory.use(weapon));
+  if (query.get('dev') === '2') devSet = DEV_SPECIALS;
   if (devMode) giveDevWeapons();
   refresh();
 }
 
+const CONSUMED_ON_USE = ['explode', 'burn', 'pull', 'dud', 'trap', 'heal'];
+let devSet = DEV_WEAPONS;
 function giveDevWeapons() {
-  for (const data of DEV_WEAPONS) {
+  for (const data of devSet) {
     if (game.inventory.weapons.length >= MAX_WEAPONS) break;
     if (game.inventory.weapons.some((w) => w.name === data.name)) continue;
     game.inventory.add(makeWeapon(data));
@@ -87,7 +111,7 @@ function addForgedWeapon(info, imageUrl) {
   const inv = game.inventory;
   const weapon = makeWeapon({
     name: info.weapon_name, kind: info.weapon_kind, element: info.element, attackStyle: info.attack_style,
-    attack: info.attack, skillName: info.skill_name, imageUrl, use: info.use, mode: info.mode, item: info.item,
+    attack: info.attack, skillName: info.skill_name, imageUrl, use: info.use, mode: info.mode, item: info.item, effect: info.effect,
   });
   weapon.skillDesc = info.skill_desc;
   if (inv.weapons.length >= MAX_WEAPONS) {
@@ -97,7 +121,8 @@ function addForgedWeapon(info, imageUrl) {
   }
   inv.add(weapon);
   inv.select(inv.weapons.indexOf(weapon));
-  if (weapon.use === 'glide') toast('🪂 滑翔道具：拿在手上，跳起來後按住空白鍵就能飄');
+  if (weapon.effect) toast(weapon.effect === 'heal' ? `${EFFECT_TIP.heal}（一次 +${healAmount(weapon)}，可以吃 ${weapon.durability} 次）` : EFFECT_TIP[weapon.effect]);
+  else if (weapon.use === 'glide') toast('🪂 滑翔道具：拿在手上，跳起來後按住空白鍵就能飄');
   else if (weapon.use === 'bounce') toast({ place: '🛝 放置道具：按攻擊鍵放在地上，踩上去會彈起來', climb: '🪜 攀爬道具：面對岩壁按攻擊鍵架上去，往前走就能爬', back: '🚀 飛行道具：拿著它按住空白鍵往上飛' }[weapon.mode] || '🌀 彈跳道具：拿在手上跳，會跳得特別高');
   return weapon;
 }
@@ -141,7 +166,10 @@ const BOW_FORWARD = new THREE.Vector3(0.86, 0, 0.52);
 // ---------- 武器 ----------
 // 把鍛造結果（或測試資料）整理成遊戲裡的武器物件
 export function makeWeapon(data) {
-  const durability = data.durability ?? DEFAULT_DURABILITY;
+  // 特殊效果（爆裂彈、補給品、盾牌…）：只會出現在武器上，行為由乙負責
+  const effect = (data.use || 'weapon') === 'weapon' && EFFECT_LABEL[data.effect] ? data.effect : '';
+  const launcher = !effect && data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`);
+  const durability = data.durability ?? (effect ? EFFECT_DURABILITY[effect] : DEFAULT_DURABILITY);
   const weapon = {
     id: `w${nextId}`,
     name: data.name,
@@ -149,18 +177,19 @@ export function makeWeapon(data) {
     element: data.element,
     attackStyle: data.attackStyle,
     // 射擊類分兩種：弓、弩、彈弓、槍是「拿在手上發射」（拉弓動作、射出箭矢）；其他是把武器本身丟出去
-    attackAnim: data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`) ? 'attack_bow' : undefined,
+    attackAnim: launcher ? 'attack_bow' : undefined,
     // 拿法：bow＝握弓身中間、弓面對著前方；gun＝握尾端、發射時整把指向前方；其餘照一般握柄
-    hold: data.attackStyle === 'shoot' && LAUNCHER.test(`${data.kind || ''}${data.name || ''}`) ? (BOW.test(data.kind || data.name || '') && !/弩/.test(data.kind || '') ? 'bow' : 'gun') : undefined,
+    hold: launcher ? (BOW.test(data.kind || data.name || '') && !/弩/.test(data.kind || '') ? 'bow' : 'gun') : undefined,
     attack: data.attack,
     durability,
     maxDurability: durability,
     skillName: data.skillName || '',
     use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 上升道具
+    effect, // '' 一般武器｜explode｜burn｜pull｜dud｜trap｜heal｜guard，見 core/rules.js
     // 怎麼拿、怎麼用：grip 握柄｜palm 手掌｜overhead 舉在頭上｜back 背在背上｜place 放在地上｜climb 靠牆攀爬
-    mode: data.mode || (data.use === 'glide' ? 'overhead' : 'grip'),
+    mode: data.mode || (data.use === 'glide' ? 'overhead' : effect ? 'palm' : 'grip'),
     item: data.item || '', // 原本是什麼東西
-    imageUrl: data.imageUrl || symbolImage((data.use === 'bounce' && MODE_ICON[data.mode]) || USE_ICON[data.use] || STYLE_ICON[data.attackStyle]),
+    imageUrl: data.imageUrl || symbolImage(EFFECT_ICON[effect] || (data.use === 'bounce' && MODE_ICON[data.mode]) || USE_ICON[data.use] || STYLE_ICON[data.attackStyle]),
     modelUrl: data.modelUrl || '',
     is3D: false, // 立體模型載入完成後變成 true
     modelPending: false, // 立體模型正在後端製作中
@@ -229,9 +258,8 @@ function buildWeaponObject(weapon) {
     new THREE.PlaneGeometry(WEAPON_LENGTH, WEAPON_LENGTH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide }),
   );
-  // 握柄在圖的下方，往上移讓握柄落在手的位置；弓是握正中間
-  flat.position.y = weapon.hold === 'bow' ? 0 : WEAPON_LENGTH * (0.5 - GRIP_RATIO);
   flat.rotation.y = Math.PI / 2; // 側面朝前，揮起來才看得到整把
+  layoutFlat(weapon, flat);
   group.add(flat);
   group.userData.flat = flat;
   if (weapon.modelUrl) setWeaponModel(weapon, weapon.modelUrl, group);
@@ -245,7 +273,11 @@ export async function setWeaponModel(weapon, url, group = weapon.object3D) {
     const gltf = await gltfLoader.loadAsync(url);
     const model = normalizeModel(gltf.scene, weapon);
     if (group.userData.flat) group.remove(group.userData.flat);
+    group.userData.flat = null;
+    if (group.userData.wrap) group.remove(group.userData.wrap);
     group.add(model);
+    group.userData.wrap = model;
+    group.userData.raw = gltf.scene;
     weapon.modelUrl = url;
     weapon.is3D = true;
     game.events.emit('weapon:upgraded', { weapon });
@@ -253,6 +285,33 @@ export async function setWeaponModel(weapon, url, group = weapon.object3D) {
     // 模型載入失敗時留著平面版本繼續用，但要印出原因
     console.error(`武器「${weapon.name}」的立體模型載入失敗，改用平面版本：`, err);
   }
+}
+
+// AI 看武器圖判斷出來的拿法：{ tip: 尖端在圖上朝哪, grip: 握的位置（從尾端算起的比例）, string: 弓弦在圖的哪一側 }
+// 平面圖和立體模型哪個先到都可以，到了就重新擺一次。
+const TIP_TURN = { up: 0, left: -Math.PI / 2, right: Math.PI / 2, down: Math.PI };
+export function setHoldInfo(weapon, info) {
+  weapon.holdInfo = info;
+  const group = weapon.object3D;
+  if (group.userData.flat) layoutFlat(weapon, group.userData.flat);
+  if (group.userData.raw) {
+    group.remove(group.userData.wrap);
+    group.userData.raw.position.set(0, 0, 0);
+    group.userData.wrap = normalizeModel(group.userData.raw, weapon);
+    group.add(group.userData.wrap);
+  }
+}
+
+// 握在武器長度的幾成處（從尾端算起）。手掌、背負、放置型不看這個。
+function gripRatio(weapon) {
+  if (weapon.holdInfo) return weapon.holdInfo.grip;
+  return weapon.hold === 'bow' ? 0.5 : GRIP_RATIO;
+}
+
+// 平面圖：轉成尖端朝上，再把握的位置移到手上
+function layoutFlat(weapon, flat) {
+  flat.rotation.z = TIP_TURN[weapon.holdInfo?.tip] || 0;
+  flat.position.y = WEAPON_LENGTH * (0.5 - gripRatio(weapon));
 }
 
 // 放置型、攀爬型的道具要擺在場景裡：複製一份外觀，整理成「底部在原點、立在地上」。
@@ -291,8 +350,12 @@ function normalizeModel(model, weapon) {
 
   // 轉模型服務有時會把長軸放在 X 或 Z；握柄模式統一轉成沿 +Y。
   if (isLong && mode !== 'palm') {
-    if (sourceSize.x >= sourceSize.y && sourceSize.x >= sourceSize.z) oriented.rotation.z = Math.PI / 2;
+    const alongX = sourceSize.x >= sourceSize.y && sourceSize.x >= sourceSize.z;
+    if (alongX) oriented.rotation.z = Math.PI / 2;
     else if (sourceSize.z > sourceSize.y) oriented.rotation.x = -Math.PI / 2;
+    // AI 說尖端在圖的下方（或橫放時在左邊）：整把倒過來，讓尖端朝上。圖的右邊是模型的 +X、上面是 +Y。
+    const tip = weapon.holdInfo?.tip;
+    if ((!alongX && tip === 'down') || (alongX && tip === 'left')) oriented.rotation.z += Math.PI;
   }
 
   oriented.updateMatrixWorld(true);
@@ -303,13 +366,13 @@ function normalizeModel(model, weapon) {
   if (!Number.isFinite(maxEdge) || maxEdge < 0.001) throw new Error('模型沒有可用的尺寸');
 
   // 手掌、背負與放置型道具以中心對準；握柄型模型則讓底端落在手掌心。
-  const centerOnHand = ['palm', 'back', 'place'].includes(mode) || weapon.hold === 'bow';
-  const gripY = centerOnHand ? center.y : box.min.y + size.y * GRIP_RATIO;
+  const centerOnHand = ['palm', 'back', 'place'].includes(mode);
+  const gripY = centerOnHand ? center.y : box.min.y + size.y * gripRatio(weapon);
   oriented.position.set(-center.x, -gripY, -center.z);
   wrap.add(oriented);
   const compact = weapon.use === 'glide' && mode !== 'back' ? GLIDER_SIZE : COMPACT_SIZE;
   wrap.scale.setScalar(isLong ? WEAPON_LENGTH / size.y : compact / maxEdge);
-  if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center);
+  if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center, weapon.holdInfo?.string);
 
   model.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
@@ -319,8 +382,12 @@ function normalizeModel(model, weapon) {
 
 // 弓要讓「弓身和弦所在的那個面」對著前方，而且弓身（比較厚重的那一側）在前、弦在後。
 // 回傳要繞握柄軸轉幾度。
-function bowYaw(oriented, size, center) {
+function bowYaw(oriented, size, center, stringSide) {
   const alongX = size.x >= size.z; // 弓面比較寬的那個水平軸
+  // AI 看過圖：弦在圖的右邊（模型 +X）就不用轉，在左邊就轉半圈。這比下面用頂點分布去猜可靠得多。
+  if (alongX && (stringSide === 'left' || stringSide === 'right')) {
+    return Math.atan2(-BOW_FORWARD.z, BOW_FORWARD.x) + (stringSide === 'left' ? Math.PI : 0);
+  }
   // 頂點平均位置偏向哪一側，那一側就是弓身（弦很細，頂點少）
   const sum = new THREE.Vector3();
   const point = new THREE.Vector3();
@@ -438,6 +505,7 @@ function buildHud(status, devMode) {
     onWeapon: addForgedWeapon,
     getNeed: () => nearbyForge()?.need || '',
     onModel: (weapon, url) => setWeaponModel(weapon, url),
+    onHold: (weapon, hold) => setHoldInfo(weapon, hold),
     onPendingChange: renderBar,
     onToggle(open) {
       game.paused = open;
@@ -469,9 +537,10 @@ function renderBar() {
       slot.dataset.i = i;
       slot.innerHTML = `<img alt=""><div class="f-style"></div><div class="f-dur"><div></div></div>`;
       slot.querySelector('img').src = w.imageUrl;
-      slot.querySelector('.f-style').textContent = w.use === 'weapon' ? `${STYLE_ICON[w.attackStyle]} ${w.attack}` : `${USE_ICON[w.use]} 道具`;
+      slot.querySelector('.f-style').textContent = w.effect ? `${EFFECT_ICON[w.effect]} ${w.effect === 'heal' ? `+${healAmount(w)}` : EFFECT_LABEL[w.effect]}`
+        : w.use === 'weapon' ? `${STYLE_ICON[w.attackStyle]} ${w.attack}` : `${USE_ICON[w.use]} 道具`;
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
-      slot.title = `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
+      slot.title = w.effect ? `${w.name}（${EFFECT_LABEL[w.effect]}）` : `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
       if (w.modelPending) {
         const tag = document.createElement('div');
         tag.className = 'f-pending';
@@ -488,7 +557,10 @@ function renderBar() {
   const name = document.createElement('div');
   name.className = 'f-name';
   const cur = inv.current;
-  name.textContent = `${cur.name}｜${STYLE_LABEL[cur.attackStyle]}｜攻擊 ${cur.attack}`;
+  name.textContent = cur.effect === 'heal' ? `${cur.name}｜補給品｜回復 ${healAmount(cur)}`
+    : cur.effect === 'dud' ? `${cur.name}｜垃圾｜沒有傷害`
+    : cur.effect ? `${cur.name}｜${EFFECT_LABEL[cur.effect]}｜攻擊 ${cur.attack}`
+    : `${cur.name}｜${STYLE_LABEL[cur.attackStyle]}｜攻擊 ${cur.attack}`;
   bar.appendChild(name);
   const btn = document.createElement('button');
   btn.type = 'button';

@@ -1,7 +1,7 @@
 // 丙：鍛造台的畫面。玩家用鏡頭拍一樣東西，或在畫布上畫，送給後端的 AI 變成武器。
 // 流程：讀圖（約 5 秒）→ 畫武器圖（約 8 秒）→ 武器進武器欄 → 背景轉成立體模型（約 20 到 30 秒）。
 // 這個檔案只管畫面和呼叫後端；武器物件和武器欄在 index.js。
-import { STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
+import { STYLE_ICON, STYLE_LABEL, EFFECT_TIP } from '../core/rules.js';
 
 const PAPER = '#fdfdf8'; // 畫布的紙色
 const COLORS = ['#1d1d1f', '#d63b2f', '#2b62d9', '#2e9e4f', '#f2b705', '#8a5a2b', '#8e44ad', '#9aa3ad'];
@@ -278,7 +278,7 @@ export function createForgePanel(opts) {
       let imageUrl;
       let drawFailed = '';
       try {
-        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, use: info.use, mode: info.mode, ticket: info.ticket, style: 'cel' });
+        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, use: info.use, mode: info.mode, effect: info.effect, ticket: info.ticket, style: 'cel' });
         imageUrl = r.image;
       } catch (err) {
         // 畫不出來不影響遊戲：改用攻擊方式的圖示，武器照樣能用
@@ -291,6 +291,12 @@ export function createForgePanel(opts) {
       $('.f-forging').hidden = true;
 
       const weapon = opts.onWeapon(info, imageUrl);
+      // 背景請 AI 看武器圖判斷怎麼拿（尖端朝哪、握在哪、弓弦在哪一側）；失敗就照預設的拿法
+      if (!drawFailed) {
+        postJson('/api/hold', { image: imageUrl, ticket: info.ticket, kind: info.weapon_kind })
+          .then((hold) => opts.onHold?.(weapon, hold))
+          .catch((err) => console.error(`武器「${weapon.name}」的握法判斷失敗，用預設拿法：`, err));
+      }
       opts.onStage?.('done', { info, weapon });
       clearCanvas();
       hintInput.value = '';
@@ -344,7 +350,8 @@ export function createForgePanel(opts) {
     $('.f-chips').innerHTML =
       `<span class="f-chip">${esc(info.weapon_kind)}</span>` +
       `<span class="f-chip">${esc(info.element)}屬性</span>` +
-      (info.use === 'glide' ? '<span class="f-chip f-chipstyle">🪂 滑翔道具：跳起來後按住空白鍵</span>'
+      (info.effect ? `<span class="f-chip f-chipstyle">${esc(EFFECT_TIP[info.effect] || '')}</span>`
+        : info.use === 'glide' ? '<span class="f-chip f-chipstyle">🪂 滑翔道具：跳起來後按住空白鍵</span>'
         : info.use === 'bounce' ? `<span class="f-chip f-chipstyle">${{ place: '🛝 放置道具：按攻擊鍵放在地上，踩上去會彈起來', climb: '🪜 攀爬道具：面對岩壁按攻擊鍵架上去，往前走就能爬', back: '🚀 飛行道具：按住空白鍵往上飛' }[info.mode] || '🌀 彈跳道具：拿著它跳得特別高'}</span>`
         : `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>`) +
       `<span class="f-from">原本是：${esc(info.item)}（${esc(info.source)}）</span>`;
