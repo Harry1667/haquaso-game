@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 const PORT = process.env.PORT || 5180;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -89,20 +90,21 @@ const isGlb = (buf) => buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF
 // ---------- 隊友電腦上的轉模型工人 ----------
 // 不花錢的做法：武器圖畫好後排進這裡，隊友電腦上的 worker/model3d_worker.py 主動連上來領圖，
 // 用它自己的顯示晶片轉成立體模型再傳回來。工人是「往外連」的，所以它的電腦不用開任何對外的埠。
-// 流程：前端 POST /api/model3d → 拿到工作編號 → 每兩秒問 GET /api/model3d/job/編號 → 完成時拿到模型。
+// 流程：前端 POST /api/model3d → 拿到工作編號 → GET /api/model3d/job/編號?wait=1（掛著等，做好的瞬間就回）
+// → GET /api/model3d/file/編號 直接下載 GLB 檔（有壓縮）。
 const WORKER_WAIT_MS = 25000; // 工人每次來問有沒有工作，最多讓它等這麼久（比 Nginx 預設的 60 秒短）
 const WORKER_ALIVE_MS = 45000; // 這段時間內工人來問過，就當它在線
 const JOB_TIMEOUT_MS = 150000; // 一件工作從排進來到做完的期限
 const JOB_KEEP_MS = 5 * 60 * 1000; // 做完的工作留多久給前端來拿
 const JOB_QUEUE_MAX = 12;
-const jobs = new Map(); // 編號 → { id, image, key, kind, status, model, error, at }
+const jobs = new Map(); // 編號 → { id, image, key, kind, status, glb, gz, error, at, waiters }
 const jobQueue = [];
 let workerSeenAt = 0;
 let workerWaiter = null; // 正在等工作的工人：有新工作時直接交給它
 const workerOnline = () => Date.now() - workerSeenAt < WORKER_ALIVE_MS;
 
 function addJob({ image, key, kind }) {
-  const job = { id: crypto.randomBytes(12).toString('hex'), image, key, kind: kind || '', status: 'queued', model: '', error: '', at: Date.now() };
+  const job = { id: crypto.randomBytes(12).toString('hex'), image, key, kind: kind || '', status: 'queued', glb: null, gz: null, error: '', at: Date.now(), waiters: [] };
   jobs.set(job.id, job);
   job.timer = setTimeout(() => endJob(job, { error: '隊友電腦太久沒有回應' }), JOB_TIMEOUT_MS);
   if (workerWaiter) {
@@ -116,14 +118,42 @@ function addJob({ image, key, kind }) {
 }
 
 // 工作結束（成功或失敗都走這裡）。已經結束的工作不會被改第二次。
-function endJob(job, { model = '', error = '' }) {
+function endJob(job, { glb = null, error = '' }) {
   if (job.status === 'done' || job.status === 'failed') return false;
   clearTimeout(job.timer);
   const at = jobQueue.indexOf(job);
   if (at >= 0) jobQueue.splice(at, 1);
-  Object.assign(job, { status: error ? 'failed' : 'done', model, error, image: '' });
+  // 模型先壓好一份，下載時不用每次重壓
+  Object.assign(job, { status: error ? 'failed' : 'done', glb, gz: glb ? zlib.gzipSync(glb) : null, error, image: '' });
+  for (const wake of job.waiters.splice(0)) wake();
   setTimeout(() => jobs.delete(job.id), JOB_KEEP_MS).unref();
   return true;
+}
+
+// 已經有現成模型（快取）時，直接開一件「已完成」的工作，前端走同一條下載路徑
+function readyJob(glb) {
+  const job = { id: crypto.randomBytes(12).toString('hex'), image: '', key: '', kind: '', status: 'queued', glb: null, gz: null, error: '', at: Date.now(), waiters: [] };
+  jobs.set(job.id, job);
+  endJob(job, { glb });
+  return job;
+}
+
+// 前端掛著等一件工作結束，最多等 WORKER_WAIT_MS
+function waitJob(job, req) {
+  if (job.status === 'done' || job.status === 'failed') return Promise.resolve();
+  return new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      const at = job.waiters.indexOf(wake);
+      if (at >= 0) job.waiters.splice(at, 1);
+      resolve();
+    }, WORKER_WAIT_MS);
+    job.waiters.push(wake);
+    req.on('close', wake);
+  });
 }
 
 // 工人來領工作：有就立刻給，沒有就等到有或等到時間到（回 null）
@@ -385,6 +415,14 @@ async function readCached(key, ext, mime) {
     throw err;
   }
 }
+async function readCachedBuffer(key, ext) {
+  try {
+    return await fs.readFile(cacheFile(key, ext));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
 const writeCached = (key, ext, dataUrl) => fs.writeFile(cacheFile(key, ext), Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'));
 // 告訴讀圖的 AI 哪些東西做過了，同一種東西就會用同樣的名稱，才對得上快取
 function knownItemsText() {
@@ -503,12 +541,28 @@ async function main() {
         return;
       }
       if (req.method === 'GET' && req.url.startsWith('/api/model3d/job/')) {
-        const job = jobs.get(req.url.slice('/api/model3d/job/'.length));
+        const url = new URL(req.url, 'http://localhost');
+        const job = jobs.get(url.pathname.slice('/api/model3d/job/'.length));
         if (!job) {
           sendJson(res, 404, { error: '找不到這件雕刻工作（可能已經過期）' });
           return;
         }
-        sendJson(res, 200, job.status === 'done' ? { status: 'done', model: job.model } : { status: job.status, error: job.error, ahead: Math.max(0, jobQueue.indexOf(job)) });
+        if (url.searchParams.get('wait') === '1') await waitJob(job, req);
+        sendJson(res, 200, job.status === 'done'
+          ? { status: 'done', file: `/api/model3d/file/${job.id}`, bytes: job.glb.length }
+          : { status: job.status, error: job.error, ahead: Math.max(0, jobQueue.indexOf(job)) });
+        return;
+      }
+      if (req.method === 'GET' && req.url.startsWith('/api/model3d/file/')) {
+        const job = jobs.get(req.url.slice('/api/model3d/file/'.length).split('?')[0]);
+        if (!job?.glb) {
+          sendJson(res, 404, { error: '找不到這個模型（可能已經過期）' });
+          return;
+        }
+        const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+        const body = gzip ? job.gz : job.glb;
+        res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': body.length, 'Cache-Control': 'private, max-age=300', ...(gzip ? { 'Content-Encoding': 'gzip' } : {}) });
+        res.end(body);
         return;
       }
       if (req.url.startsWith('/api/worker/')) {
@@ -548,13 +602,12 @@ async function main() {
             sendJson(res, 400, { error: '傳回來的不是有效的 GLB' });
             return;
           }
-          const model = `data:model/gltf-binary;base64,${body.toString('base64')}`;
-          if (!endJob(job, { model })) {
+          if (!endJob(job, { glb: body })) {
             sendJson(res, 409, { error: '這件工作已經結束了（可能逾時）' });
             return;
           }
           if (job.key && cacheIndex[job.key]) {
-            await writeCached(job.key, 'glb', model);
+            await fs.writeFile(cacheFile(job.key, 'glb'), body);
             cacheIndex[job.key].model = true;
             await saveCacheIndex();
           }
@@ -569,10 +622,10 @@ async function main() {
         const { image, ticket } = JSON.parse(await readBody(req, 8 * 1024 * 1024));
         const key = readTicket(ticket);
         if (key) {
-          const cached = await readCached(key, 'glb', 'model/gltf-binary');
+          const cached = await readCachedBuffer(key, 'glb');
           if (cached) {
             console.log(`[${now()}] 轉模型｜用存好的（${cacheIndex[key]?.item || key}），沒有花錢`);
-            sendJson(res, 200, { model: cached, cached: true });
+            sendJson(res, 200, { job: readyJob(cached).id, cached: true });
             return;
           }
         }

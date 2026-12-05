@@ -24,12 +24,12 @@ async function postJson(url, payload) {
   return data;
 }
 
-// 等隊友電腦把立體模型做完：每兩秒問一次，最多等三分鐘
+// 等立體模型做完再下載。伺服器會把請求掛著，做好的瞬間就回；每次最多掛 25 秒，所以要重複問。
+// 回傳 { model }：一個只在這個分頁有效的模型網址。
 async function waitModelJob(id) {
   const deadline = Date.now() + 180000;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const res = await fetch(`/api/model3d/job/${id}`);
+    const res = await fetch(`/api/model3d/job/${id}?wait=1`);
     let data;
     try {
       data = await res.json();
@@ -37,8 +37,12 @@ async function waitModelJob(id) {
       throw new Error(`伺服器回傳的不是 JSON（${res.status}）`, { cause });
     }
     if (!res.ok) throw new Error(data.error || `伺服器錯誤 ${res.status}`);
-    if (data.status === 'done') return data;
     if (data.status === 'failed') throw new Error(data.error || '雕刻失敗');
+    if (data.status === 'done') {
+      const file = await fetch(data.file);
+      if (!file.ok) throw new Error(`模型下載失敗（${file.status}）`);
+      return { model: URL.createObjectURL(await file.blob()) };
+    }
   }
   throw new Error('等太久了');
 }

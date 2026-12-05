@@ -125,6 +125,13 @@ def main():
             finally:
                 faulthandler.cancel_dump_traceback_later()
             data = result.read_bytes()
+            try:  # 瘦身失敗就傳原本的，不影響能不能用
+                from slim_glb import slim_glb
+                slim = slim_glb(data)
+                say(f"瘦身 {len(data) / 1024:.0f} KB → {len(slim) / 1024:.0f} KB")
+                data = slim
+            except Exception as error:
+                say(f"瘦身失敗，傳原本的（{type(error).__name__}: {error}）")
             call(f"/api/worker/result?id={job_id}", data=data, timeout=120)
             say(f"完成並傳回（{time.time() - begun:.1f} 秒，{len(data) / 1024:.0f} KB）")
         except Exception as error:
