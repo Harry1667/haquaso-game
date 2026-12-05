@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toonMaterial } from './toon.js';
+import { BLADE, buildDecor, buildTree, createSway } from './mountain-decor.js';
 
 const BOX = new THREE.BoxGeometry();
 const STONE = new THREE.IcosahedronGeometry(1, 0);
@@ -7,7 +8,30 @@ const LEAVES = new THREE.IcosahedronGeometry(1, 1);
 const TRUNK = new THREE.CylinderGeometry(0.58, 1, 1, 6);
 const SPIRE = new THREE.ConeGeometry(1, 1, 5);
 const FLAT = new THREE.PlaneGeometry();
+const STEM = new THREE.CylinderGeometry(0.6, 1, 1, 4);
 const GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+
+// 擋人的方盒：用每個頂點轉過去之後的實際範圍，而不是把整個外框轉過去（那樣歪斜的石頭會多出一大圈空氣牆）。
+// 圓形的東西（石頭、圓柱）水平方向再縮一點，因為方盒的四個角本來就是空的。
+const _corner = new THREE.Vector3();
+function tightBounds(geometry, matrix) {
+  const box = new THREE.Box3();
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i += 1) {
+    box.expandByPoint(_corner.fromBufferAttribute(position, i).applyMatrix4(matrix));
+  }
+  if (geometry.type !== 'BoxGeometry') {
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    const hx = (box.max.x - box.min.x) / 2 * 0.88;
+    const hz = (box.max.z - box.min.z) / 2 * 0.88;
+    box.min.x = cx - hx;
+    box.max.x = cx + hx;
+    box.min.z = cz - hz;
+    box.max.z = cz + hz;
+  }
+  return box;
+}
 
 function createBatches(root) {
   const groups = new Map();
@@ -33,11 +57,11 @@ function createBatches(root) {
         mesh.setColorAt(i, color);
         if (kind === 'solid') {
           if (!geometry.boundingBox) geometry.computeBoundingBox();
-          colliders.push({ bounds: geometry.boundingBox.clone().applyMatrix4(matrix) });
+          colliders.push({ bounds: tightBounds(geometry, matrix) });
         }
       });
       mesh.castShadow = shadow;
-      mesh.receiveShadow = material === toon;
+      mesh.receiveShadow = material === toon || material.userData.receiveShadow === true;
       if (kind === 'solid') cameraSolids.push(mesh);
       if (kind === 'ground') mesh.userData.terrain = 'finish';
       root.add(mesh);
@@ -65,16 +89,21 @@ export function buildScenery(scene, root, layout) {
     return addForge(root, batch, forge);
   });
 
-  addTrail(root, [[0, 14], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, stairs.near[1]]],
-    zones[0].center.y, 1.1, 0xb0a14c);
-  // 岩壁腳下用平台高度，牆頂與後方坡道由岩體網格繪製。
-  addTrail(root, [[stairs.x, stairs.far[1]], [2, -26], [0.2, -31], [1.1, -38], [wall.x, wall.near[1] + 0.12]],
-    zones[1].center.y, 1.2, 0xb49352);
-  addTrail(root, [[wall.x, wall.far[1]], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, launch.near[1]]],
-    zones[2].center.y, 1.15, 0x897984);
-  addTrail(root, [[launch.x, launch.near[1]], [launch.x, launch.far[1]]],
-    launch.near[0], 1.15, 0x897984, launch.far[0]);
-  addTrail(root, [[launch.x, landingZ], [launch.x, -101], [-1, -104]], zones[3].center.y, 1.15, 0x54445b);
+  // 步道：[所在層, 折線點, 半寬, 顏色, 終點高度]。裝飾的擺放規則也靠這份清單避開步道。
+  const trails = [
+    { tier: 0, points: [[0, 14], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, stairs.near[1]]],
+      y: zones[0].center.y, half: 1.1, color: 0xb0a14c },
+    // 岩壁腳下用平台高度，牆頂與後方坡道由岩體網格繪製。
+    { tier: 1, points: [[stairs.x, stairs.far[1]], [2, -26], [0.2, -31], [1.1, -38], [wall.x, wall.near[1] + 0.12]],
+      y: zones[1].center.y, half: 1.2, color: 0xb49352 },
+    { tier: 2, points: [[wall.x, wall.far[1]], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, launch.near[1]]],
+      y: zones[2].center.y, half: 1.15, color: 0x897984 },
+    { tier: 2, points: [[launch.x, launch.near[1]], [launch.x, launch.far[1]]],
+      y: launch.near[0], half: 1.15, color: 0x897984, endY: launch.far[0] },
+    { tier: 3, points: [[launch.x, landingZ], [launch.x, -101], [-1, -104]],
+      y: zones[3].center.y, half: 1.15, color: 0x54445b },
+  ];
+  for (const trail of trails) addTrail(root, trail.points, trail.y, trail.half, trail.color, trail.endY);
 
   addStairs(batch, stairs, obstacles);
   addBounceMarker(root, wall, zones[1].center.y);
@@ -82,20 +111,25 @@ export function buildScenery(scene, root, layout) {
   addRuins(batch, groundHeight, obstacles);
   addSummit(batch, zones[3], obstacles);
 
+  const geo = { BOX, STONE, LEAVES, TRUNK, SPIRE, STEM, GLOW };
   const trees = [
     [[-10.8, 6], [10, 7], [-12, -5], [11.8, -4], [-8.4, -10.9], [7.5, -10.6]],
     [[-4, -28.8], [9, -27.8], [-7, -32.5], [14.7, -32.5], [-8.2, -38], [15, -38.5],
       [-6, -41.8], [11.4, -43.2], [-1.8, -43.5], [6.9, -35], [9, -40]],
   ];
   const canopies = [];
+  const treeSpots = [];
   trees.forEach((grove, level) => {
     grove.forEach(([x, z], i) => {
       const scale = 0.85 + 0.44 * Math.sin((i + 2) * 2.2) ** 2;
-      canopies.push(addTree(root, batch, x, zones[level].center.y, z, scale, i, level));
-      obstacles.push({ x, z, r: 0.4 * scale });
+      const tree = buildTree(root, batch, geo, x, zones[level].center.y, z, scale, i, level);
+      canopies.push(tree);
+      treeSpots.push({ x, z, level, s: scale });
+      obstacles.push({ x, z, r: tree.trunkRadius });
     });
   });
 
+  const swayBlade = createSway(BLADE, { amp: 0.1, speed: 2.4, gradient: [[0.6, 0.66, 0.5], [1.18, 1.14, 0.8]], leaf: true });
   let seed = 4927;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -118,13 +152,16 @@ export function buildScenery(scene, root, layout) {
         obstacles.push({ x: px, z: pz, r: scale * 1.4 });
       } else if (index < 2) {
         const shade = i % 3 ? 0x739631 : 0xa9ba44;
-        batch.add(SPIRE, shade, [px, y + 0.11, pz], [0.13, scale, 0.11], [0.2, angle, -0.32], undefined, false);
-        batch.add(SPIRE, shade, [px + 0.13, y + 0.12, pz], [0.10, scale * 0.78, 0.09],
-          [-0.3, angle, 0.36], undefined, false);
+        batch.add(BLADE, shade, [px, y, pz], [0.18, scale * 1.1, scale * 0.6], [0, angle, -0.32], swayBlade, false);
+        batch.add(BLADE, shade, [px + 0.13, y, pz], [0.15, scale * 0.85, scale * 0.5], [0, angle + 2, 0.36], swayBlade, false);
       }
     }
   }
 
+  const decor = buildDecor({
+    batch, root, platforms, zones, forges, entries, trails, groundHeight, obstacles, stairs, wall, launch, landingZ,
+    geo, treeSpots,
+  });
   const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
   boulder.updateWorldMatrix(true, true);
@@ -141,6 +178,10 @@ export function buildScenery(scene, root, layout) {
       const distance = nearest.distanceTo(center);
       const opacity = THREE.MathUtils.smoothstep(distance, radius * 0.5, radius + 0.6);
       mesh.material.opacity = Math.min(opacity, THREE.MathUtils.damp(mesh.material.opacity, opacity, 8, dt));
+      // 完全不透明時走不透明的繪製（葉片很多，透明混色會很吃效能）
+      const fading = mesh.material.opacity < 0.995;
+      mesh.material.transparent = fading;
+      mesh.material.depthWrite = !fading;
       mesh.visible = mesh.material.opacity > 0.02;
     }
   }
@@ -148,6 +189,7 @@ export function buildScenery(scene, root, layout) {
   function update(dt, position) {
     elapsed += dt;
     environment(elapsed, position);
+    decor.update(dt, position, elapsed);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
       icon.position.y = forge.y + 3.59 + 0.10 * Math.sin(elapsed * 2.8 + index);
@@ -205,32 +247,6 @@ function addStairs(batch, { x, width, near, far }, obstacles) {
         [0.55, 0.65, 0.8], [0, side * 0.06, 0]);
     }
   }
-}
-
-function addTree(root, batch, x, y, z, s, index, level) {
-  const side = index % 2 ? 1 : -1;
-  batch.solid(TRUNK, 0x694628, [x, y + 1.34 * s, z], [0.32 * s, 2.85 * s, 0.32 * s], [0, 0, -0.12 * side]);
-  batch.solid(TRUNK, 0x835333, [x + 0.53 * side * s, y + 2.23 * s, z],
-    [0.17 * s, 1.65 * s, 0.17 * s], [0.11, 0, -0.63 * side]);
-  const leaves = [[0, 3.1, 0, 1.42], [-0.95, 2.73, 0.11, 1.08],
-    [0.99, 2.83, -0.22, 1.15], [0.11, 3.77, -0.34, 1.03]];
-  const colors = level ? [0xec760d, 0xdc590a, 0xf79417, 0xfcb12a] : [0xe88f15, 0xd77212, 0xf2aa21, 0xffc74a];
-  const mesh = new THREE.InstancedMesh(LEAVES, toonMaterial({ transparent: true, depthWrite: false }), leaves.length);
-  const dummy = new THREE.Object3D();
-  leaves.forEach(([dx, dy, dz, r], i) => {
-    dummy.position.set(dx * side * s, dy * s, dz * s);
-    dummy.scale.set(r * s, r * s * 0.72, r * s * 0.92);
-    dummy.rotation.set(0.25 * i, index * 1.7, 0.1 * side);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, new THREE.Color(colors[i]));
-  });
-  mesh.name = '樹冠';
-  mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  root.add(mesh);
-  return { mesh, center: new THREE.Vector3(x, y + 3.04 * s, z), radius: 2.04 * s };
 }
 
 function addForge(root, batch, forge) {
