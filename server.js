@@ -408,7 +408,8 @@ async function main() {
     }
   });
 
-  server.listen(PORT, () => {
+  // 放在 Nginx 後面時設 HOST=127.0.0.1，不直接對外
+  server.listen(PORT, process.env.HOST || undefined, () => {
     console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型金鑰：${falKey ? '有' : '沒有'}）`);
   });
 }
