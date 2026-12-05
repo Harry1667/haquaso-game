@@ -174,7 +174,7 @@ export function buildScenery(scene, root, layout) {
 
   const decor = buildDecor({
     batch, root, platforms, zones, forges, entries, trails, groundHeight, obstacles, stairs, wall, launch, landingZ,
-    geo, treeSpots,
+    geo, treeSpots, seaY,
   });
   const { cameraSolids, colliders } = batch.finish();
   const boulder = addBoulder(root, boulderPosition);
@@ -531,7 +531,7 @@ function createEnvironment(scene, root, summit, seaY) {
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { horizon: { value: skyLow.clone() }, zenith: { value: skyHigh.clone() } },
+      uniforms: { horizon: { value: skyLow.clone() }, zenith: { value: skyHigh.clone() }, dusk: { value: 0 }, sunDir: { value: sunDirection.clone().normalize() }, time: { value: 0 } },
       vertexShader: `
         varying vec3 vSky;
         void main() {
@@ -542,6 +542,9 @@ function createEnvironment(scene, root, summit, seaY) {
         varying vec3 vSky;
         uniform vec3 horizon;
         uniform vec3 zenith;
+        uniform float dusk;
+        uniform vec3 sunDir;
+        uniform float time;
         float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float noise(vec2 p) {
           vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -559,6 +562,15 @@ function createEnvironment(scene, root, summit, seaY) {
           float bright = smoothstep(.59, .82, clouds) * smoothstep(.025, .13, dir.y)
             * (1.0 - smoothstep(.20, .43, dir.y)) * (1.0 - storm);
           sky = mix(sky, vec3(.45, .65, .89), bright * .54);
+          // 白天的太陽：亮盤加一圈暖光；越往山頂越暗淡
+          float sd = max(dot(dir, sunDir), 0.0);
+          sky += vec3(1.0, 0.86, 0.55) * (pow(sd, 700.0) * 1.8 + pow(sd, 40.0) * 0.28) * (1.0 - dusk * 0.85);
+          // 山頂的夜空：一閃一閃的星星
+          vec3 cell = floor(dir * 190.0);
+          float starHash = hash(cell.xy + cell.z * 17.0);
+          float twinkle = 0.55 + 0.45 * sin(time * 2.0 + starHash * 60.0);
+          float stars = step(0.9962, starHash) * twinkle * smoothstep(0.08, 0.4, dir.y) * dusk * (1.0 - storm);
+          sky += vec3(0.85, 0.8, 1.0) * stars;
           gl_FragColor = vec4(sky, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -654,6 +666,8 @@ function createEnvironment(scene, root, summit, seaY) {
     sky.position.copy(position);
     sky.material.uniforms.horizon.value.copy(skyLow).lerp(skyDuskLow, shade);
     sky.material.uniforms.zenith.value.copy(skyHigh).lerp(skyDuskHigh, shade);
+    sky.material.uniforms.dusk.value = shade;
+    sky.material.uniforms.time.value = elapsed;
     scene.fog.color.copy(fogDay).lerp(fogNight, shade);
     scene.fog.density = THREE.MathUtils.lerp(0.0075, 0.023, shade);
     hemi.intensity = THREE.MathUtils.lerp(1.65, 1.28, shade);

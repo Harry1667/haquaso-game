@@ -7,6 +7,7 @@ import { toonMaterial } from './toon.js';
 import { addRuinsDecor } from './mountain-ruins.js';
 import { addBridgeDecor } from './mountain-bridge.js';
 import { addArenaDecor, createRuneHalo } from './mountain-arena.js';
+import { createBackdrop } from './mountain-backdrop.js';
 
 // ───────────── 搖動材質（花、草、垂藤、樹冠共用，全部在顯示卡上算，不花 CPU） ─────────────
 const swayTime = { value: 0 };
@@ -883,6 +884,7 @@ export function buildDecor(layout) {
   addBridgeDecor(ctx);
   const updateArena = addArenaDecor(ctx);
   const updateHalo = createRuneHalo(ctx);
+  const updateBackdrop = createBackdrop(ctx);
   const updateMotes = createMotes(ctx);
   const updateLeaves = createFallingLeaves(ctx);
   return {
@@ -891,6 +893,7 @@ export function buildDecor(layout) {
       updateRuins(elapsed);
       updateArena(elapsed);
       updateHalo(elapsed, position);
+      updateBackdrop(dt, position, elapsed);
       updateMotes(dt, position, elapsed);
       updateLeaves(dt, position, elapsed, position.y < 3 ? 0 : position.y < 9 ? 1 : position.y < 16 ? 2 : 3);
     },
