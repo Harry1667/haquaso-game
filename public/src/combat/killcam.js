@@ -31,7 +31,7 @@ export function initKillcam(g, rootEl) {
 
 // 怪物身體中間
 function centerOf(m, out = new THREE.Vector3()) {
-  return out.set(m.position.x, m.height - m.size * 0.5, m.position.z);
+  return out.set(m.position.x, m.position.y + m.height - m.size * 0.5, m.position.z);
 }
 
 function toScreen(v) {
@@ -127,6 +127,8 @@ export function playKill(m, weapon, isLast) {
     .addScaledVector(side, CAM_SIDE)
     .addScaledVector(toM, -CAM_BACK)
     .add(new THREE.Vector3(0, CAM_UP, 0));
+  const shotGround = game.world.groundHeight(shot.x, shot.z);
+  if (Number.isFinite(shotGround)) shot.y = Math.max(shot.y, shotGround + 1.3);
   // 看的點：怪物和主角中間偏怪物
   const aim = center.clone().lerp(new THREE.Vector3(p.x, center.y, p.z), 0.3);
   cam = { m, t: 0, shot, aim };
@@ -153,11 +155,11 @@ export function updateKill(m, dt) {
   if (!k.impacted && m.model.progress() >= 0.85 && m.body.position.y <= 0.05) {
     k.impacted = true;
     k.impactAt = k.t;
-    const ground = new THREE.Vector3(m.position.x, 0.1, m.position.z);
+    const ground = new THREE.Vector3(m.position.x, m.position.y + 0.1, m.position.z);
     burst(ground, DUST_COLOR, { count: 45, speed: 5, up: 0.6, grav: 4, lifeTime: 0.9 });
     burst(ground, 0xffffff, { count: 15, speed: 3, up: 0.3, grav: 2, lifeTime: 0.5 });
-    ring(new THREE.Vector3(m.position.x, 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
-    ring(new THREE.Vector3(m.position.x, 0.08, m.position.z), k.color, { from: 0.2, to: 2.6, lifeTime: 0.6 });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.08, m.position.z), k.color, { from: 0.2, to: 2.6, lifeTime: 0.6 });
     shake(0.45);
     hitstop(0.05);
   }
@@ -189,14 +191,14 @@ export function updateKill(m, dt) {
       k.lastEmit = 0;
       const spot = new THREE.Vector3(
         m.position.x + (Math.random() - 0.5) * m.size * 0.8,
-        Math.random() * m.size * 0.5,
+        m.position.y + Math.random() * m.size * 0.5,
         m.position.z + (Math.random() - 0.5) * m.size * 0.8,
       );
       burst(spot, k.color, { count: 4, speed: 0.6, up: 1.2, grav: -2.5, lifeTime: 1.2 });
       burst(spot, 0xffffff, { count: 1, speed: 0.3, up: 1.5, grav: -2, lifeTime: 1 });
     }
     if (p >= 1) {
-      const c = new THREE.Vector3(m.position.x, 0.5, m.position.z);
+      const c = new THREE.Vector3(m.position.x, m.position.y + 0.5, m.position.z);
       burst(c, k.color, { count: 40, speed: 4, up: 3, grav: -1, lifeTime: 1 });
       ring(c, k.color, { from: 0.3, to: 2.4, lifeTime: 0.4, flat: false });
       m.kill = null;

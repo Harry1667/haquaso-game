@@ -26,17 +26,18 @@ export function initProjectiles(g, onHitFn) {
 
 // 怪物身體中間的高度（飛蟲會上下飛，所以用 height 往下算）
 export function centerOf(m, out = new THREE.Vector3()) {
-  return out.set(m.position.x, m.height - (m.size || 1.5) * 0.5, m.position.z);
+  return out.set(m.position.x, m.position.y + m.height - (m.size || 1.5) * 0.5, m.position.z);
 }
 
 // 有鎖定就打鎖定的；沒有就挑主角面前最近的一隻；都沒有就直直飛
 function pickTarget(origin, facing) {
   const lock = game.player?.lockTarget;
-  if (lock && lock.alive) return lock;
+  const zone = game.player.zone;
+  if (lock && lock.alive && lock.zone === zone) return lock;
   let best = null;
   let bestDist = Infinity;
   for (const m of game.monsters) {
-    if (!m.alive) continue;
+    if (!m.alive || m.zone !== zone) continue;
     const dx = m.position.x - origin.x;
     const dz = m.position.z - origin.z;
     const dist = Math.hypot(dx, dz);
@@ -135,6 +136,7 @@ export function fire(weapon, origin, facing) {
   game.scene.add(group);
   flying.push({
     style, weapon, target, group, dir, color, spin,
+    zone: game.player.zone, // 飛行物只屬於發射時的那層，不能隔山打到其他層
     speed: SPEED[style], traveled: 0, age: 0,
   });
 }
@@ -154,11 +156,15 @@ const center = new THREE.Vector3();
 export function updateProjectiles(dt) {
   for (let i = flying.length - 1; i >= 0; i -= 1) {
     const p = flying[i];
+    if (game.player.zone !== p.zone || !game.player.alive) {
+      removeAt(i);
+      continue;
+    }
     p.age += dt;
     const pos = p.group.position;
 
     // 追蹤目標：方向慢慢轉向目標身體中間
-    if (p.target && p.target.alive) {
+    if (p.target && p.target.alive && p.target.zone === p.zone) {
       want.copy(centerOf(p.target, center)).sub(pos).normalize();
       p.dir.lerp(want, Math.min(1, HOMING * dt)).normalize();
     }
@@ -174,7 +180,7 @@ export function updateProjectiles(dt) {
     // 碰撞：打到第一隻碰到的活著的怪
     let hit = null;
     for (const m of game.monsters) {
-      if (!m.alive) continue;
+      if (!m.alive || m.zone !== p.zone) continue;
       centerOf(m, center);
       const horiz = Math.hypot(pos.x - center.x, pos.z - center.z);
       const half = (m.size || 1.5) * 0.5 + 0.4;
@@ -189,7 +195,8 @@ export function updateProjectiles(dt) {
       continue;
     }
     // 飛太遠或撞到地面就消失
-    if (p.traveled > MAX_DISTANCE || pos.y < 0.05) {
+    const ground = game.world.groundHeight(pos.x, pos.z);
+    if (p.traveled > MAX_DISTANCE || (Number.isFinite(ground) && pos.y < ground + 0.05)) {
       burst(pos, p.color, { count: 8, speed: 1.5, up: 0.5, lifeTime: 0.3 });
       removeAt(i);
     }

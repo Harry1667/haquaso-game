@@ -184,13 +184,16 @@ export function updateFx(dt) {
     const drag = 1 - Math.min(1, 2.2 * dt);
     vel[i * 3] *= drag;
     vel[i * 3 + 2] *= drag;
+    const x = posAttr.getX(i) + vel[i * 3] * dt;
+    const z = posAttr.getZ(i) + vel[i * 3 + 2] * dt;
     let y = posAttr.getY(i) + vel[i * 3 + 1] * dt;
-    if (y < 0.03) {
-      // 碰到地面彈一下
-      y = 0.03;
+    const ground = game.world.groundHeight(x, z);
+    if (Number.isFinite(ground) && y < ground + 0.03) {
+      // 碰到所在平台或石階的地面彈一下；懸崖外繼續掉落
+      y = ground + 0.03;
       vel[i * 3 + 1] *= -0.35;
     }
-    posAttr.setXYZ(i, posAttr.getX(i) + vel[i * 3] * dt, y, posAttr.getZ(i) + vel[i * 3 + 2] * dt);
+    posAttr.setXYZ(i, x, y, z);
     const k = life[i] / maxLife[i];
     colAttr.setXYZ(i, base[i * 3] * k, base[i * 3 + 1] * k, base[i * 3 + 2] * k);
   }

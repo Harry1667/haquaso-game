@@ -4,6 +4,8 @@ import { STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
 let root;
 let tipEl = null;
 let tipTimer = null;
+let bossAnnouncement = null;
+let bossAnnouncementTimer = null;
 
 export function initHud(rootEl) {
   root = rootEl;
@@ -22,13 +24,15 @@ export function createLabel(m) {
     <div class="c-why"></div>`;
   el.querySelector('.c-name').textContent = m.name;
   el.querySelector('.c-tag-weak').textContent = `怕 ${styleText(m.weak)}`;
-  el.querySelector('.c-tag-resist').textContent = `擋 ${styleText(m.resist)}`;
+  el.querySelector('.c-tag-resist').textContent = m.type === 'boss' ? '其餘攻擊減半' : `擋 ${styleText(m.resist)}`;
   el.querySelector('.c-why').textContent = m.hint || '';
   root.appendChild(el);
   return {
     el,
     fill: el.querySelector('.c-fill'),
     weakTag: el.querySelector('.c-tag-weak'),
+    resistTag: el.querySelector('.c-tag-resist'),
+    why: el.querySelector('.c-why'),
     lastKey: '',
   };
 }
@@ -44,8 +48,8 @@ export function updateLabel(m, label, screen, focus, style) {
   el.style.transform = `translate(-50%, -100%) translate(${screen.x}px, ${screen.y}px)`;
   label.fill.style.width = `${(m.hp / m.maxHp) * 100}%`;
   // 手上的武器打這隻有沒有效：有效亮綠色、會被擋亮紅色。只在狀態改變時才動 class。
-  const match = style === m.weak ? 'good' : style === m.resist ? 'bad' : '';
-  const key = `${match}|${focus}|${m.weak}`;
+  const match = style === m.weak ? 'good' : style && (m.type === 'boss' || style === m.resist) ? 'bad' : '';
+  const key = `${match}|${focus}|${m.weak}|${m.resist}|${m.hint}`;
   if (key === label.lastKey) return;
   label.lastKey = key;
   el.classList.toggle('c-good', match === 'good');
@@ -53,6 +57,25 @@ export function updateLabel(m, label, screen, focus, style) {
   el.classList.toggle('c-focus', focus);
   // 魔王的弱點會換，文字要跟著更新
   label.weakTag.textContent = `怕 ${styleText(m.weak)}`;
+  label.resistTag.textContent = m.type === 'boss' ? '其餘攻擊減半' : `擋 ${styleText(m.resist)}`;
+  label.why.textContent = m.hint || '';
+}
+
+// 魔王換外殼時用大字提醒，文字與裂縫顏色一起說明新的弱點。
+export function showBossAnnouncement(text) {
+  if (!bossAnnouncement) {
+    bossAnnouncement = document.createElement('div');
+    bossAnnouncement.className = 'c-boss-announcement';
+    bossAnnouncement.setAttribute('role', 'status');
+    bossAnnouncement.setAttribute('aria-live', 'assertive');
+    root.appendChild(bossAnnouncement);
+  }
+  bossAnnouncement.textContent = text;
+  bossAnnouncement.classList.remove('c-announcement-show');
+  void bossAnnouncement.offsetWidth; // 同一句提示再次出現也要重新播放。
+  bossAnnouncement.classList.add('c-announcement-show');
+  clearTimeout(bossAnnouncementTimer);
+  bossAnnouncementTimer = setTimeout(() => bossAnnouncement.classList.remove('c-announcement-show'), 4000);
 }
 
 // 畫面上方的提示，幾秒後自己消失
@@ -80,21 +103,79 @@ function formatTime(seconds) {
   return min > 0 ? `${min} 分 ${s % 60} 秒` : `${s} 秒`;
 }
 
-// 勝利或失敗的畫面。onRetry：按鈕或 R 鍵要做的事
-export function showEndScreen({ won, seconds, broken, weakHits, remaining }, onRetry) {
+const USE_LABEL = { weapon: '武器', glide: '滑翔道具', bounce: '彈跳道具' };
+
+// 鍛造名稱、原物品與屬性都可能由玩家提供，逐一填入文字，不拼進 HTML。
+function createForgedCard(weapon) {
+  const card = document.createElement('article');
+  card.className = 'c-forged-card';
+  const picture = document.createElement('div');
+  picture.className = 'c-forged-picture';
+  const fallback = document.createElement('span');
+  fallback.className = 'c-forged-no-image';
+  fallback.textContent = weapon.imageUrl ? '圖片暫時無法載入' : '沒有武器圖片';
+  fallback.hidden = Boolean(weapon.imageUrl);
+  picture.appendChild(fallback);
+  if (weapon.imageUrl) {
+    const img = document.createElement('img');
+    img.alt = `${weapon.name || '未命名神兵'}的武器圖`;
+    img.width = 240;
+    img.height = 180;
+    img.loading = 'lazy';
+    img.addEventListener('error', () => {
+      img.hidden = true;
+      fallback.hidden = false;
+    }, { once: true });
+    img.src = weapon.imageUrl;
+    picture.appendChild(img);
+  }
+  const name = document.createElement('h2');
+  name.textContent = weapon.name || '未命名神兵';
+  const item = document.createElement('p');
+  item.className = 'c-forged-origin';
+  item.textContent = weapon.item?.trim() ? `原本是：${weapon.item}` : '原本的物品：未記錄';
+  const kind = document.createElement('p');
+  kind.className = 'c-forged-kind';
+  kind.textContent = `種類：${weapon.kind || '未記錄'} · 屬性：${weapon.element || '無'}`;
+  const use = document.createElement('p');
+  use.className = 'c-forged-use';
+  use.textContent = `用途：${USE_LABEL[weapon.use] || '武器'}`;
+  card.append(picture, name, item, kind, use);
+  return card;
+}
+
+// 勝利展示這一場的全部鍛造紀錄；失敗保留剩餘怪物的弱點提示。
+export function showEndScreen({ won, seconds, remaining = [], forged = [], killed = 0 }, onRetry) {
   hideTip();
+  if (bossAnnouncement) bossAnnouncement.classList.remove('c-announcement-show');
   const el = document.createElement('div');
   el.className = `c-end ${won ? 'c-won' : 'c-lost'}`;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'c-end-title');
   el.innerHTML = `
-    <h1></h1>
+    <h1 id="c-end-title"></h1>
     <div class="c-stats"></div>
     <button type="button"></button>
     <div class="c-key">或按 R</div>`;
-  el.querySelector('h1').textContent = won ? '全部打倒了！' : '你倒下了…';
+  el.querySelector('h1').textContent = won ? '你的神兵圖鑑' : '你倒下了…';
   const stats = el.querySelector('.c-stats');
-  const rows = won
-    ? [['花了', formatTime(seconds)], ['用壞的武器', `${broken} 把`], ['打中弱點', `${weakHits} 次`]]
-    : remaining.map((m) => [m.name, `怕 ${styleText(m.weak)}`]);
+  if (won) {
+    const collection = document.createElement('div');
+    collection.className = 'c-forged-grid';
+    collection.setAttribute('aria-label', '這一場鍛造的武器與道具');
+    for (const weapon of forged) collection.appendChild(createForgedCard(weapon));
+    if (!forged.length) {
+      const empty = document.createElement('p');
+      empty.className = 'c-forged-empty';
+      empty.textContent = '這一場沒有鍛造紀錄。下一趟，把身邊的物品鍛造成神兵吧！';
+      collection.appendChild(empty);
+    }
+    el.insertBefore(collection, stats);
+    stats.classList.add('c-collection-stats');
+    stats.textContent = `鍛造了 ${forged.length} 樣 · 打倒 ${killed} 隻怪 · 花了 ${formatTime(seconds)}`;
+  }
+  const rows = won ? [] : remaining.map((m) => [m.name, `怕 ${styleText(m.weak)}`]);
   if (!won && rows.length) {
     const p = document.createElement('p');
     p.textContent = '還沒打倒的怪物，下次帶對武器：';
@@ -112,6 +193,7 @@ export function showEndScreen({ won, seconds, broken, weakHits, remaining }, onR
   btn.textContent = won ? '再玩一次' : '再試一次';
   btn.addEventListener('click', onRetry);
   root.appendChild(el);
+  btn.focus({ preventScroll: true });
   return el;
 }
 
