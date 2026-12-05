@@ -254,7 +254,7 @@ function buildHud(status, devMode) {
 
   startHint = document.createElement('div');
   startHint.className = 'f-starthint';
-  startHint.innerHTML = '赤手空拳打不贏的！<br>按 <b>F</b> 或點 <b>🔨</b>，拍一樣東西或畫一把武器';
+  startHint.innerHTML = '<span class="f-title">隨手神兵 <small>Handy Arsenal</small></span>赤手空拳打不贏的！<br>按 <b>F</b> 或點 <b>🔨</b>，拍一樣東西或畫一把武器';
   root.appendChild(startHint);
 
   toasts = document.createElement('div');
