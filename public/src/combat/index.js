@@ -5,6 +5,7 @@ import { calcDamage, MELEE_STYLES } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
 import { initFx, updateFx, burst, ring, shake, hitstop, elementColor } from './fx.js';
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
+import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
@@ -42,7 +43,6 @@ const GROUNDED_TIME = 1.7; // 俯衝後停在低處多久（這段時間近戰�
 const MONSTER_HIT_HALF_ANGLE = (75 * Math.PI) / 180; // 怪物攻擊判定的左右範圍
 const HURT_TIME = 0.45; // 被打中後硬直多久
 const FLASH_TIME = 0.14; // 被打中閃色多久
-const CORPSE_TIME = 1.2; // 死亡動作播完後，屍體停留多久才沉下去消失
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
 const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
 const KNOCKBACK_NORMAL = 2.5;
@@ -50,7 +50,7 @@ const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
-const WIN_DELAY = 1.5; // 最後一隻倒下後，過多久顯示勝利畫面（秒）
+const WIN_DELAY = 3.6; // 要等擊殺特效（定格、慢動作、化成光點）播完 // 最後一隻倒下後，過多久顯示勝利畫面（秒）
 const LOSE_DELAY = 1.8;
 
 let game;
@@ -65,6 +65,7 @@ export async function init(g) {
   root = document.getElementById('hud-combat');
   initHud(root);
   initFx(game);
+  initKillcam(game, root);
   initProjectiles(game, hitMonster);
   await preloadModels([...new Set(MONSTER_DEFS.map((d) => d.type))]);
   game.monsters = await Promise.all(MONSTER_DEFS.map(createMonster));
@@ -89,6 +90,7 @@ export function update(dt) {
   separateMonsters();
   updateProjectiles(dt);
   updateLabels();
+  updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
   // 結束畫面出現後，R 鍵重來（R 是保留給乙的按鍵）
   if (endScreen && game.input.pressed('KeyR')) restart();
@@ -131,7 +133,7 @@ async function createMonster(def, i) {
     timer: 0,
     cooldown: 0,
     flash: null, // { t, color }
-    deadTime: 0,
+    kill: null, // 擊殺特效的進度（killcam.js）
     gone: false, // 屍體已經消失
     label: null, // hud.js 的名牌
     model, // { root, mixer, play, materials }
@@ -492,29 +494,22 @@ function updateFlash(m, dt) {
   if (!on) m.flash = null;
 }
 
-function killMonster(m) {
+function killMonster(m, weapon) {
   m.alive = false; // 血量歸零立刻設成 false
   m.state = 'dead';
-  m.deadTime = 0;
-  m.dieLength = m.model.play('die', { restart: true });
+  m.model.play('die', { restart: true });
   m.label.el.remove();
+  const isLast = game.monsters.every((x) => !x.alive);
+  playKill(m, weapon, isLast); // 定格、慢動作特寫、倒地、化成光點（killcam.js）
   game.events.emit('monster:died', { monster: m });
-  if (game.monsters.every((x) => !x.alive)) decideOutcome('won');
+  if (isLast) decideOutcome('won');
 }
 
-// 屍體：死亡動作播完，停一下，再沉到地下消失
+// 屍體：擊殺特效播完就消失
 function updateCorpse(m, dt) {
-  m.deadTime += dt;
-  const sinkStart = m.dieLength + CORPSE_TIME;
-  if (m.deadTime > sinkStart) {
-    m.body.position.y -= dt * 1.2;
-    if (m.deadTime > sinkStart + 1.5) {
-      m.object3D.visible = false;
-      m.gone = true;
-    }
-  } else if (m.hover > 0 && m.body.position.y > 0) {
-    // 飛行怪死掉會掉到地上
-    m.body.position.y = Math.max(0, m.body.position.y - dt * 4);
+  if (updateKill(m, dt)) {
+    m.object3D.visible = false;
+    m.gone = true;
   }
 }
 
@@ -561,7 +556,7 @@ function hitMonster(m, weapon, point, dir) {
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
-  if (m.hp <= 0) killMonster(m);
+  if (m.hp <= 0) killMonster(m, weapon);
   else reactToHit(m, multiplier);
 }
 

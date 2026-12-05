@@ -150,14 +150,23 @@ export function shake(amount) {
 }
 
 // 打擊停頓：讓整個遊戲停一下下。用 game.paused（鍛造台開著時不動它）。
+// 已經在停頓中又叫一次（例如打中弱點同時打死），就延長到比較晚結束的那個。
+let stopUntil = 0;
 export function hitstop(seconds) {
-  if (forgeOpen || game.paused) return;
+  if (forgeOpen) return;
+  const now = performance.now();
+  const stoppedByUs = stopUntil > now;
+  if (game.paused && !stoppedByUs) return; // 別人暫停的（例如鍛造台），不要碰
+  const until = Math.max(stopUntil, now + seconds * 1000);
+  if (until === stopUntil) return;
+  stopUntil = until;
   game.paused = true;
   clearTimeout(stopTimer);
   stopTimer = setTimeout(() => {
+    stopUntil = 0;
     // 停頓期間如果玩家打開了鍛造台，就不要幫它解除暫停
     if (!forgeOpen) game.paused = false;
-  }, seconds * 1000);
+  }, until - now);
 }
 
 export function updateFx(dt) {
