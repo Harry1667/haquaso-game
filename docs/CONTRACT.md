@@ -285,3 +285,17 @@ game.monsters[0].hp
 game.player.position.set(5, 0, -3)
 game.inventory.select(2)
 ```
+
+
+## 鍛造進度事件（給過場、音效用）
+
+`forge:stage`，內容 `{ stage, info?, weapon? }`：
+
+| stage | 什麼時候 | 附帶 |
+|---|---|---|
+| `reading` | 玩家送出照片或圖，AI 正在看（約 3–6 秒） | 無 |
+| `drawing` | AI 已經決定是什麼，正在畫武器圖（約 10–25 秒） | `info`（`weapon_name`、`element`、`attack_style`、`use`、`mode`、`skill_name` 等） |
+| `done` | 武器已放進武器欄 | `info`、`weapon` |
+| `failed` | 失敗或畫面裡沒東西 | 無 |
+
+武器的屬性在 `weapon.element`（中文字，例如 火、水、雷、風、草、鋼、冰、魔法，AI 也可能給別的字）。

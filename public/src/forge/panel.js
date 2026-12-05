@@ -238,16 +238,19 @@ export function createForgePanel(opts) {
     busy = true;
     showError('');
     setView('wait');
+    opts.onStage?.('reading', {});
     try {
       const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '' });
       // 畫面裡沒有東西：不要浪費一次畫圖，請玩家重來
       if (info.weapon_name === '空氣' || (info.source === '看不出來' && info.attack <= 1)) {
         showError(`鍛造師：「${info.reason || '我沒看到東西，拿近一點再試一次。'}」`);
         setView('input');
+        opts.onStage?.('failed', {});
         return;
       }
       renderCard(info, dataUrl);
       setView('card');
+      opts.onStage?.('drawing', { info });
 
       let imageUrl;
       let drawFailed = '';
@@ -265,6 +268,7 @@ export function createForgePanel(opts) {
       $('.f-forging').hidden = true;
 
       const weapon = opts.onWeapon(info, imageUrl);
+      opts.onStage?.('done', { info, weapon });
       clearCanvas();
       hintInput.value = '';
       if (drawFailed) {
@@ -279,6 +283,7 @@ export function createForgePanel(opts) {
       console.error('鍛造失敗：', err);
       showError(`鍛造失敗：${err.message}`);
       setView('input');
+      opts.onStage?.('failed', {});
     } finally {
       busy = false;
     }

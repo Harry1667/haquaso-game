@@ -356,6 +356,8 @@ function buildHud(status, devMode) {
   root.appendChild(toasts);
 
   panel = createForgePanel({
+    // 鍛造進度：reading 讀圖中 → drawing 畫武器圖中（已知道是什麼）→ done 完成｜failed 失敗。給過場和音效用
+    onStage: (stage, data) => game.events.emit('forge:stage', { stage, ...data }),
     root,
     canForge: status.forge,
     canModel3d: status.model3d,
