@@ -4,7 +4,7 @@
 const KEYS_DIM_AFTER = 12;
 const LOOK_TIP_AFTER = 8;
 const LOOK_TIP_TEXT = {
-  mouse: '點一下畫面，用滑鼠轉視角（Esc 放開）',
+  mouse: '點一下畫面，用滑鼠轉視角（Esc 暫停）',
   touch: '在畫面右半邊拖曳可以轉視角',
 };
 
@@ -13,7 +13,8 @@ export function createHudTips(game, root, cameraRig) {
   keys.className = 'w-keys';
   keys.innerHTML = `
     <span class="w-keys-line">WASD 移動　滑鼠 轉鏡頭　C 回正　Space 跳／滑翔</span>
-    <span class="w-keys-line">J 攻擊　Shift 翻滾　Tab 鎖定　1–8 武器　F 鍛造　H 隱藏</span>`;
+    <span class="w-keys-line">J 攻擊　Shift 翻滾　Tab 鎖定　1–8 武器　F 鍛造</span>
+    <span class="w-keys-line">Esc 暫停　H 隱藏說明</span>`;
   const lookTip = document.createElement('div');
   lookTip.className = 'w-look-tip';
   lookTip.setAttribute('role', 'status');

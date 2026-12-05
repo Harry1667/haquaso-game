@@ -6,3 +6,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1220; col
 #hud, #hud > div { position: fixed; inset: 0; pointer-events: none; }
 #fatal { position: fixed; inset: 0; z-index: 99; background: rgba(10, 12, 20, .92); color: #ffb4b4;
   padding: 40px; font-size: 18px; white-space: pre-wrap; line-height: 1.6; }
+
+/* Esc 暫停：蓋在所有介面上面（只比啟動失敗的訊息低），整片擋住滑鼠 */
+#hud > .p-pause { z-index: 90; pointer-events: auto; display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 10, 18, .62); backdrop-filter: blur(3px); }
+#hud > .p-pause[hidden] { display: none; }
+.p-pause-box { min-width: min(320px, 80vw); padding: 28px 36px 24px; border-radius: 18px; text-align: center;
+  background: rgba(20, 24, 38, .94); border: 2px solid #d9a441; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+.p-pause-title { font-size: 40px; font-weight: 900; letter-spacing: .3em; margin-right: -.3em; color: #ffd23f; }
+.p-pause-resume { margin-top: 22px; padding: 12px 34px; border: 0; border-radius: 12px; cursor: pointer;
+  font: inherit; font-size: 20px; font-weight: 800; color: #1a1408; background: #ffd23f; }
+.p-pause-resume:hover, .p-pause-resume:focus-visible { background: #ffe27a; outline: 3px solid #fff; outline-offset: 2px; }
+.p-pause-hint { margin-top: 14px; font-size: 14px; opacity: .75; }
