@@ -87,8 +87,9 @@
 
 /* 窄螢幕（直向手機）：武器欄縮小 */
 @media (max-width: 520px) {
-  .f-bar { gap: 4px; bottom: 10px; }
-  .f-slot, .f-forgebtn { width: 54px; height: 54px; }
+  .f-bar { gap: 3px; bottom: 10px; width: calc(100vw - 12px); justify-content: center; }
+  /* 8 格加鍛造鈕共 9 個，平均分掉螢幕寬度，最大 54px，不會超出螢幕 */
+  .f-slot, .f-forgebtn { flex: 1 1 0; min-width: 0; max-width: 54px; width: auto; height: auto; aspect-ratio: 1; }
   .f-forgebtn { font-size: 22px; }
   .f-forgebtn span, .f-key { display: none; }
   .f-name { bottom: 66px; font-size: 13px; }
