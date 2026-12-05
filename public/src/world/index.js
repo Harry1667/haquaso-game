@@ -283,6 +283,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     verticalSpeed = Math.sqrt(2 * GRAVITY * height);
     p.grounded = false;
     glide = false;
+    game.events.emit('player:jumped', { kind: 'pad', weapon: prop.weapon });
     mountain.bounce(prop.object.position);
     props.rebound(prop);
   }
@@ -579,6 +580,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         verticalSpeed = Math.sqrt(2 * GRAVITY * (bounce ? BOUNCE_HEIGHT : JUMP_HEIGHT));
         p.grounded = false;
         p.playAction('jump');
+        game.events.emit('player:jumped', { kind: bounce ? 'spring' : 'jump', weapon });
         if (bounce) {
           mountain.bounce(p.position);
           game.events.emit('item:used', { weapon });

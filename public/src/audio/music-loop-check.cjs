@@ -21,7 +21,7 @@ async function checkMusicLoops(makeAudioHarness) {
     assert.equal(source.active, false); assert.equal(source.disconnects, 1); assert.equal(envelope.disconnects, 1);
   };
   const h = await harness();
-  assert.equal(h.assets.entries.length, 19);
+  assert.equal(h.assets.entries.length, 20);
   assert.ok(h.assets.entries.every((a) => a.fetchCalls.length === 1 && a.decodeCalls.length === 1));
   h.mode('explore'); const first = h.activeLoops()[0], envelope = first.connections[0];
   assert.ok(first && first.buffer === h.assets.musicExplore.decodedBuffers[0]);
@@ -50,7 +50,7 @@ async function checkMusicLoops(makeAudioHarness) {
   assert.equal(h.activeLoops().length, 0);
   h.music.value = '80'; await h.music.dispatch('input'); assert.equal(h.activeLoops().length, 0);
   h.audio.update(0.016); assert.equal(h.activeLoops()[0].buffer, h.assets.musicBoss.decodedBuffers[0], '恢復時依現在Boss情境重新開始');
-  results.push('真index的19URL各一次，loop通過musicBus→duck→limiter；不自然結束、同曲不重啟、切曲最多兩聲部');
+  results.push('真index的20URL各一次，loop通過musicBus→duck→limiter；不自然結束、同曲不重啟、切曲最多兩聲部');
 
   for (const quiet of ['muted', 'hidden', 'musicZero', 'won', 'lost']) {
     const q = await harness(); q.mode('explore'); q.mode('combat');

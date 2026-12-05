@@ -1,5 +1,5 @@
 // 道具只跟隨真正使用事件與公開動作狀態，不攔截按鍵、不猜測燃料或修改世界。
-export function createUtilityAudio({ game, sound, isAudible, now, stop, duck = () => {} }) {
+export function createUtilityAudio({ game, sound, isAudible, now, stop, stopLaunch = () => {}, playSpring, duck = () => {} }) {
   const last = new Map();
   let previous = null, ready = false, rocket = false, rocketNext = 0, thrustStep = 0;
   let rungDistance = 0, rungStep = 0, ladderWeapon = null;
@@ -14,15 +14,31 @@ export function createUtilityAudio({ game, sound, isAudible, now, stop, duck = (
     if (!isAudible()) return false;
     play(); return true;
   }
-  function spring(pad) {
-    cue('spring', () => {
-      voice({ frequency: pad ? 105 : 145, duration: 0.39, volume: 0.085, type: 'triangle',
-        filter: 2400, filterEnd: 850, attack: 0.003,
-        pitchBend: [[0.035, pad ? 360 : 450], [0.105, 205], [0.19, 310], [0.3, 245]] });
-      voice({ frequency: pad ? 710 : 880, duration: 0.22, volume: 0.026,
-        filter: 3400, filterEnd: 1400, delay: 0.025 });
-      noise(780, 0.055, 0.04, { filterEnd: 1900 });
-    }, 0.2);
+  const launchVoice = (options) => sound({ category: 'launch', priority: 2, ...options });
+  function springFallback(kind) {
+    const pad = kind === 'pad';
+    launchVoice({ frequency: pad ? 105 : 145, duration: 0.39, volume: 0.085, type: 'triangle',
+      filter: 2400, filterEnd: 850, attack: 0.003,
+      pitchBend: [[0.035, pad ? 360 : 450], [0.105, 205], [0.19, 310], [0.3, 245]] });
+    launchVoice({ frequency: pad ? 710 : 880, duration: 0.22, volume: 0.026,
+      filter: 3400, filterEnd: 1400, delay: 0.025 });
+    noise(780, 0.055, 0.04, { filterEnd: 1900 });
+  }
+  function launch(kind) {
+    if (!['jump', 'spring', 'pad'].includes(kind)) return;
+    cue('launch', () => {
+      duck('launch');
+      if (kind !== 'jump') {
+        if (playSpring) playSpring(kind);
+        else springFallback(kind);
+        return;
+      }
+      // 普通起跳是短促向上推力；彈簧另有預壓縮和回彈尾韻。
+      launchVoice({ frequency: 190, duration: 0.18, volume: 0.155, type: 'triangle',
+        filter: 2600, attack: 0.004, hold: 0.022, pitchBend: [[0.095, 620], [0.16, 710]] });
+      launchVoice({ frequency: 1425, end: 1900, duration: 0.065, volume: 0.034,
+        filter: 3200, attack: 0.002, hold: 0.008, delay: 0.012 });
+    }, 0.12);
   }
   function ignition() {
     const ignited = cue('rocket', () => {
@@ -53,11 +69,12 @@ export function createUtilityAudio({ game, sound, isAudible, now, stop, duck = (
         noise(1600, 0.075, 0.045, { delay: 0.055, filterEnd: 600 });
         });
       }
-      else spring(weapon.mode === 'place');
+      else launch(weapon.mode === 'place' ? 'pad' : 'spring');
     }
   }
-  function reset() {
+  function reset(keepLaunch = false) {
     stop(); rocket = gliding = false; ready = false; previous = null; rungDistance = 0;
+    if (!keepLaunch) stopLaunch();
   }
   function placed(weapon) {
     // 梯子成功架設已有item:used提示；彈跳墊放下和踩上彈起是不同動作。
@@ -109,7 +126,7 @@ export function createUtilityAudio({ game, sound, isAudible, now, stop, duck = (
       x: player.position.x, y: player.position.y, z: player.position.z };
     const before = previous; previous = sample;
     if (!sample || ![sample.x, sample.y, sample.z, dt].every(Number.isFinite) || !isAudible() || dt <= 0) {
-      if (rocket || gliding) stop(); rocket = gliding = false; ready = false; rungDistance = 0; return;
+      if (rocket || gliding) stop(); stopLaunch(); rocket = gliding = false; ready = false; rungDistance = 0; return;
     }
     const equipment = game.inventory?.current;
     const flying = sample.action === 'fly' && player.grounded === false
@@ -148,5 +165,5 @@ export function createUtilityAudio({ game, sound, isAudible, now, stop, duck = (
       }
     }
   }
-  return { used, placed, update, reset };
+  return { used, placed, launch, springFallback, update, reset };
 }

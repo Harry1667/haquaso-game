@@ -108,6 +108,7 @@ async function makeAudioHarness(storage = new Map(), options = {}) {
   assets.gunImpact = makeAsset('gunImpact', '/src/audio/assets/gun-impact.mp3', 0.29, 14);
   assets.throwImpact = makeAsset('throwImpact', '/src/audio/assets/throw-impact.mp3', 0.38, 15);
   assets.magicImpact = makeAsset('magicImpact', '/src/audio/assets/magic-impact.mp3', 0.62, 16);
+  assets.bounceLaunch = makeAsset('bounceLaunch', '/src/audio/assets/bounce-launch.mp3', 0.65, 20);
   const enabledMusic = Array.isArray(options.musicTracks) ? options.musicTracks : [];
   for (const [i, mode] of ['explore', 'combat', 'boss'].entries()) {
     if (enabledMusic.includes(mode)) assets[`music${mode[0].toUpperCase()}${mode.slice(1)}`]
@@ -1574,6 +1575,7 @@ async function checkAudio() {
   results.push(...await require('./utility-world-check.cjs').checkUtilityWorld());
   results.push(...await require('./ui-audio-check.cjs').checkUiAudio());
   results.push(...await require('./boss-audio-check.cjs').checkBossAudio());
+  results.push(...await require('./bounce-world-check.cjs').checkBounceWorld());
   return results;
 }
 

@@ -6,8 +6,8 @@ const vm = require('node:vm');
 const THREE = require('three');
 const { makeAudioHarness, routedSources } = require('./audio-check.cjs');
 
-async function createWorldHarness({ ladder = false, fps = 60 } = {}) {
-  const h = await makeAudioHarness(new Map(), { random: () => 0.5 });
+async function createWorldHarness({ ladder = false, fps = 60, warmup = true, unlock = true, audioOptions = {} } = {}) {
+  const h = await makeAudioHarness(new Map(), { random: () => 0.5, ...audioOptions });
   const { createProps, canPlace } = await import('../world/props.js');
   const { findBlocking, slideAlong } = await import('../world/slide.js');
   const game = h.game;
@@ -43,16 +43,17 @@ async function createWorldHarness({ ladder = false, fps = 60 } = {}) {
   game.inventory.current = weapon; game.inventory.weapons = [weapon];
   game.events.emit('weapon:changed', { weapon });
   const used = []; game.events.on('item:used', ({ weapon: item }) => used.push(item));
-  await h.window.dispatch('pointerdown', { target: h.canvas }); await h.assets.flush();
-  const ctx = h.contexts[0];
-  const fx = () => routedSources(ctx, ctx.gains[1]);
+  if (unlock) await h.window.dispatch('pointerdown', { target: h.canvas });
+  await h.assets.flush();
+  const fx = () => h.contexts[0] ? routedSources(h.contexts[0], h.contexts[0].gains[1]) : [];
   function tick(realDt = 1 / fps, audioDt = Math.min(realDt, 0.05)) {
-    ctx.advance(realDt);
+    const ctx = h.contexts[0];
+    ctx?.advance(realDt);
     if (!game.paused) { game.time += Math.min(realDt, 0.05); props.update(Math.min(realDt, 0.05)); game.player.update(Math.min(realDt, 0.05)); }
     h.audio.update(audioDt); game.input.endFrame();
   }
-  for (let i = 0; i < fps; i++) tick();
-  return { ...h, ctx, tick, fx, used, props, weapon };
+  if (warmup) for (let i = 0; i < fps; i++) tick();
+  return { ...h, get ctx() { return h.contexts[0]; }, tick, fx, used, props, weapon, mountain };
 }
 
 async function checkUtilityWorld() {
@@ -202,7 +203,7 @@ async function checkUtilityWorld() {
   return results;
 }
 
-module.exports = { checkUtilityWorld };
+module.exports = { checkUtilityWorld, createWorldHarness };
 if (require.main === module) {
   if (!vm.SourceTextModule) {
     const result = require('node:child_process').spawnSync(process.execPath, ['--experimental-vm-modules', __filename], { stdio: 'inherit' });

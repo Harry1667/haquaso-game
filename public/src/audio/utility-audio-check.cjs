@@ -26,17 +26,16 @@ async function checkUtilityMix() {
     const before = h.fx().length;
     h.game.events.emit('item:used', { weapon });
     const sources = h.fx().slice(before);
-    assert.ok(sources.length >= 2, '每種道具真正使用時都有獨立分層回饋，即使BGM開啟');
+    assert.ok(sources.length >= (['grip', 'place'].includes(weapon.mode) ? 1 : 2), '每種道具真正使用時都有獨立回饋，即使BGM開啟');
     signatures.add(JSON.stringify(sources.map((source) => ({ noise: source.noise,
-      pitch: source.frequency.values.map((event) => event.value),
+      pitch: source.frequency.values.map((event) => event.value), rate: source.playbackRate.value,
       filters: [...source.routeAtStart].filter((node) => node.kind === 'filter').map((node) => node.frequency.values.map((event) => event.value)),
     }))));
     const once = h.fx().length;
     h.game.events.emit('item:used', { weapon });
     assert.equal(h.fx().length, once, '同格使用事件去重');
     if (weapon.use === 'bounce' && ['grip', 'place'].includes(weapon.mode)) {
-      const bend = sources.find((source) => !source.noise && source.frequency.values.length > 3);
-      assert.ok(bend, '彈簧有衰減反覆彎音，並非一般跳躍聲');
+      assert.ok(sources.some((source) => h.assets.bounceLaunch.decodedBuffers.includes(source.buffer)), '彈簧播放獨立回彈素材，並非一般跳躍聲');
       player.currentAction = 'jump'; player.grounded = false; player.position.y += 0.15; h.tick();
       assert.equal(h.fx().length, once, '彈跳的 item 與 jump 狀態不得雙重發聲');
     }
