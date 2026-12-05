@@ -134,6 +134,7 @@ export function buildMountain(game, startIndex, showHint) {
       return;
     }
     rockHits += 1;
+    game.events.emit('gate:hit', { gate: gates[0], weapon }); // 丙收到後扣武器耐久
     fragments.emit(impact, 0xc78b61, rockHits === 3 ? 32 : 10, rockHits === 3 ? 7 : 3.5);
     if (rockHits === 3) {
       boulder.visible = false;

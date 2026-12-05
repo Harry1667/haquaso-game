@@ -20,13 +20,14 @@ const DEV_WEAPONS = [
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
-// 開場就帶在身上的四把：鎚、劍、鏢、炸彈各一。玩家（評審）一進場就能打、能切換，想要更強或不一樣的再去鍛造。
-// 網址帶 ?empty=1 可以回到「空手開始」。
+// 開場就帶在身上的兩樣：一根很弱的木棒（不至於完全打不了），和一把敲兩下就碎的石鎚。
+// 石鎚碎掉的那一刻就是在告訴玩家：去鍛造爐做一把自己的鎚子。網址帶 ?empty=1 可以完全空手開始。
 const STARTER_WEAPONS = [
-  DEV_WEAPONS[0],
-  DEV_WEAPONS[1],
-  DEV_WEAPONS[2],
-  { name: '轟隆隆爆裂彈', kind: '爆裂彈', element: '火', attackStyle: 'shoot', attack: 6, skillName: '一次炸一片', effect: 'explode', mode: 'palm', item: '鬧鐘', durability: 8 },
+  { name: '路邊撿的木棒', kind: '木棒', element: '草', attackStyle: 'slash', attack: 2, skillName: '隨手一揮', durability: 30,
+    imageUrl: '/assets/weapons/starter-stick.png', modelUrl: '/assets/weapons/starter-stick.glb' },
+  { name: '快碎掉的石鎚', kind: '石鎚', element: '土', attackStyle: 'smash', attack: 5, skillName: '最後兩下', durability: 2,
+    imageUrl: '/assets/weapons/starter-stonehammer.png', modelUrl: '/assets/weapons/starter-stonehammer.glb',
+    breakTip: '💥 石鎚碎了！到發橘光的鍛造爐按 F，畫一把你自己的鎚子' },
 ];
 
 // 第二組測試道具（網址帶 ?dev=2）：七種特殊效果各一個，加一把錘子過第一關
@@ -105,6 +106,10 @@ export async function init(g) {
     weapon.usedSwing = weapon.swing;
     game.inventory.use(weapon);
   });
+  // 敲裂石（甲發出）也算打中一下
+  // 一次揮擊最多敲到裂石一下，所以不用像打怪那樣去重（而且甲的監聽可能比上面的 swing 計數先跑）
+  game.events.on('gate:hit', ({ weapon }) => { if (weapon) game.inventory.use(weapon); });
+  game.events.on('weapon:broken', ({ weapon }) => { if (weapon?.breakTip) toast(weapon.breakTip); });
   game.events.on('weapon:upgraded', renderBar);
   // 打贏後會顯示圖鑑，把武器欄收起來才不會蓋住
   game.events.on('game:won', () => { bar.style.display = 'none'; });
@@ -236,6 +241,7 @@ export function makeWeapon(data) {
     maxDurability: durability,
     skillName: data.skillName || '',
     use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 上升道具
+    breakTip: data.breakTip || '', // 壞掉時要跟玩家說的話（開場的石鎚用）
     effect, // '' 一般武器｜explode｜burn｜pull｜dud｜trap｜heal｜guard，見 core/rules.js
     soft: softType(data), // '' 硬的｜whip 鞭子｜chain 鎖鏈｜flail 流星錘：會甩動，見 soft.js
     // 怎麼拿、怎麼用：grip 握柄｜palm 手掌｜overhead 舉在頭上｜back 背在背上｜place 放在地上｜climb 靠牆攀爬

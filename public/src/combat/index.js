@@ -15,24 +15,25 @@ import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statu
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
 const MONSTER_DEFS = [
   {
-    type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0,
+    type: 'skeleton', name: '骷髏兵', hp: 50, weak: 'smash', resist: 'slash', hover: 0,
     hint: '骨頭怕被敲碎，刀劍砍不太動',
     speed: 2.0, attackRange: 1.6, windup: 0.45, damage: 8, cooldown: 1.3, impactAt: 0.45,
   },
   {
-    type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0,
+    type: 'flyer', name: '吵死人飛蟲', hp: 50, weak: 'shoot', resist: 'smash', hover: 2.0,
     hint: '飛得很高，敲不太到，要用射的',
     speed: 2.4, attackRange: 1.7, windup: 0.5, damage: 7, cooldown: 1.6, impactAt: 0.5,
   },
   {
-    type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4,
+    type: 'ghost', name: '期末考幽靈', hp: 50, weak: 'magic', resist: 'shoot', hover: 0.4,
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
 ];
 
-// 第一層是給人熟悉操作、打得爽的：怪的血和攻擊力打折
-const ZONE_EASE = { tier1: { hp: 0.6, damage: 0.5 } };
+// 血量的算法：用對武器（攻擊 5 左右、打中弱點兩倍）大約五下打死一隻，一把耐久 20 的武器剛好打四隻。
+// 第一層是給人熟悉操作的：怪的攻擊力打對折，血量不打折。
+const ZONE_EASE = { tier1: { hp: 1, damage: 0.5 } };
 function easedDef(def, zoneId) {
   const ease = ZONE_EASE[zoneId];
   if (!ease || !def) return def;

@@ -281,6 +281,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `game:won` | 乙 | `{}` | 魔王被打倒 |
 | `zone:entered` | 甲 | `{ zone }` | 主角第一次踏上某一層（每層只發一次；開場時第一層也會發） |
 | `gate:opened` | 甲 | `{ gate }` | 關卡被打開（岩石碎掉）或被通過 |
+| `gate:hit` | 甲 | `{ gate, weapon }` | 用對的武器敲了裂石一下（還沒碎也會發）。丙收到後扣耐久 |
 | `item:used` | 甲 | `{ weapon }` | 主角用了一次道具（用滑翔道具飄了一次、用彈跳道具跳了一次）。丙收到後扣耐久 |
 | `player:fell` | 甲 | `{}` | 主角掉下去被放回原處 |
 | `player:blocked` | 乙 | `{ weapon, monster, amount, reduced }` | 盾牌擋下一次攻擊。丙收到後扣耐久 |

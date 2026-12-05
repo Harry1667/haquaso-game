@@ -383,7 +383,10 @@ export function clearBossAttack(m) {
   if (!state) return;
   for (const mesh of state.telegraphs) disposeMesh(mesh);
   for (const bomb of state.bombs) disposeMesh(bomb.mesh);
-  if (state.wave) disposeMesh(state.wave.mesh);
+  if (state.wave) {
+    disposeMesh(state.wave.mesh);
+    if (state.wave.quake) disposeQuake(state.wave.quake);
+  }
   state.telegraphs = [];
   state.bombs = [];
   state.wave = null;
@@ -472,6 +475,110 @@ function startAttack(m, game) {
 }
 
 // 固定環帶寬度，視覺和碰撞都維持同一個厚度，不會隨半徑越變越粗。
+// ---------- 震波的地裂表現 ----------
+// 光環掃過的地方：地面裂開發紅光、石塊被頂起來再落下、前緣有一道火牆。只是畫面，判定仍然用光環的半徑。
+const QUAKE_ROCKS = 220;
+const QUAKE_CRACKS = 18;
+const ROCK_TIME = 0.6; // 一塊石頭從頂起到落回去的秒數
+const quakeDummy = new THREE.Object3D();
+function createQuake(game, m, max) {
+  const group = new THREE.Group();
+  group.position.copy(m.position);
+  group.position.y += 0.06;
+  group.renderOrder = 4;
+  // 放射狀的裂縫：鋸齒狀的發光條，長度跟著震波往外長
+  const cracks = [];
+  for (let i = 0; i < QUAKE_CRACKS; i += 1) {
+    const angle = (i / QUAKE_CRACKS) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+    const points = [];
+    const steps = 14;
+    for (let k = 0; k <= steps; k += 1) {
+      const r = m.radius * 0.8 + (max - m.radius * 0.8) * (k / steps);
+      const side = k === 0 ? 0 : (Math.random() - 0.5) * 0.9;
+      const width = 0.2 * (1 - k / steps) + 0.05;
+      const cx = Math.cos(angle) * r - Math.sin(angle) * side;
+      const cz = Math.sin(angle) * r + Math.cos(angle) * side;
+      points.push(cx - Math.sin(angle) * width, 0, cz + Math.cos(angle) * width, cx + Math.sin(angle) * width, 0, cz - Math.cos(angle) * width);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    const index = [];
+    for (let k = 0; k < steps; k += 1) index.push(k * 2, k * 2 + 1, k * 2 + 2, k * 2 + 1, k * 2 + 3, k * 2 + 2);
+    geometry.setIndex(index);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0xff5a1c, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    mesh.frustumCulled = false;
+    geometry.setDrawRange(0, 0);
+    group.add(mesh);
+    cracks.push({ mesh, steps, from: m.radius * 0.8, span: max - m.radius * 0.8 });
+  }
+  // 被頂起來的石塊：每一塊有固定的位置，震波到了才跳起來
+  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x4a362e, emissive: 0xff4a12, emissiveIntensity: 0.16, roughness: 1, flatShading: true }), QUAKE_ROCKS);
+  rocks.frustumCulled = false;
+  const seeds = [];
+  for (let i = 0; i < QUAKE_ROCKS; i += 1) {
+    const r = m.radius + Math.random() ** 0.7 * (max - m.radius);
+    seeds.push({ angle: Math.random() * Math.PI * 2, r, size: 0.12 + Math.random() * 0.3, height: 0.6 + Math.random() * 1.6, spin: (Math.random() - 0.5) * 9, start: -1 });
+    quakeDummy.scale.setScalar(0);
+    quakeDummy.updateMatrix();
+    rocks.setMatrixAt(i, quakeDummy.matrix);
+  }
+  group.add(rocks);
+  // 前緣的火牆
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 72, 1, true), new THREE.MeshBasicMaterial({ color: 0xff8a2c, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+  wall.frustumCulled = false;
+  group.add(wall);
+  game.scene.add(group);
+  return { group, cracks, rocks, seeds, wall, age: 0, dust: 0, rumble: 0 };
+}
+
+function updateQuake(quake, radius, dt, m) {
+  quake.age += dt;
+  for (const crack of quake.cracks) {
+    const done = THREE.MathUtils.clamp((radius - crack.from) / crack.span, 0, 1);
+    crack.mesh.geometry.setDrawRange(0, Math.floor(done * crack.steps) * 6);
+    crack.mesh.material.opacity = 0.7 + Math.sin(quake.age * 22) * 0.25;
+  }
+  for (let i = 0; i < quake.seeds.length; i += 1) {
+    const seed = quake.seeds[i];
+    if (seed.start < 0 && radius >= seed.r) seed.start = quake.age;
+    if (seed.start < 0) continue;
+    const t = (quake.age - seed.start) / ROCK_TIME;
+    if (t >= 1.15) continue;
+    const up = t < 1 ? Math.sin(Math.PI * t) : 0;
+    quakeDummy.position.set(Math.cos(seed.angle) * seed.r, up * seed.height, Math.sin(seed.angle) * seed.r);
+    quakeDummy.rotation.set(t * seed.spin, seed.angle, t * seed.spin * 0.7);
+    quakeDummy.scale.setScalar(t < 1 ? seed.size * (0.5 + up * 0.7) : 0);
+    quakeDummy.updateMatrix();
+    quake.rocks.setMatrixAt(i, quakeDummy.matrix);
+  }
+  quake.rocks.instanceMatrix.needsUpdate = true;
+  const pulse = 1.5 + Math.sin(quake.age * 26) * 0.35;
+  quake.wall.scale.set(radius, pulse, radius);
+  quake.wall.position.y = pulse / 2;
+  // 前緣的塵土和持續的晃動
+  quake.dust -= dt;
+  if (quake.dust <= 0) {
+    quake.dust = 0.05;
+    for (let k = 0; k < 3; k += 1) {
+      const a = Math.random() * Math.PI * 2;
+      burst(new THREE.Vector3(m.position.x + Math.cos(a) * radius, m.position.y + 0.2, m.position.z + Math.sin(a) * radius), k ? 0x8a6a55 : 0xffa040, { count: 5, speed: 3, up: 4, lifeTime: 0.5 });
+    }
+  }
+  quake.rumble -= dt;
+  if (quake.rumble <= 0) {
+    quake.rumble = 0.12;
+    shake(0.09);
+  }
+}
+
+function disposeQuake(quake) {
+  quake.group.removeFromParent();
+  quake.group.traverse((node) => {
+    node.geometry?.dispose();
+    node.material?.dispose();
+  });
+}
+
 function setWaveRadius(mesh, radius) {
   const positions = mesh.geometry.attributes.position;
   const split = positions.count / 2;
@@ -520,9 +627,11 @@ function releaseAttack(m, game) {
     mesh.rotation.x = -Math.PI / 2;
     const offset = Math.hypot(m.position.x - m.zone.center.x, m.position.z - m.zone.center.z);
     state.wave = { mesh, radius: m.radius, hit: false, max: m.zone.radius + offset + 1 };
+    state.wave.quake = createQuake(game, m, state.wave.max);
     mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), state.wave.max + WAVE_SPEED * 0.05 + WAVE_HALF_WIDTH);
     setWaveRadius(mesh, state.wave.radius);
-    shake(0.2);
+    shake(0.6);
+    burst(at, 0xff7a2a, { count: 60, speed: 9, up: 6, lifeTime: 0.8 });
   }
 }
 
@@ -559,6 +668,7 @@ function updateActiveAttack(m, dt, game) {
   const previous = wave.radius;
   wave.radius += dt * WAVE_SPEED;
   setWaveRadius(wave.mesh, wave.radius);
+  if (wave.quake) updateQuake(wave.quake, wave.radius, dt, m);
   // 使用前後半徑掃過的區間，避免低幀率時震波穿過玩家卻沒有判定。
   const distance = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
   if (!wave.hit && distance >= previous - WAVE_HALF_WIDTH && distance <= wave.radius + WAVE_HALF_WIDTH) {
