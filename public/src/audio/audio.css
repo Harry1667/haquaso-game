@@ -1,0 +1,11 @@
+/* 音效按鈕保留右上角的觸控空間，並避開瀏海。 */
+#hud-audio { z-index: 40; }
+.c-audio-toggle { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+  width: 46px; height: 46px; border: 1px solid #c5a77c; border-radius: 14px; background: #1a202eed;
+  color: #fff; font: inherit; font-size: 23px; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+  box-shadow: 0 3px 10px #0005; transition: background .15s; }
+.c-audio-toggle:hover { background: #3a3440; }
+.c-audio-toggle:active { background: #655038; }
+.c-audio-toggle:focus-visible { outline: 3px solid #ffe3a6; outline-offset: 3px; }
+.c-audio-toggle:disabled { opacity: .5; }
+@media (prefers-reduced-motion: reduce) { .c-audio-toggle { transition: none; } }

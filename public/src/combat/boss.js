@@ -1,4 +1,4 @@
-// 乙：熔渣魔。外觀集中在 createBossAppearance，日後可只替換成無骨架的模型。
+// 乙：熔渣魔。程序化卡通岩甲、熔爐核心與動作表現；戰鬥數值維持原設定。
 import * as THREE from 'three';
 import { STYLE_LABEL } from '../core/rules.js';
 import { burst, ring, shake } from './fx.js';
@@ -22,124 +22,253 @@ const WAVE_SPEED = 7;
 const WAVE_HEIGHT = 0.65;
 const WAVE_HALF_WIDTH = 0.42;
 
-// 所有身體、裂縫、臉與半熔武器都在這一個外觀函式中，沒有載入外部素材。
+// 岩甲、裂縫與兵器殘骸都由幾何生成。大塊輪廓共用幾何，不需要貼圖或外部模型。
 export function createBossAppearance() {
   const root = new THREE.Group();
   root.name = '熔渣魔外觀';
-  const iron = new THREE.MeshStandardMaterial({ color: 0x292c32, roughness: 0.72, metalness: 0.6 });
-  const crust = new THREE.MeshStandardMaterial({ color: 0x191b20, roughness: 0.9, metalness: 0.35 });
-  const glow = new THREE.MeshStandardMaterial({ color: 0xff6223, emissive: 0xff521a, emissiveIntensity: 2.2, roughness: 0.5 });
-  const inner = new THREE.MeshStandardMaterial({ color: 0xffb23d, emissive: 0xff7b16, emissiveIntensity: 2.8 });
-  const black = new THREE.MeshStandardMaterial({ color: 0x030406, roughness: 1 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x777b82, roughness: 0.48, metalness: 0.8 });
-  const handle = new THREE.MeshStandardMaterial({ color: 0x392d26, roughness: 0.95 });
-  const materials = [iron, crust, glow, inner, black, steel, handle];
-  const moving = [];
+  const gradient = new THREE.DataTexture(Uint8Array.from([88, 170, 255]), 3, 1, THREE.RedFormat);
+  gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
+  gradient.needsUpdate = true;
+  const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap: gradient, ...extra });
+  const iron = toon(0x424755);
+  const crust = toon(0x232633);
+  const glow = toon(0xff6223, { emissive: 0xff521a, emissiveIntensity: 1.25 });
+  const lava = toon(0xff7630, { emissive: 0xff3c12, emissiveIntensity: 0.8 });
+  const ash = toon(0x777887);
+  const steel = toon(0xb3bbc3);
+  const handle = toon(0x684b3e);
+  const black = toon(0x100e1a);
+  const outline = toon(0x100e1a, { side: THREE.BackSide });
+  // 第三個材質仍是弱點發光材質，保留既有驗證與受擊閃光所用的介面。
+  const materials = [iron, crust, glow, lava, ash, steel, handle, black, outline];
+  const rock = new THREE.IcosahedronGeometry(1, 0);
+  rock.computeVertexNormals();
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  const shard = new THREE.ConeGeometry(1, 1, 4);
+  const pieces = [];
 
-  function mesh(geometry, material, position, scale = [1, 1, 1], parent = root) {
+  function mesh(geometry, material, parent, position = [0, 0, 0], scale = [1, 1, 1]) {
     const part = new THREE.Mesh(geometry, material);
     part.position.set(...position);
     part.scale.set(...scale);
-    part.castShadow = true;
-    part.receiveShadow = true;
+    part.castShadow = material !== outline;
+    part.receiveShadow = material !== outline;
     parent.add(part);
     return part;
   }
 
-  // 球面頂點稍微扭曲，避免變成整齊、可愛的圓球堆。
-  function slagGeometry(seed) {
-    const geometry = new THREE.SphereGeometry(1, 19, 13);
-    const positions = geometry.attributes.position;
-    for (let i = 0; i < positions.count; i += 1) {
-      const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
-      const r = 1 + 0.085 * Math.sin(x * 7 + seed) * Math.cos(z * 9 - seed) + 0.035 * Math.sin(y * 12);
-      positions.setXYZ(i, x * r, y * r, z * r);
-    }
-    geometry.computeVertexNormals();
-    return geometry;
+  function group(name, parent, position) {
+    const part = new THREE.Group();
+    part.name = name;
+    part.position.set(...position);
+    parent.add(part);
+    return part;
   }
 
-  const lumps = [
-    [[0, 0.34, 0], [2.86, 0.34, 2.35]],
-    [[-0.38, 1.15, 0], [2.35, 1.14, 1.93]],
-    [[0.22, 2.3, -0.12], [1.87, 1.45, 1.52]],
-    [[-0.12, 3.3, -0.3], [1.28, 0.96, 1.08]],
-    [[-2.0, 0.48, 0.55], [0.98, 0.48, 1.2]],
-    [[2.03, 0.42, 0.4], [0.95, 0.42, 1.18]],
-    [[0.7, 0.21, 2.0], [1.18, 0.21, 0.75]],
-  ];
-  lumps.forEach(([position, scale], index) => {
-    const part = mesh(slagGeometry(index * 2.3), index % 3 === 0 ? crust : iron, position, scale);
-    moving.push({ part, base: part.scale.clone(), phase: index * 1.4 });
-  });
+  // 每塊岩甲包含自己的黑邊和裝飾；死亡時整塊分離，不會留下懸空武器。
+  function chunk(name, parent, position, scale, material = iron) {
+    const part = group(name, parent, position);
+    mesh(rock, material, part, [0, 0, 0], scale);
+    mesh(rock, outline, part, [0, 0, 0], scale.map((value) => value * 1.035));
+    pieces.push({ part });
+    return part;
+  }
 
-  // 不規則折線沿熔渣表面發亮，線段分開避免交叉的管線穿過體內。
-  const cracks = [
-    [[-1.45, 2.7, 1.03], [-1.05, 2.3, 1.45], [-1.23, 1.85, 1.64], [-0.85, 1.4, 1.85], [-1.12, 0.8, 1.96]],
-    [[0.75, 3.85, 0.45], [0.9, 3.3, 0.92], [1.3, 2.9, 1.05], [1.18, 2.45, 1.25]],
-    [[1.7, 1.8, 1.25], [1.96, 1.35, 1.34], [1.7, 0.95, 1.72], [2.2, 0.5, 1.63]],
-    [[-0.1, 1.15, 1.98], [0.25, 0.74, 2.03], [0.03, 0.33, 2.32]],
-    [[-1.1, 3.2, -0.5], [-1.64, 2.65, -0.72], [-1.8, 1.95, -0.81], [-2.05, 1.3, -0.5]],
-    [[0.9, 2.95, -1.05], [0.6, 2.35, -1.53], [1.0, 1.8, -1.55], [0.7, 1.2, -1.86]],
-  ];
-  for (const points of cracks) {
+  function seam(parent, points, radius = 0.04, material = lava) {
     const curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)));
-    mesh(new THREE.TubeGeometry(curve, 18, 0.055, 5, false), glow, [0, 0, 0]);
+    return mesh(new THREE.TubeGeometry(curve, Math.max(8, points.length * 3), radius, 4, false), material, parent);
   }
 
-  // 獨眼藏在銳利眉骨下，爐口保持深黑、內層熾亮。
-  mesh(new THREE.SphereGeometry(1, 20, 12), black, [0.05, 3.13, 1.02], [0.88, 0.39, 0.25]);
-  mesh(new THREE.SphereGeometry(1, 20, 12), inner, [0.05, 3.1, 1.23], [0.6, 0.25, 0.12]);
-  mesh(new THREE.SphereGeometry(1, 12, 10), black, [0.05, 3.1, 1.35], [0.075, 0.23, 0.04]);
-  const browLeft = mesh(new THREE.BoxGeometry(1.06, 0.25, 0.35), crust, [-0.42, 3.43, 1.15]);
-  browLeft.rotation.z = -0.22;
-  const browRight = mesh(new THREE.BoxGeometry(1.06, 0.25, 0.35), crust, [0.51, 3.43, 1.15]);
-  browRight.rotation.z = 0.22;
-  mesh(new THREE.SphereGeometry(1, 20, 12), black, [0.02, 1.94, 1.55], [0.91, 0.62, 0.22]);
-  mesh(new THREE.SphereGeometry(1, 18, 12), glow, [0.02, 1.92, 1.72], [0.68, 0.43, 0.075]);
-  mesh(new THREE.SphereGeometry(1, 14, 10), inner, [0.02, 1.78, 1.79], [0.48, 0.18, 0.045]);
-  for (let i = 0; i < 5; i += 1) {
-    const tooth = mesh(new THREE.ConeGeometry(0.13, 0.4, 4), crust, [-0.56 + i * 0.28, 2.25, 1.8]);
-    tooth.rotation.z = Math.PI;
+  const torso = group('上半身重心', root, [0, 1.9, 0]);
+  const chest = chunk('熔爐胸甲', torso, [0, 0.56, 0], [1.45, 1.1, 1.0]);
+  const waist = chunk('腰部爐渣', torso, [0, -0.44, -0.08], [1.15, 0.66, 0.85], crust);
+  chunk('左胸岩板', torso, [-0.94, 0.6, 0.46], [0.66, 0.8, 0.54], ash).rotation.z = -0.22;
+  chunk('右胸岩板', torso, [0.95, 0.7, 0.34], [0.67, 0.72, 0.58], crust).rotation.z = 0.35;
+  for (const side of [-1, 1]) {
+    chunk(side < 0 ? '左腿' : '右腿', root, [side * 0.8, 0.94, 0], [0.68, 0.91, 0.66], crust);
+    const foot = chunk(side < 0 ? '左岩足' : '右岩足', root, [side * 0.92, 0.4, 0.45], [0.84, 0.44, 1.03]);
+    seam(foot, [[-0.4, 0.15, 0.67], [-0.1, 0.23, 0.8], [0.18, 0.08, 0.86]], 0.045);
   }
 
-  // 只露出被吞噬武器的一部分，柄和熔斷刃都傾斜插入身體。
-  const weaponPlacements = [
-    [-1.25, 2.72, -0.42, -0.55, 0.18], [1.18, 2.35, -0.45, 0.6, -0.35],
-    [-1.78, 1.5, 0.1, -0.95, 0.3], [0.35, 3.6, -0.7, 0.28, -0.45],
-  ];
-  weaponPlacements.forEach(([x, y, z, tilt, lean], index) => {
-    const weapon = new THREE.Group();
-    weapon.position.set(x, y, z);
-    weapon.rotation.set(lean, index * 1.8, tilt);
-    root.add(weapon);
-    mesh(new THREE.BoxGeometry(0.16, 1.0, 0.16), handle, [0, 0.3, 0], [1, 1, 1], weapon);
-    if (index === 1) {
-      mesh(new THREE.BoxGeometry(0.95, 0.4, 0.46), steel, [0, 0.94, 0], [1, 1, 1], weapon);
-    } else {
-      mesh(new THREE.BoxGeometry(0.62, 0.12, 0.18), steel, [0, 0.74, 0], [1, 1, 1], weapon);
-      mesh(new THREE.BoxGeometry(0.27, 0.47, 0.09), steel, [0, 0.94, 0], [1, 1, 1], weapon);
-      mesh(new THREE.BoxGeometry(0.28, 0.09, 0.1), glow, [0, 1.19, 0], [1, 1, 1], weapon);
+  // 兩隻長臂與寬大的岩拳形成清楚的人形；右拳稍大，拍擊方向更容易辨認。
+  const leftArm = group('左臂關節', torso, [-1.48, 0.88, 0]);
+  const rightArm = group('右臂關節', torso, [1.48, 0.88, 0]);
+  for (const [index, arm] of [leftArm, rightArm].entries()) {
+    const side = index === 0 ? -1 : 1;
+    const shoulder = chunk(`${side < 0 ? '左' : '右'}肩甲`, arm, [side * 0.12, 0, 0], [0.77, 0.66, 0.75], crust);
+    chunk(`${side < 0 ? '左' : '右'}前臂`, arm, [side * 0.22, -0.55, 0], [0.53, 0.7, 0.53]);
+    const fist = chunk(`${side < 0 ? '左' : '右'}熔岩拳`, arm, [side * 0.33, -1.12, 0.2], [0.67 + index * 0.12, 0.7, 0.72]);
+    seam(shoulder, [[-0.35, 0.3, 0.5], [-0.14, 0.06, 0.66], [0.12, -0.1, 0.64], [0.3, -0.35, 0.48]]);
+    seam(fist, [[-0.4, 0.32, 0.48], [-0.18, 0.1, 0.64], [0.16, 0.2, 0.64], [0.36, -0.2, 0.5]], 0.055);
+    for (let finger = 0; finger < 3; finger += 1) {
+      mesh(box, crust, fist, [-0.32 + finger * 0.32, -0.24, 0.54], [0.25, 0.46, 0.24]);
     }
-  });
+  }
+  seam(chest, [[-0.8, 0.65, 0.58], [-0.54, 0.38, 0.83], [-0.7, 0.05, 0.82], [-0.45, -0.36, 0.87]], 0.055);
+  seam(chest, [[0.64, 0.7, 0.64], [0.79, 0.43, 0.75], [0.56, 0.15, 0.95], [0.8, -0.25, 0.7]], 0.055);
+  seam(chest, [[-0.75, 0.55, -0.62], [-0.44, 0.25, -0.92], [-0.6, -0.35, -0.75]], 0.055);
+  seam(waist, [[-0.6, 0.15, 0.59], [-0.15, 0.28, 0.75], [0.2, 0.04, 0.8], [0.6, 0.1, 0.58]], 0.05);
+
+  // 矮厚頭部、倒八眉和爐柵嘴；頭頂三根不等高的冷卻爐渣形成獨特剪影。
+  const head = chunk('爐冠頭部', torso, [0, 1.73, 0.03], [0.88, 0.66, 0.72], crust);
+  mesh(box, black, head, [0, 0.02, 0.61], [1.22, 0.28, 0.13]);
+  for (const side of [-1, 1]) {
+    const eye = mesh(box, lava, head, [side * 0.31, 0.02, 0.69], [0.43, 0.09, 0.035]);
+    eye.rotation.z = side * 0.17;
+    mesh(box, iron, head, [side * 0.34, 0.2, 0.63], [0.66, 0.18, 0.24]).rotation.z = side * 0.2;
+  }
+  mesh(box, lava, head, [0, -0.3, 0.56], [0.74, 0.24, 0.12]);
+  for (let i = 0; i < 4; i += 1) mesh(box, crust, head, [-0.3 + i * 0.2, -0.3, 0.65], [0.09, 0.32, 0.1]);
+  for (const [x, y, lean] of [[-0.48, 0.47, 0.25], [0.08, 0.58, -0.1], [0.5, 0.4, -0.28]]) {
+    const horn = mesh(shard, iron, head, [x, y, -0.1], [0.23, 0.52, 0.26]);
+    horn.rotation.z = lean;
+  }
+
+  // 胸口是一圈厚岩框包住的熔爐。四色加四個幾何圖示，辨識不只依賴顏色。
+  const furnace = group('弱點熔爐', chest, [0, -0.02, 0.92]);
+  mesh(new THREE.TorusGeometry(0.65, 0.15, 5, 12), black, furnace);
+  const core = mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.12, 12), glow, furnace, [0, 0, 0.03]);
+  core.rotation.x = Math.PI / 2;
+  const pulseRing = mesh(new THREE.TorusGeometry(0.73, 0.045, 4, 24), glow, furnace, [0, 0, 0.05]);
+  for (let i = 0; i < 6; i += 1) {
+    const angle = i / 6 * Math.PI * 2;
+    mesh(rock, ash, furnace, [Math.sin(angle) * 0.68, Math.cos(angle) * 0.68, 0.14], [0.08, 0.08, 0.06]);
+  }
+  const icons = Object.fromEntries(WEAKNESSES.map((style) => [style, group(`弱點圖示-${style}`, furnace, [0, 0, 0.15])]));
+  mesh(box, black, icons.smash, [0, -0.1, 0], [0.12, 0.58, 0.06]);
+  mesh(box, black, icons.smash, [0, 0.2, 0], [0.58, 0.22, 0.08]);
+  mesh(box, black, icons.slash, [0, 0.05, 0], [0.13, 0.55, 0.06]);
+  mesh(shard, black, icons.slash, [0, 0.37, 0], [0.12, 0.18, 0.05]);
+  mesh(box, black, icons.slash, [0, -0.22, 0], [0.4, 0.08, 0.06]);
+  mesh(box, black, icons.slash, [0, -0.32, 0], [0.09, 0.2, 0.06]);
+  const bowIcon = mesh(new THREE.TorusGeometry(0.31, 0.04, 4, 16, Math.PI), black, icons.shoot, [-0.1, 0, 0]);
+  bowIcon.rotation.z = -Math.PI / 2;
+  mesh(box, black, icons.shoot, [-0.1, 0, 0], [0.04, 0.62, 0.06]);
+  mesh(box, black, icons.shoot, [0.08, 0, 0.02], [0.6, 0.045, 0.06]);
+  mesh(shard, black, icons.shoot, [0.39, 0, 0.02], [0.1, 0.18, 0.05]).rotation.z = -Math.PI / 2;
+  const star = new THREE.Shape();
+  for (let i = 0; i < 8; i += 1) {
+    const a = i * Math.PI / 4;
+    const radius = i % 2 === 0 ? 0.4 : 0.12;
+    if (i === 0) star.moveTo(Math.sin(a) * radius, Math.cos(a) * radius);
+    else star.lineTo(Math.sin(a) * radius, Math.cos(a) * radius);
+  }
+  star.closePath();
+  mesh(new THREE.ShapeGeometry(star), black, icons.magic);
+  for (const [style, icon] of Object.entries(icons)) icon.visible = style === 'smash';
+
+  // 吞下的兵器露在不同輪廓上：劍柄、缺口斧刃、斷弦弓、嵌晶法杖頭。
+  const sword = group('半熔劍柄', chest, [-1.05, 0.8, -0.32]);
+  sword.rotation.set(-0.18, 0.22, 0.38);
+  mesh(box, steel, sword, [0, 0.18, 0], [0.21, 0.66, 0.09]);
+  mesh(box, lava, sword, [0, 0.03, 0], [0.3, 0.14, 0.15]);
+  mesh(box, steel, sword, [0, 0.53, 0], [0.7, 0.12, 0.15]);
+  mesh(box, handle, sword, [0, 0.83, 0], [0.17, 0.5, 0.17]);
+  mesh(rock, steel, sword, [0, 1.12, 0], [0.18, 0.15, 0.14]);
+  const axe = group('熔斷斧刃', chest, [1.17, 0.24, -0.26]);
+  axe.rotation.z = -0.65;
+  mesh(box, handle, axe, [0, 0.45, 0], [0.15, 1.25, 0.15]);
+  const blade = new THREE.Shape();
+  blade.moveTo(0.04, 0.46); blade.lineTo(0.52, 0.37); blade.lineTo(0.8, 0.54);
+  blade.lineTo(0.64, 0.7); blade.lineTo(0.78, 0.87); blade.lineTo(0.5, 1.04); blade.lineTo(0.04, 0.91); blade.closePath();
+  mesh(new THREE.ExtrudeGeometry(blade, { depth: 0.13, bevelEnabled: false }), steel, axe);
+  const bow = group('斷弦弓殘骸', waist, [-1.02, 0.28, -0.15]);
+  bow.rotation.set(0.12, -0.3, -0.45);
+  seam(bow, [[0, -0.55, 0], [-0.4, -0.3, 0], [-0.55, 0.16, 0], [-0.32, 0.7, 0], [0, 0.95, 0]], 0.065, handle);
+  seam(bow, [[0, 0.95, 0], [-0.07, 0.54, 0], [0.05, 0.36, 0]], 0.018, steel);
+  const staff = group('法杖結晶殘骸', chest, [0.8, 1.0, -0.5]);
+  staff.rotation.set(-0.25, 0, -0.24);
+  mesh(box, handle, staff, [0, 0.3, 0], [0.12, 0.9, 0.12]);
+  mesh(new THREE.TorusGeometry(0.22, 0.045, 4, 8), steel, staff, [0, 0.77, 0]);
+  mesh(new THREE.OctahedronGeometry(0.17), lava, staff, [0, 0.77, 0]);
 
   for (const material of materials) {
     material.userData.baseEmissive = { color: material.emissive.clone(), intensity: material.emissiveIntensity };
   }
-  return {
-    root, materials,
-    animate(time, deathProgress) {
-      for (const { part, base, phase } of moving) {
-        const breath = Math.sin(time * 1.8 + phase) * 0.024;
-        part.scale.set(base.x * (1 - breath), base.y * (1 + breath * 1.8), base.z * (1 - breath));
+  let timeNow = 0;
+  let pose = { attack: '', phase: 'idle', progress: 0, since: 0 };
+  let weakChangedAt = -Infinity;
+  let shattered = false;
+
+  function setPose(attack, phase, progress = 0) {
+    if (pose.attack !== attack || pose.phase !== phase) pose.since = timeNow;
+    pose.attack = attack;
+    pose.phase = phase;
+    pose.progress = THREE.MathUtils.clamp(progress, 0, 1);
+  }
+
+  function shatter(progress) {
+    if (!shattered) {
+      root.updateMatrixWorld(true);
+      // 保留最後攻擊姿勢的世界轉換，再以根節點為基準各自崩落。
+      for (const [index, piece] of pieces.entries()) {
+        root.attach(piece.part);
+        piece.from = piece.part.position.clone();
+        piece.rotation = piece.part.rotation.clone();
+        piece.scale = piece.part.scale.clone();
+        const angle = index * 2.399963;
+        piece.dx = Math.sin(angle) * (0.65 + index % 3 * 0.25);
+        piece.dz = Math.cos(angle) * (0.65 + index % 4 * 0.2);
       }
-      root.scale.set(1 + deathProgress * 0.18, 1 - deathProgress * 0.78, 1 + deathProgress * 0.18);
+      shattered = true;
+    }
+    for (const [index, piece] of pieces.entries()) {
+      const p = Math.min(1, Math.max(0, progress * 1.25 - index % 4 * 0.06));
+      piece.part.position.set(piece.from.x + piece.dx * p, Math.max(0.18, piece.from.y * (1 - p * p) + Math.sin(p * Math.PI) * 0.22), piece.from.z + piece.dz * p);
+      piece.part.rotation.set(piece.rotation.x + p * (index % 2 ? 1.2 : -1.0), piece.rotation.y + p * piece.dx, piece.rotation.z + p * piece.dz);
+      piece.part.scale.copy(piece.scale).multiplyScalar(1 - p * 0.28);
+    }
+  }
+
+  return {
+    root, materials, setPose,
+    animate(time, deathProgress) {
+      timeNow = time;
+      if (deathProgress > 0) { shatter(deathProgress); return; }
+      const breath = Math.sin(time * 1.6) * 0.035;
+      torso.position.y = 1.9 + breath;
+      torso.rotation.set(0, 0, 0);
+      head.rotation.set(0, 0, Math.sin(time * 0.9) * 0.025);
+      leftArm.rotation.set(0.06, 0, -0.1);
+      rightArm.rotation.set(-0.06, 0, 0.1);
+      // 僅縮放核心和光環，不覆寫材質，保留受擊閃白與擊殺消散的控制權。
+      const pulse = Math.max(0, 1 - (time - weakChangedAt) / 0.85);
+      furnace.scale.setScalar(1 + Math.sin(time * 2.5) * 0.025 + pulse * 0.18);
+      pulseRing.scale.setScalar(1 + pulse * 0.38);
+      const t = pose.phase === 'windup' ? pose.progress : 1;
+      const wind = t * t * (3 - 2 * t);
+      const release = Math.min(1, Math.max(0, (time - pose.since) / 0.22));
+      if (pose.attack === 'slap') {
+        // 拍擊：巨拳明顯舉至身後，鎖定扇形後才朝前掃下。
+        torso.rotation.y = pose.phase === 'windup' ? -0.45 * wind : -0.45 + release * 0.9;
+        rightArm.rotation.x = pose.phase === 'windup' ? 2.65 * wind : 2.65 - release * 4;
+        rightArm.rotation.z = pose.phase === 'windup' ? -0.6 * wind : -0.6 + release * 0.85;
+        leftArm.rotation.x = -0.35 * wind;
+      } else if (pose.attack === 'bombs') {
+        // 熔渣彈：雙臂向外張、昂頭蓄力，出彈時胸口前挺。
+        const charge = pose.phase === 'windup' ? wind : 1 - release * 0.8;
+        leftArm.rotation.z = -1.05 * charge;
+        rightArm.rotation.z = 1.05 * charge;
+        leftArm.rotation.x = rightArm.rotation.x = -1.6 * charge;
+        head.rotation.x = -0.45 * charge;
+        torso.rotation.x = -0.17 * charge;
+      } else if (pose.attack === 'shockwave') {
+        // 震波：下蹲、雙拳高舉；落招時同時砸地，與單手拍擊清楚區別。
+        const charge = pose.phase === 'windup' ? wind : 1 - release;
+        torso.position.y -= pose.phase === 'windup' ? 0.45 * wind : 0.45 + release * 0.15;
+        torso.rotation.x = 0.14 * wind;
+        leftArm.rotation.x = rightArm.rotation.x = -2.8 * charge;
+        leftArm.rotation.z = -0.25 * charge;
+        rightArm.rotation.z = 0.25 * charge;
+      }
     },
     setWeakness(style) {
-      const color = CRACK_COLORS[style];
+      const color = CRACK_COLORS[style] ?? CRACK_COLORS.smash;
       glow.color.setHex(color);
       glow.emissive.setHex(color);
       glow.userData.baseEmissive.color.setHex(color);
+      for (const [key, icon] of Object.entries(icons)) icon.visible = key === style;
+      weakChangedAt = timeNow;
     },
   };
 }
@@ -206,6 +335,7 @@ export function clearBossAttack(m) {
   state.phase = 'idle';
   state.timer = 1.5;
   m.state = 'idle';
+  m.model.setPose('', 'idle');
 }
 
 function marker(game, geometry, at, color = 0xff341d, opacity = 0.5) {
@@ -261,6 +391,7 @@ function startAttack(m, game) {
   state.yaw = m.object3D.rotation.y;
   m.state = 'windup';
   m.model.play('attack', { restart: true });
+  m.model.setPose(state.attack, 'windup', 0);
   const ground = m.position.clone();
   ground.y = m.zone.center.y + 0.065;
   if (state.attack === 'slap') {
@@ -302,6 +433,7 @@ function releaseAttack(m, game) {
   const state = m.boss;
   state.phase = 'active';
   m.state = 'recover';
+  m.model.setPose(state.attack, 'active', 1);
   const p = game.player;
   if (state.attack === 'slap') {
     const dx = p.position.x - m.position.x, dz = p.position.z - m.position.z;
@@ -403,6 +535,7 @@ export function updateBoss(m, dt, game) {
   for (const telegraph of state.telegraphs) telegraph.material.opacity = 0.42 + Math.sin(game.time * 11) * 0.16;
   if (state.phase === 'windup') {
     state.timer -= dt;
+    m.model.setPose(state.attack, 'windup', 1 - state.timer / WINDUPS[state.attack]);
     if (state.timer <= 0) releaseAttack(m, game);
     return;
   }
