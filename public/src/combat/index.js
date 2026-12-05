@@ -8,6 +8,7 @@ import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
 import { initKillcam, playKill, updateKill, updateKillCamera } from './killcam.js';
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
+import { initEffects, updateEffects, useEffect, impactEffect, landEffect, guardDamage, THROWN_EFFECTS } from './effects.js';
 import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statusTimeScale, isRooted, isFeared, takeBlind } from './status.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
@@ -77,7 +78,7 @@ export async function init(g) {
   initHud(root);
   initFx(game);
   initKillcam(game, root);
-  initProjectiles(game, hitMonster);
+  initProjectiles(game, hitMonster, landEffect);
   game.monsters = [];
   startTier = Number(game.player.zone.id.slice(4));
   // 模型可以預先下載，實際怪物必須等甲發出第一次進層事件才建立。
@@ -93,6 +94,13 @@ export async function init(g) {
     damage: statusDamage,
     monsters: () => game.monsters,
     healPlayer: (amount) => { if (game.player.alive) game.player.hp = Math.min(game.player.maxHp, game.player.hp + amount); },
+  });
+  initEffects(game, {
+    showText,
+    damage: statusDamage,
+    hit: (m, weapon, dir) => hitMonster(m, weapon, null, dir, true),
+    monsters: () => game.monsters,
+    keepInBounds,
   });
   game.events.on('player:attack', onPlayerAttack);
   game.events.on('player:died', () => decideOutcome('lost'));
@@ -120,6 +128,7 @@ export function update(dt) {
   }
   separateMonsters();
   updateProjectiles(dt);
+  updateEffects(dt); // 火、黑洞、陷阱
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
@@ -283,7 +292,7 @@ function updateMonster(m, dt) {
       if (m.timer <= 0) {
         const reach = m.def.attackRange + p.radius;
         if (p.alive && playerInHeight(m) && dist <= reach && angleTo(m, dx, dz) <= MONSTER_HIT_HALF_ANGLE) {
-          if (!takeBlind(m)) p.takeDamage(m.def.damage);
+          if (!takeBlind(m)) p.takeDamage(guardDamage(m, m.def.damage));
         }
         setState(m, 'recover', m.recoverTime);
       }
@@ -539,7 +548,7 @@ function updateSwoop(m, dt) {
   // 衝到底才判定
   const p = game.player;
   const dist = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
-  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius && !takeBlind(m)) p.takeDamage(m.def.damage);
+  if (p.alive && p.zone === m.zone && playerInHeight(m) && dist <= m.def.attackRange + p.radius && !takeBlind(m)) p.takeDamage(guardDamage(m, m.def.damage));
   m.model.play('attack', { restart: true });
   setState(m, 'grounded', GROUNDED_TIME);
 }
@@ -638,6 +647,8 @@ function updateCorpse(m, dt) {
 // 近戰：揮到的那一刻判定範圍內的怪。遠程：發射飛行物，碰到才算（projectiles.js）。
 function onPlayerAttack({ weapon, origin, facing }) {
   if (outcome || !game.player.alive) return;
+  // 補給品：吃掉補血，不算攻擊
+  if (weapon.effect && useEffect({ weapon, origin, facing })) return;
   if (!MELEE_STYLES.includes(weapon.attackStyle)) {
     fire(weapon, origin, facing);
     return;
@@ -667,8 +678,14 @@ function onPlayerAttack({ weapon, origin, facing }) {
 }
 
 // 打中一隻怪。point：打到的位置（沒有就用怪物身體中間），dir：攻擊的方向（水平）
-function hitMonster(m, weapon, point, dir) {
+// fromEffect：這一下是特殊效果自己算出來的傷害（爆炸的範圍、火焰瓶砸中），不要再轉回去觸發效果
+function hitMonster(m, weapon, point, dir, fromEffect = false) {
   if (!m.alive || outcome || m.zone !== game.player.zone) return;
+  // 丟出去的特殊道具直接打到怪：交給 effects.js（爆炸、起火、吸過去、滑倒、或什麼都沒發生）
+  if (!fromEffect && THROWN_EFFECTS.includes(weapon.effect)) {
+    impactEffect(m, weapon, point, dir);
+    return;
+  }
   const at = point || new THREE.Vector3(m.position.x, m.position.y + m.height - m.size * 0.5, m.position.z);
   const flat = new THREE.Vector3(dir ? dir.x : 0, 0, dir ? dir.z : 1);
   if (flat.lengthSq() < 0.0001) flat.set(0, 0, 1);

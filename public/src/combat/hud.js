@@ -1,5 +1,5 @@
 // 乙：畫面上的資訊。怪物名牌、提示訊息、勝利和失敗畫面。全部放在 #hud-combat 裡，class 用 c- 開頭。
-import { STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
+import { STYLE_ICON, STYLE_LABEL, EFFECT_LABEL } from '../core/rules.js';
 
 let root;
 let tipEl = null;
@@ -147,7 +147,7 @@ function createForgedCard(weapon) {
   kind.textContent = `種類：${weapon.kind || '未記錄'} · 屬性：${weapon.element || '無'}`;
   const use = document.createElement('p');
   use.className = 'c-forged-use';
-  use.textContent = `用途：${USE_LABEL[weapon.use] || '武器'}`;
+  use.textContent = `用途：${EFFECT_LABEL[weapon.effect] || USE_LABEL[weapon.use] || '武器'}`;
   card.append(picture, name, item, kind, use);
   return card;
 }

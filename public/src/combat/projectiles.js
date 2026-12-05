@@ -2,9 +2,14 @@
 // 碰到怪物才算傷害，飛到最遠距離就消失。
 import * as THREE from 'three';
 import { burst, elementBurst, elementProfile, getGlowTexture } from './fx.js';
+import { LOBBED_EFFECTS } from './effects.js';
 
 const SPEED = { shoot: 20, magic: 13 }; // 每秒幾公尺
 const MAX_DISTANCE = 18; // 最遠飛多遠
+const PULL_DISTANCE = 7; // 黑洞飛這麼遠就原地張開
+const LOB_SPEED = 11; // 用丟的東西（爆裂彈、陷阱…）水平速度
+const LOB_GRAVITY = 18;
+const LOB_REACH = 6; // 前面沒有怪的時候丟多遠
 const HOMING = 7; // 追蹤目標的轉向速度，越大轉得越快
 const AUTO_AIM_RANGE = 15; // 沒有鎖定時，自動瞄準這個範圍內的怪
 const AUTO_AIM_HALF_ANGLE = (28 * Math.PI) / 180;
@@ -22,6 +27,7 @@ const plainMagicColor = new THREE.Color(MAGIC_FALLBACK_COLOR);
 
 let game;
 let onHit;
+let onLand;
 const flying = [];
 const pool = [];
 const textureCache = new Map(); // imageUrl → Promise<Texture>
@@ -29,9 +35,11 @@ const loader = new THREE.TextureLoader();
 let fallbackTexture = null;
 
 // onHitFn(monster, weapon, hitPoint, direction)：飛行物打到怪物時呼叫
-export function initProjectiles(g, onHitFn) {
+// onLandFn(weapon, point)：有特殊效果的東西沒打到怪、落地或飛到最遠時呼叫
+export function initProjectiles(g, onHitFn, onLandFn) {
   game = g;
   onHit = onHitFn;
+  onLand = onLandFn;
   // 正常攻速下同時最多約三發；預先保留十六組，發射和飛行皆重用外觀。
   for (let i = 0; i < POOL_SIZE; i += 1) pool.push(createProjectile(true));
 }
@@ -50,7 +58,7 @@ function createProjectile(pooled) {
   group.add(sprite, glow, core);
   group.visible = false;
   game.scene.add(group);
-  return { group, sprite, glow, core, dir: new THREE.Vector3(), pooled, active: false, generation: 0 };
+  return { group, sprite, glow, core, dir: new THREE.Vector3(), vel: new THREE.Vector3(), pooled, active: false, generation: 0 };
 }
 
 // 怪物身體中間的高度（飛蟲會上下飛，所以用 height 往下算）
@@ -195,6 +203,17 @@ export function fire(weapon, origin, facing) {
   p.element = element; p.elemental = elemental;
   p.zone = game.player.zone; // 飛行物只屬於發射時的那層，不能隔山打到其他層
   p.speed = SPEED[style]; p.traveled = 0; p.age = 0; p.trailTime = 0;
+  p.maxDistance = weapon.effect === 'pull' ? PULL_DISTANCE : MAX_DISTANCE;
+  // 爆裂彈、燃燒瓶、垃圾、陷阱是用丟的：走拋物線，落在目標腳邊（沒有目標就丟到前面幾公尺），不追蹤
+  p.lob = LOBBED_EFFECTS.includes(weapon.effect);
+  if (p.lob) {
+    const aim = target ? centerOf(target, center) : center.set(origin.x + facing.x * LOB_REACH, origin.y, origin.z + facing.z * LOB_REACH);
+    const dx = aim.x - start.x;
+    const dz = aim.z - start.z;
+    const time = Math.min(1.1, Math.max(0.35, Math.hypot(dx, dz) / LOB_SPEED));
+    p.vel.set(dx / time, (aim.y - start.y + 0.5 * LOB_GRAVITY * time * time) / time, dz / time);
+    p.target = null;
+  }
   flying.push(p);
 }
 
@@ -224,13 +243,20 @@ export function updateProjectiles(dt) {
     const pos = p.group.position;
 
     // 追蹤目標：方向慢慢轉向目標身體中間
-    if (p.target && p.target.alive && p.target.zone === p.zone) {
-      want.copy(centerOf(p.target, center)).sub(pos).normalize();
-      p.dir.lerp(want, Math.min(1, HOMING * dt)).normalize();
+    if (p.lob) {
+      p.vel.y -= LOB_GRAVITY * dt;
+      pos.addScaledVector(p.vel, dt);
+      p.traveled += p.vel.length() * dt;
+      if (p.vel.x || p.vel.z) p.dir.set(p.vel.x, 0, p.vel.z).normalize();
+    } else {
+      if (p.target && p.target.alive && p.target.zone === p.zone) {
+        want.copy(centerOf(p.target, center)).sub(pos).normalize();
+        p.dir.lerp(want, Math.min(1, HOMING * dt)).normalize();
+      }
+      const step = p.speed * dt;
+      pos.addScaledVector(p.dir, step);
+      p.traveled += step;
     }
-    const step = p.speed * dt;
-    pos.addScaledVector(p.dir, step);
-    p.traveled += step;
 
     // 外觀：武器圖旋轉、魔法球脈動，後面拖一點粒子
     if (p.style === 'shoot') { if (!p.launched) p.sprite.material.rotation -= dt * 16; }
@@ -261,8 +287,13 @@ export function updateProjectiles(dt) {
     }
     // 飛太遠或撞到地面就消失
     const ground = game.world.groundHeight(pos.x, pos.z);
-    if (p.traveled > MAX_DISTANCE || (Number.isFinite(ground) && pos.y < ground + 0.05)) {
-      if (p.elemental) elementBurst(pos, p.element, END_OPTIONS);
+    const landed = Number.isFinite(ground) && pos.y < ground + 0.05;
+    // 丟出去的東西掉出場外：沒有地面可以落，往下掉一段就算了
+    if (p.traveled > p.maxDistance || landed || (p.lob && pos.y < game.player.position.y - 12)) {
+      if (p.weapon.effect && onLand) {
+        if (landed) pos.y = ground;
+        onLand(p.weapon, pos.clone());
+      } else if (p.elemental) elementBurst(pos, p.element, END_OPTIONS);
       else burst(pos, p.color, END_OPTIONS);
       removeAt(i);
     }

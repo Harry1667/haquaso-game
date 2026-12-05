@@ -206,6 +206,7 @@ weapon.use           // 'weapon'（武器）| 'glide'（滑翔道具，例如雨
 weapon.mode          // 怎麼拿、怎麼用，見下面「六種用法」
 weapon.makeProp()    // 丙提供。回傳一個新的 Object3D：這樣東西「立在地上」的樣子，底部在原點。放置型最寬 1.8 公尺，攀爬型高 5 公尺（userData.height 是實際高度）
 weapon.item          // 原本的物品名稱，例如「折疊雨傘」。結算畫面用
+weapon.effect        // 特殊效果，見下面「特殊效果」。一般武器是空字串
 ```
 
 ## 六種用法（weapon.mode）
@@ -226,6 +227,22 @@ weapon.item          // 原本的物品名稱，例如「折疊雨傘」。結�
 - 放置型、攀爬型的道具被選取時，按攻擊鍵是「使用道具」，不發 `player:attack`。
 - `player.backSlot`：甲提供，掛在主角上背部的節點，+Y 朝上、+Z 朝背後，一單位是一公尺。丙會把背負型道具的模型放在它底下。
 - 主角動作多兩個：`climb`（攀爬，可循環）、`fly`（背著東西上升，可循環）。
+
+## 特殊效果（weapon.effect，12/5 新增）
+
+有填 `effect` 的東西不是一般的武器。`use` 一律是 `'weapon'`、`mode` 一律是 `'palm'`，所以甲不用改：照常播攻擊動作、發 `player:attack`，後面由乙的 `combat/effects.js` 接手。圖示、名稱、可用次數在 `core/rules.js`（`EFFECT_ICON`、`EFFECT_LABEL`、`EFFECT_DURABILITY`、`EFFECT_TIP`、`healAmount`、`GUARD_RATIO`）。
+
+| `effect` | 例子 | `attackStyle`（決定主角動作） | 行為（乙負責） | 可用次數 |
+|---|---|---|---|---|
+| `explode` | 炸彈、鞭炮 | shoot（丟） | 拋物線丟出去，落地或打到怪就爆炸，半徑 3.2 公尺內的怪各吃一次傷害 | 4 |
+| `burn` | 燃燒瓶、油燈 | shoot | 落地留一片半徑 2.4 公尺的火 4.5 秒，站在裡面的怪每秒扣 2 | 4 |
+| `pull` | 黑洞、吸塵器 | magic（施法） | 飛 7 公尺或打到怪就張開，2.6 秒內把 6 公尺內的怪吸到中心（魔王吸不動），結束時中心的怪吃一次傷害 | 3 |
+| `dud` | 紙團、瓶蓋 | shoot | 丟得出去，沒有傷害，怪頭上冒一句話。`attack` 是 0 | 6 |
+| `trap` | 香蕉皮、圖釘 | shoot | 丟在地上，怪踩到會滑倒（定住 1.8 秒、魔王 0.9 秒）並扣 `attack` 的血。場上最多 3 個 | 3 |
+| `heal` | 便當、飲料 | magic | 按攻擊鍵吃掉，回復 `healAmount(weapon)`（10 + attack × 4）。不發射、不打怪 | 2 |
+| `guard` | 鍋蓋、盾 | smash（盾擊） | 拿在手上時，正面 80 度內來的攻擊只受 20% 傷害，每擋一次乙發 `player:blocked`，丙扣一點耐久。攻擊鍵是普通的敲擊 | 8 |
+
+測試：網址帶 `?dev=2&skip=1` 會給七種特殊效果各一個加一把錘子。
 
 ## 規則（core/rules.js）
 
@@ -260,6 +277,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `gate:opened` | 甲 | `{ gate }` | 關卡被打開（岩石碎掉）或被通過 |
 | `item:used` | 甲 | `{ weapon }` | 主角用了一次道具（用滑翔道具飄了一次、用彈跳道具跳了一次）。丙收到後扣耐久 |
 | `player:fell` | 甲 | `{}` | 主角掉下去被放回原處 |
+| `player:blocked` | 乙 | `{ weapon, monster, amount, reduced }` | 盾牌擋下一次攻擊。丙收到後扣耐久 |
 | `game:lost` | 乙 | `{}` | 主角死掉後 |
 | `weapon:added` | 丙 | `{ weapon }` | 身上多了一把武器 |
 | `weapon:changed` | 丙 | `{ weapon }` | 手上的武器換了 |

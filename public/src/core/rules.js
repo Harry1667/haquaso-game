@@ -23,3 +23,24 @@ export function calcDamage(weapon, monster) {
   const damage = Math.max(1, Math.round(weapon.attack * multiplier));
   return { damage, multiplier };
 }
+
+// 特殊效果（weapon.effect）。有填的東西不是一般的武器，行為由乙的 combat/effects.js 負責。
+// 圖示和名稱給武器欄、鍛造卡片、圖鑑共用。
+export const EFFECT_ICON = { explode: '💣', burn: '🔥', pull: '⚫', dud: '🗑️', trap: '🍌', heal: '🍱', guard: '🛡️' };
+export const EFFECT_LABEL = { explode: '爆裂彈', burn: '燃燒瓶', pull: '黑洞', dud: '垃圾', trap: '陷阱', heal: '補給品', guard: '盾牌' };
+// 每一種能用幾次（盾牌是能擋幾下）
+export const EFFECT_DURABILITY = { explode: 4, burn: 4, pull: 3, dud: 6, trap: 3, heal: 2, guard: 8 };
+// 一句話的用法，鍛造完成時告訴玩家
+export const EFFECT_TIP = {
+  explode: '💣 爆裂彈：按攻擊鍵丟出去，落地爆炸，附近的怪一起受傷',
+  burn: '🔥 燃燒瓶：按攻擊鍵丟出去，在地上燒一片火，站在裡面的怪會一直扣血',
+  pull: '⚫ 黑洞：按攻擊鍵放出去，把附近的怪全部吸到一起',
+  dud: '🗑️ 這真的只是垃圾：可以丟，但沒有傷害',
+  trap: '🍌 陷阱：按攻擊鍵丟在地上，怪踩到會滑倒',
+  heal: '🍱 補給品：按攻擊鍵吃掉，回復血量',
+  guard: '🛡️ 盾牌：拿在手上、面對敵人，就會自動擋下攻擊',
+};
+// 補給品吃一次補多少血：攻擊力那一欄在補給品上代表「有多豐盛」
+export const healAmount = (weapon) => 10 + Math.round(Number(weapon.attack) || 0) * 4;
+// 盾牌擋下正面的攻擊後，只受這個比例的傷害
+export const GUARD_RATIO = 0.2;
