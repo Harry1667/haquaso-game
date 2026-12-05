@@ -303,10 +303,12 @@ function initSettings(hud) {
 function setVolume() {
   if (!context) return;
   master.gain.cancelScheduledValues(context.currentTime);
-  master.gain.setTargetAtTime(muted || document.hidden ? 0 : MASTER_LEVEL, context.currentTime, 0.025);
+  master.gain.setTargetAtTime(muted || document.hidden || game.userPaused ? 0 : MASTER_LEVEL, context.currentTime, 0.025);
 }
 
 async function unlock(event) {
+  // Esc與暫停畫面的點擊仍是瀏覽器手勢，但不能在玩家暫停時偷開音訊。
+  if (game.userPaused) return;
   // 手勢只解除播放限制；真正開始仍由遊戲時間前進確認，調音量不算開始。
   // pointerdown 的預設焦點轉移還沒發生，不能用上一個喇叭焦點擋掉「開始」點擊。
   if (event && !audioHud.contains(event.target)
@@ -353,6 +355,7 @@ async function unlock(event) {
       for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
     }
     if (context.state !== 'running') await context.resume();
+    if (game.userPaused) return; // resume可能晚於同一手勢觸發的game:paused。
     void victoryPlayer.prepare(context);
     void defeatPlayer.prepare(context);
     void damagePlayer.prepare(context);
@@ -372,11 +375,12 @@ async function unlock(event) {
 }
 
 function stopVoices(musicOnly = false, effectsOnly = false, category, excludedCategory) {
+  const fade = game.userPaused ? 0.04 : 0.018;
   for (const voice of voices) {
     if (musicOnly && !voice.music || effectsOnly && voice.music) continue;
     if (category && voice.category !== category) continue;
     if (excludedCategory && voice.category === excludedCategory) continue;
-    if (voice.stop) { voice.stop(0.018); continue; }
+    if (voice.stop) { voice.stop(fade); continue; }
     // 切曲和靜音也走短淡出，避免直接切斷非零振幅而產生喀聲。
     const now = context.currentTime;
     const gain = voice.envelope.gain;
@@ -386,14 +390,14 @@ function stopVoices(musicOnly = false, effectsOnly = false, category, excludedCa
       gain.cancelScheduledValues(now);
       gain.setValueAtTime(value, now);
     }
-    gain.linearRampToValueAtTime(0, now + 0.012);
-    voice.source.stop(now + 0.018);
+    gain.linearRampToValueAtTime(0, now + fade * 2 / 3);
+    voice.source.stop(now + fade);
   }
 }
 
 // 錄製配樂也登記在相同聲部池；切曲最多兩條，淡出或結算均能確實回收。
 function playMusicBuffer(buffer, { fadeIn = 0.25 } = {}) {
-  if (!context || context.state !== 'running' || muted || document.hidden || ended || musicVolume === 0) return false;
+  if (!context || context.state !== 'running' || muted || document.hidden || game.userPaused || ended || musicVolume === 0) return false;
   if (!buffer || !Number.isFinite(buffer.duration) || buffer.duration <= 0 || voices.size >= MAX_VOICES - 1) return false;
   if ([...voices].filter((voice) => voice.category === 'music-track').length >= 2) return false;
   const source = context.createBufferSource(), envelope = context.createGain();
@@ -446,7 +450,7 @@ function reserveLaunchVoice() {
 function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
   type = 'sine', noise = false, filter = 1500, filterEnd = filter, q = noise ? 0.7 : 0.3,
   delay = 0, music = false, attack = 0.004, hold = 0, variation = 0, priority = 1, category, pitchBend } = {}) {
-  if (!context || context.state !== 'running' || muted || document.hidden) return;
+  if (!context || context.state !== 'running' || muted || document.hidden || game.userPaused) return;
   if ((music ? musicVolume : effectsVolume) === 0) return;
   // 最後一格留給勝利音檔，密集戰鬥結束時也能立即播放完整的一聲部素材。
   const limit = priority >= 3 ? MAX_VOICES : music ? MAX_VOICES - 1 : priority >= 2 ? MAX_VOICES - 4 : priority >= 1 ? 17 : 14;
@@ -507,7 +511,7 @@ function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
 function playSampleBuffer(buffer, { gain = 0.45, category = 'ending', playbackRate = 1,
   offset = 0, duration = buffer.duration - offset, priority = 2, filter, filterEnd = filter,
   attack = 0.012, release = 0.075, delay = 0, highpass, onEnded } = {}) {
-  if (!context || context.state !== 'running' || muted || document.hidden || effectsVolume === 0) return false;
+  if (!context || context.state !== 'running' || muted || document.hidden || game.userPaused || effectsVolume === 0) return false;
   const limit = category === 'ending' ? MAX_VOICES : category === 'monster' ? 17 : ['finisher', 'boss-finisher'].includes(category) ? 20
     : category === 'weapon' ? priority >= 2 ? 20 : 17 : MAX_VOICES - 1;
   if (category === 'launch') {
@@ -593,7 +597,7 @@ function finishAudio(result) {
 }
 
 function cue(key, play, gap = 0.07) {
-  if (!context || context.state !== 'running' || muted || document.hidden) return;
+  if (!context || context.state !== 'running' || muted || document.hidden || game.userPaused) return;
   const now = context.currentTime;
   if (now - (cooldowns.get(key) ?? -Infinity) < gap) return;
   cooldowns.set(key, now);
@@ -1239,6 +1243,21 @@ export async function init(g) {
     if (['reading', 'drawing', 'failed'].includes(stage)) interaction(stage, 0.15);
     // 成功沿用 weapon:added；同一次鍛造不再疊第二段完成旋律。
   });
+  game.events.on('game:paused', () => {
+    pendingLaunch = null;
+    updateStart(0);
+    resetMotion(); resetDucking(); utilityAudio.reset(); finisherAudio.end();
+    musicDirector.reset(); musicTracks.stop(0.04);
+    stopVoices(); setVolume();
+  });
+  game.events.on('game:resumed', () => {
+    pendingLaunch = null;
+    resetMotion(); resetDucking(); utilityAudio.reset();
+    lastLockTarget = game.player?.lockTarget || null;
+    lastTargetTab = Boolean(game.input?.pressed('Tab'));
+    // 下一格只接回現在的配樂／持續動作，不重播暫停前的跳躍、命中或點火。
+    if (!muted && !document.hidden && !ended) void unlock();
+  });
   refreshButton();
   window.addEventListener('pointerdown', unlock, true);
   window.addEventListener('keydown', unlock, true);
@@ -1358,6 +1377,8 @@ export async function init(g) {
 
 export function update(dt) {
   if (!game) return;
+  // 玩家暫停和命中hitstop分開：後者仍保留原本音效與降低音量的配樂。
+  if (game.userPaused) return;
   flushPendingLaunch(dt);
   const target = game.player?.lockTarget || null;
   const targetTab = Boolean(game.input?.pressed('Tab'));
