@@ -13,7 +13,7 @@ const DEV_WEAPONS = [
   { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
   // 兩個測試道具（沒有圖檔，用符號代替）
   { name: '乘風滑翔傘', kind: '滑翔傘', element: '風', attackStyle: 'smash', attack: 1, skillName: '御風而行', use: 'glide', item: '雨傘', durability: 8 },
-  { name: '彈力爆發靴', kind: '彈簧靴', element: '鋼', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', item: '彈簧', durability: 8 },
+  { name: '彈力爆發靴', kind: '彈簧靴', element: '鋼', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', item: '彈簧', durability: 8, modelUrl: '/assets/weapons/dev-spring.glb' }, // 模型是 Ethan 做的
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
