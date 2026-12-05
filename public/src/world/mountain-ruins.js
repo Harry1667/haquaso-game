@@ -10,7 +10,7 @@ const COLUMN = new THREE.CylinderGeometry(0.84, 1, 1, 9);
 
 // 會擋人的方盒。斜放的方盒如果直接當碰撞，外框會比看到的大一圈（空氣牆），
 // 所以斜的改成「畫面照畫，碰撞切成每 0.5 公尺一格的小方盒」。
-function solidBox(batch, geometry, color, position, scale, rotation = [0, 0, 0]) {
+export function solidBox(batch, geometry, color, position, scale, rotation = [0, 0, 0]) {
   const yaw = rotation[1];
   if (Math.abs(Math.sin(2 * yaw)) < 0.06) {
     batch.solid(geometry, color, position, scale, rotation);
