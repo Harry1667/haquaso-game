@@ -8,6 +8,15 @@
 
 然後照任務單的順序，從第一項開始做。
 
+## 隊長的決定（2026-12-06 04:20，跟下面的任務單衝突時以這裡為準）
+
+- **處決分鏡（finisher）已經拿掉，這是 Harry 的決定。** 擊殺畫面回到原本那一套（定格、速度線、斬擊線、「擊破！」大字），在 main 的 `df17fbb`。
+  - `public/src/combat/killcam.js` 以 main 的版本為準。合併有衝突時，這個檔一律用 main 的。
+  - `finisher.js`、`finisher-profiles.js`、`boss-finisher.js`、`boss-melee-finisher.js`、`boss-ranged-finisher.js` 留在 repo 但不再被載入。不要再改它們，也不要把它們接回 killcam。
+  - 專門驗處決分鏡的檢查腳本會失敗，這是預期的。可以略過或刪掉，不要為了讓它通過把分鏡接回來。
+- **Esc 暫停已經做好**（`public/src/core/pause.js`），不要另外再做一套。`game.paused` 照舊讀寫即可：它現在是「別的模組設的值，或玩家按了暫停」。玩家暫停時 `game.userPaused` 是 true，並會發出 `game:paused`、`game:resumed` 事件。
+- 開工前先 `git fetch origin && git merge origin/main`，手上有還沒提交的處決分鏡改動就丟掉（`git checkout -- <檔案>`），其他改動先提交再合併。
+
 ## 這個專案是什麼
 
 一款網頁上的第三人稱 3D 動作遊戲。玩家用鏡頭拍一樣現實物品，或在螢幕上畫一把武器，AI 把它鍛造成遊戲裡的武器。怪物各有弱點，玩家要造出對的武器才打得贏。
