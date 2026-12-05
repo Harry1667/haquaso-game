@@ -216,7 +216,10 @@ export function createForgePanel(opts) {
         <div class="f-row f-dev" hidden><button type="button" class="f-sub" data-act="refill">補一組測試武器</button></div>
       </div>
 
-      <div class="f-view f-wait" data-view="wait" hidden><span class="f-anvil">🔨</span>鍛造師正在端詳你的東西……</div>
+      <div class="f-view f-wait" data-view="wait" hidden>
+        <div class="f-scan"><img class="f-scanimg" alt="你拍的或畫的"><i></i></div>
+        <div class="f-waittext">鍛造師正在端詳你的東西……</div>
+      </div>
 
       <div class="f-view" data-view="card" hidden>
         <div class="f-transform">
@@ -227,6 +230,7 @@ export function createForgePanel(opts) {
             <img class="f-wimg" alt="鍛造出來的武器" hidden>
           </div>
         </div>
+        <div class="f-seen"></div>
         <div class="f-wname"></div>
         <div class="f-chips"></div>
         <div class="f-attack">攻擊力 <span class="f-pips"></span> <b></b></div>
@@ -350,9 +354,18 @@ export function createForgePanel(opts) {
     busy = true;
     showError('');
     setView('wait');
+    // 等 AI 讀圖的幾秒：把玩家的圖放大掃描，文字一句一句換，台上才不會冷場
+    $('.f-scanimg').src = dataUrl;
+    const lines = ['鍛造師正在端詳你的東西……', '這個形狀……是什麼呢？', '在想它適合做成哪一種武器……', '感受它的屬性中……', '快好了，正在取名字……'];
+    let lineAt = 0;
+    $('.f-waittext').textContent = lines[0];
+    const lineTimer = setInterval(() => {
+      lineAt = Math.min(lineAt + 1, lines.length - 1);
+      $('.f-waittext').textContent = lines[lineAt];
+    }, 1500);
     opts.onStage?.('reading', {});
     try {
-      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '' });
+      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '' }).finally(() => clearInterval(lineTimer));
       // 畫面裡沒有東西：不要浪費一次畫圖，請玩家重來
       if (info.weapon_name === '空氣' || (info.source === '看不出來' && info.attack <= 1)) {
         showError(`鍛造師：「${info.reason || '我沒看到東西，拿近一點再試一次。'}」`);
@@ -437,6 +450,12 @@ export function createForgePanel(opts) {
     $('.f-wimg').removeAttribute('src');
     $('.f-forging').hidden = false;
     $('.f-forging').innerHTML = '<span class="f-anvil">🔨</span>繪製中……';
+    // 一行一行揭曉：先說看出什麼，再說做成什麼，畫圖的那幾秒剛好演完
+    $('.f-seen').innerHTML = `👀 看出來了：這是<b>「${esc(info.item)}」</b>　➜　決定做成<b>「${esc(info.weapon_kind)}」</b>`;
+    const view = el.querySelector('[data-view=card]');
+    view.classList.remove('f-stagger');
+    void view.offsetWidth; // 讓動畫可以重播
+    view.classList.add('f-stagger');
     $('.f-wname').textContent = info.weapon_name;
     $('.f-chips').innerHTML =
       `<span class="f-chip">${esc(info.weapon_kind)}</span>` +
@@ -446,7 +465,7 @@ export function createForgePanel(opts) {
         : info.use === 'bounce' ? `<span class="f-chip f-chipstyle">${{ place: '🛝 放置道具：按攻擊鍵放在地上，踩上去會彈起來', climb: '🪜 攀爬道具：面對岩壁按攻擊鍵架上去，往前走就能爬', back: '🚀 飛行道具：按住空白鍵往上飛' }[info.mode] || '🌀 彈跳道具：拿著它跳得特別高'}</span>`
         : `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>`) +
       `<span class="f-from">原本是：${esc(info.item)}（${esc(info.source)}）</span>`;
-    $('.f-pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<i class="${i < info.attack ? 'f-on' : ''}"></i>`).join('');
+    $('.f-pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<i class="${i < info.attack ? 'f-on' : ''}" style="animation-delay:${(2.2 + i * 0.09).toFixed(2)}s"></i>`).join('');
     $('.f-attack b').textContent = info.attack;
     $('.f-skill').innerHTML = info.skill_name ? `技能 <b>${esc(info.skill_name)}</b>：${esc(info.skill_desc)}` : '';
     $('.f-reason').textContent = info.reason ? `鍛造師：「${info.reason}」` : '';

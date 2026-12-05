@@ -107,3 +107,24 @@
 .f-burst { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 50; }
 .f-weaponbox.f-pop { animation: f-pop .7s cubic-bezier(.2, 1.6, .4, 1); box-shadow: 0 0 0 3px #ffd23f, 0 0 46px 10px rgba(255, 210, 63, .6); }
 @keyframes f-pop { 0% { transform: scale(.4) rotate(-10deg); filter: brightness(4); } 55% { transform: scale(1.14) rotate(3deg); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+
+/* 讀圖等待：玩家的圖加一條掃描線 */
+.f-wait { padding: 18px 0 26px; }
+.f-scan { position: relative; width: min(46%, 240px); aspect-ratio: 1; margin: 0 auto 16px; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 3px #ffd23f, 0 0 30px rgba(255, 210, 63, .45); background: #fff; }
+.f-scan img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.f-scan i { position: absolute; left: 0; right: 0; height: 18%; top: -18%; background: linear-gradient(transparent, rgba(255, 210, 63, .75)); border-bottom: 3px solid #ffd23f; animation: f-scan 1.3s linear infinite; }
+@keyframes f-scan { to { top: 100%; } }
+.f-waittext { animation: f-pulse 1.5s infinite; }
+/* 結果卡片：一行一行揭曉 */
+.f-seen { margin-top: 10px; font-size: 15px; color: #cfd5ea; }
+.f-seen b { color: #ffd23f; }
+.f-stagger > .f-seen, .f-stagger > .f-wname, .f-stagger > .f-chips, .f-stagger > .f-attack, .f-stagger > .f-skill, .f-stagger > .f-reason { animation: f-line .45s ease-out both; }
+.f-stagger > .f-seen { animation-delay: .2s; }
+.f-stagger > .f-wname { animation-delay: 1s; }
+.f-stagger > .f-chips { animation-delay: 1.6s; }
+.f-stagger > .f-attack { animation-delay: 2.1s; }
+.f-stagger > .f-skill { animation-delay: 3.2s; }
+.f-stagger > .f-reason { animation-delay: 3.9s; }
+.f-stagger .f-pips i { animation: f-pip .3s ease-out both; }
+@keyframes f-line { from { opacity: 0; transform: translateY(10px); } }
+@keyframes f-pip { from { opacity: 0; transform: scale(2.2); } }
