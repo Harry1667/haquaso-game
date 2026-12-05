@@ -11,17 +11,17 @@ import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen,
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
 const MONSTER_DEFS = [
   {
-    type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0, pos: [8, -8],
+    type: 'skeleton', name: '骷髏兵', hp: 30, weak: 'smash', resist: 'slash', hover: 0, pos: [7, -5],
     hint: '骨頭怕被敲碎，刀劍砍不太動',
     speed: 2.0, attackRange: 1.6, windup: 0.45, damage: 8, cooldown: 1.3, impactAt: 0.45,
   },
   {
-    type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0, pos: [-9, -8],
+    type: 'flyer', name: '吵死人飛蟲', hp: 36, weak: 'shoot', resist: 'smash', hover: 2.0, pos: [-8, -7],
     hint: '飛得很高，敲不太到，要用射的',
     speed: 2.4, attackRange: 1.7, windup: 0.5, damage: 7, cooldown: 1.6, impactAt: 0.5,
   },
   {
-    type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4, pos: [0, -15],
+    type: 'ghost', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hover: 0.4, pos: [0, -14],
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
@@ -29,7 +29,7 @@ const MONSTER_DEFS = [
 
 const MELEE_RANGE = 2.6; // 近戰打得到的距離
 const MELEE_HALF_ANGLE = (70 * Math.PI) / 180; // 近戰的左右範圍
-const AGGRO_RANGE = 9; // 主角進到這個距離內，怪物開始追
+const AGGRO_RANGE = 8; // 主角進到這個距離內，怪物開始追（出生點要在甲留的空地上，見 world/arena.js）
 const DEAGGRO_RANGE = 14; // 主角跑到這麼遠，怪物就放棄
 const LEASH_RANGE = 15; // 怪物離原位這麼遠，就放棄追、走回去
 const FLYER_HIGH_EXTRA = 0.4; // 飛蟲準備俯衝時再往上飛一點
