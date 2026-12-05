@@ -21,6 +21,7 @@ const BOMB_FLIGHT = 1.15;
 const WAVE_SPEED = 7;
 const WAVE_HEIGHT = 0.65;
 const WAVE_HALF_WIDTH = 0.42;
+const WEAKNESS_TRANSITION = 1;
 
 // 岩甲、裂縫與兵器殘骸都由幾何生成。大塊輪廓共用幾何，不需要貼圖或外部模型。
 export function createBossAppearance() {
@@ -189,6 +190,7 @@ export function createBossAppearance() {
   let pose = { attack: '', phase: 'idle', progress: 0, since: 0 };
   let weakChangedAt = -Infinity;
   let shattered = false;
+  let disposed = false;
 
   function setPose(attack, phase, progress = 0) {
     if (pose.attack !== attack || pose.phase !== phase) pose.since = timeNow;
@@ -201,7 +203,8 @@ export function createBossAppearance() {
     if (!shattered) {
       root.updateMatrixWorld(true);
       // 保留最後攻擊姿勢的世界轉換，再以根節點為基準各自崩落。
-      for (const [index, piece] of pieces.entries()) {
+      for (let index = 0; index < pieces.length; index += 1) {
+        const piece = pieces[index];
         root.attach(piece.part);
         piece.from = piece.part.position.clone();
         piece.rotation = piece.part.rotation.clone();
@@ -212,7 +215,8 @@ export function createBossAppearance() {
       }
       shattered = true;
     }
-    for (const [index, piece] of pieces.entries()) {
+    for (let index = 0; index < pieces.length; index += 1) {
+      const piece = pieces[index];
       const p = Math.min(1, Math.max(0, progress * 1.25 - index % 4 * 0.06));
       piece.part.position.set(piece.from.x + piece.dx * p, Math.max(0.18, piece.from.y * (1 - p * p) + Math.sin(p * Math.PI) * 0.22), piece.from.z + piece.dz * p);
       piece.part.rotation.set(piece.rotation.x + p * (index % 2 ? 1.2 : -1.0), piece.rotation.y + p * piece.dx, piece.rotation.z + p * piece.dz);
@@ -223,6 +227,7 @@ export function createBossAppearance() {
   return {
     root, materials, setPose,
     animate(time, deathProgress) {
+      if (disposed) return;
       timeNow = time;
       if (deathProgress > 0) { shatter(deathProgress); return; }
       const breath = Math.sin(time * 1.6) * 0.035;
@@ -232,13 +237,24 @@ export function createBossAppearance() {
       leftArm.rotation.set(0.06, 0, -0.1);
       rightArm.rotation.set(-0.06, 0, 0.1);
       // 僅縮放核心和光環，不覆寫材質，保留受擊閃白與擊殺消散的控制權。
-      const pulse = Math.max(0, 1 - (time - weakChangedAt) / 0.85);
+      const pulse = Math.max(0, 1 - (time - weakChangedAt) / WEAKNESS_TRANSITION);
       furnace.scale.setScalar(1 + Math.sin(time * 2.5) * 0.025 + pulse * 0.18);
       pulseRing.scale.setScalar(1 + pulse * 0.38);
       const t = pose.phase === 'windup' ? pose.progress : 1;
       const wind = t * t * (3 - 2 * t);
       const release = Math.min(1, Math.max(0, (time - pose.since) / 0.22));
-      if (pose.attack === 'slap') {
+      if (pose.phase === 'transition') {
+        // 換殼整整一秒：挺胸、張臂、仰頭吼叫，同時放大新弱點核心。
+        const roar = Math.sin(pose.progress * Math.PI);
+        torso.position.y += roar * 0.3;
+        torso.rotation.x = -roar * 0.18;
+        head.rotation.x = -roar * 0.45;
+        leftArm.rotation.z = -0.1 - roar * 0.8;
+        rightArm.rotation.z = 0.1 + roar * 0.8;
+        leftArm.rotation.x = rightArm.rotation.x = -roar * 0.7;
+        furnace.scale.setScalar(1 + roar * 0.3);
+        pulseRing.scale.setScalar(1 + roar * 0.55);
+      } else if (pose.attack === 'slap') {
         // 拍擊：巨拳明顯舉至身後，鎖定扇形後才朝前掃下。
         torso.rotation.y = pose.phase === 'windup' ? -0.45 * wind : -0.45 + release * 0.9;
         rightArm.rotation.x = pose.phase === 'windup' ? 2.65 * wind : 2.65 - release * 4;
@@ -269,6 +285,29 @@ export function createBossAppearance() {
       glow.userData.baseEmissive.color.setHex(color);
       for (const [key, icon] of Object.entries(icons)) icon.visible = key === style;
       weakChangedAt = timeNow;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      // 岩塊共用幾何與材質，必須去重後釋放，避免重複處理同一個 GPU 資源。
+      const geometries = new Set();
+      const allMaterials = new Set(materials);
+      const nodes = [];
+      root.traverse((part) => {
+        nodes.push(part);
+        if (part.geometry) geometries.add(part.geometry);
+        if (part.material) {
+          if (Array.isArray(part.material)) for (const material of part.material) allMaterials.add(material);
+          else allMaterials.add(part.material);
+        }
+      });
+      for (const geometry of geometries) geometry.dispose();
+      for (const material of allMaterials) material.dispose();
+      gradient.dispose();
+      for (let i = nodes.length - 1; i >= 0; i -= 1) nodes[i].clear();
+      pieces.length = 0;
+      materials.length = 0;
+      root.removeFromParent();
     },
   };
 }
@@ -311,9 +350,24 @@ export function syncBossWeakness(m) {
   m.weak = weak;
   m.resist = '';
   m.hint = `外殼已變成第 ${phase + 1} 階段：現在怕${STYLE_LABEL[weak]}，其他攻擊方式都被擋住`;
+  const state = bossState(m);
+  // 換殼會取消尚未落下的攻擊；吼叫結束後另留完整空檔讓玩家換武器。
+  clearBossAttack(m);
+  state.phase = 'transition';
+  state.timer = WEAKNESS_TRANSITION;
+  m.state = 'transition';
+  m.model.play('roar', { restart: true });
+  m.model.setPose('', 'transition', 0);
   m.model.setWeakness(weak);
   showBossAnnouncement(`熔渣魔的外殼變了！現在怕：${STYLE_LABEL[weak]}`);
   return true;
+}
+
+function bossState(m) {
+  if (!m.boss) {
+    m.boss = { phase: 'idle', attack: '', timer: 1.5, nextAttack: 0, telegraphs: [], bombs: [], wave: null, history: [] };
+  }
+  return m.boss;
 }
 
 function disposeMesh(mesh) {
@@ -408,10 +462,10 @@ function startAttack(m, game) {
     for (const at of state.landings) state.telegraphs.push(circleMarker(game, at, BOMB_RADIUS));
     showTip('熔渣彈！即將落在<b>三個紅圈</b>，離開落點或按 Shift 翻滾', WINDUPS.bombs + BOMB_FLIGHT);
   } else {
-    const warning = marker(game, new THREE.RingGeometry(m.radius + 0.15, m.radius + 0.55, 64), ground, 0xffbd48, 0.8);
+    const warning = marker(game, new THREE.RingGeometry(m.radius - WAVE_HALF_WIDTH, m.radius + WAVE_HALF_WIDTH, 96), ground, 0xffbd48, 0.8);
     warning.rotation.x = -Math.PI / 2;
     state.telegraphs.push(warning);
-    showTip('全場震波！光環靠近時按 <b>Space 跳過去</b>', WINDUPS.shockwave + 3);
+    showTip('全場震波！光環靠近時<b>迎著光環按 Shift 翻滾</b>，或按 Space 跳過去', WINDUPS.shockwave + 3);
   }
 }
 
@@ -426,7 +480,7 @@ function setWaveRadius(mesh, radius) {
     positions.setXYZ(i, x / length * target, y / length * target, 0);
   }
   positions.needsUpdate = true;
-  mesh.geometry.computeBoundingSphere();
+  // 包圍球在出招時一次設足，不隨每格擴張重算或建立臨時物件。
 }
 
 function releaseAttack(m, game) {
@@ -439,8 +493,9 @@ function releaseAttack(m, game) {
     const dx = p.position.x - m.position.x, dz = p.position.z - m.position.z;
     const distance = Math.hypot(dx, dz);
     const angle = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - state.yaw), Math.cos(Math.atan2(dx, dz) - state.yaw)));
-    const hit = distance <= SLAP_RADIUS + p.radius
-      && angle <= SLAP_ANGLE + Math.asin(Math.min(1, p.radius / Math.max(distance, p.radius)))
+    // 地面紅色表示玩家腳底中心的危險區，不再偷偷加上身體半徑。
+    const hit = distance <= SLAP_RADIUS
+      && angle <= SLAP_ANGLE
       && p.position.y < m.position.y + 2.2;
     const impact = m.position.clone().add(new THREE.Vector3(Math.sin(state.yaw) * 4, 0.15, Math.cos(state.yaw) * 4));
     burst(impact, 0xff5c1b, { count: 42, speed: 5.5, up: 1.4 });
@@ -459,10 +514,11 @@ function releaseAttack(m, game) {
     state.telegraphs = [];
     const at = m.position.clone();
     at.y += 0.2;
-    const mesh = marker(game, new THREE.RingGeometry(1 - WAVE_HALF_WIDTH / 3, 1 + WAVE_HALF_WIDTH / 3, 96), at, 0xffb443, 0.95);
+    const mesh = marker(game, new THREE.RingGeometry(m.radius - WAVE_HALF_WIDTH, m.radius + WAVE_HALF_WIDTH, 96), at, 0xffb443, 0.95);
     mesh.rotation.x = -Math.PI / 2;
     const offset = Math.hypot(m.position.x - m.zone.center.x, m.position.z - m.zone.center.z);
     state.wave = { mesh, radius: m.radius, hit: false, max: m.zone.radius + offset + 1 };
+    mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), state.wave.max + WAVE_SPEED * 0.05 + WAVE_HALF_WIDTH);
     setWaveRadius(mesh, state.wave.radius);
     shake(0.2);
   }
@@ -486,7 +542,7 @@ function updateActiveAttack(m, dt, game) {
       bomb.mesh.rotation.z += dt * 4;
       if (t < 1) continue;
       const distance = Math.hypot(p.position.x - bomb.to.x, p.position.z - bomb.to.z);
-      const hit = distance <= BOMB_RADIUS + p.radius && p.position.y < m.position.y + 1.8;
+      const hit = distance <= BOMB_RADIUS && p.position.y < m.position.y + 1.8;
       burst(bomb.to, 0xff711e, { count: 26, speed: 4, up: 2 });
       ring(bomb.to, 0xff7130, { from: 0.2, to: BOMB_RADIUS, lifeTime: 0.4 });
       disposeMesh(bomb.mesh);
@@ -503,7 +559,7 @@ function updateActiveAttack(m, dt, game) {
   setWaveRadius(wave.mesh, wave.radius);
   // 使用前後半徑掃過的區間，避免低幀率時震波穿過玩家卻沒有判定。
   const distance = Math.hypot(p.position.x - m.position.x, p.position.z - m.position.z);
-  if (!wave.hit && distance + p.radius >= previous - WAVE_HALF_WIDTH && distance - p.radius <= wave.radius + WAVE_HALF_WIDTH) {
+  if (!wave.hit && distance >= previous - WAVE_HALF_WIDTH && distance <= wave.radius + WAVE_HALF_WIDTH) {
     wave.hit = true;
     if (p.position.y - m.zone.center.y < WAVE_HEIGHT) p.takeDamage(18);
     if (!p.alive || state.phase !== 'active') return true;
@@ -512,17 +568,23 @@ function updateActiveAttack(m, dt, game) {
 }
 
 export function updateBoss(m, dt, game) {
-  if (!m.boss) {
-    m.boss = { phase: 'idle', attack: '', timer: 1.5, nextAttack: 0, telegraphs: [], bombs: [], wave: null, history: [] };
-  }
   m.position.y = m.zone.center.y;
-  const state = m.boss;
+  const state = bossState(m);
   if (!m.alive || !game.player.alive || game.player.zone !== m.zone) {
     if (state.phase !== 'idle') clearBossAttack(m);
     if (m.alive) m.model.play('idle');
     return;
   }
   syncBossWeakness(m);
+  if (state.phase === 'transition') {
+    state.timer -= dt;
+    m.model.setPose('', 'transition', 1 - state.timer / WEAKNESS_TRANSITION);
+    if (state.timer <= 0) {
+      clearBossAttack(m);
+      state.timer = Math.max(1.2, m.def.cooldown);
+    }
+    return;
+  }
   if (state.phase === 'idle') {
     const target = Math.atan2(game.player.position.x - m.position.x, game.player.position.z - m.position.z);
     const diff = Math.atan2(Math.sin(target - m.object3D.rotation.y), Math.cos(target - m.object3D.rotation.y));
@@ -541,6 +603,6 @@ export function updateBoss(m, dt, game) {
   }
   if (updateActiveAttack(m, dt, game)) {
     clearBossAttack(m);
-    state.timer = m.def.cooldown;
+    state.timer = Math.max(1.2, m.def.cooldown);
   }
 }

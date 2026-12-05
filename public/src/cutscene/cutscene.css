@@ -1,0 +1,14 @@
+/* 提示留在自己的容器；只在過場期間替既有鍛造台保留頂部空間。 */
+.c-forge-cutscene { position: fixed; z-index: 20; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); box-sizing: border-box; padding: 10px 14px; border-radius: 12px; background: #161c2ef5; border: 1px solid var(--c-forge-accent, #ffb45a); color: #fff; text-align: center; pointer-events: none; }
+.c-forge-cutscene[hidden] { display: none; }
+.c-forge-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 18px; line-height: 1.35; }
+.c-forge-detail { display: block; margin-top: 4px; color: #d7ddeb; font-size: 12px; line-height: 1.5; }
+.c-forge-loop { height: 3px; margin-top: 8px; overflow: hidden; border-radius: 4px; background: #ffffff20; }
+.c-forge-loop i { display: block; width: 35%; height: 100%; background: var(--c-forge-accent); animation: c-forge-flow 1.5s ease-in-out infinite alternate; }
+.c-forge-cutscene[data-stage="done"] .c-forge-title { font-size: 26px; color: var(--c-forge-accent); }
+.c-forge-cutscene[data-stage="done"] .c-forge-loop, .c-forge-cutscene[data-stage="failed"] .c-forge-loop { visibility: hidden; }
+/* 面板可能高達 96vh；留出真實空間，避免手機上遮住關閉鈕或結果卡。 */
+body:has(.c-forge-cutscene:not([hidden])) .f-panel { padding-top: calc(140px + env(safe-area-inset-top)); box-sizing: border-box; }
+body:has(.c-forge-cutscene:not([hidden])) .f-box { max-height: calc(100dvh - 152px - env(safe-area-inset-top)); }
+@keyframes c-forge-flow { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) { .c-forge-loop i { animation: none; width: 100%; opacity: .6; } }
