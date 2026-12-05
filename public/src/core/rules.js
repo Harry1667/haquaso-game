@@ -9,7 +9,7 @@ export const MELEE_STYLES = ['smash', 'slash'];
 
 export const WEAK_MULTIPLIER = 2; // 打中弱點
 export const RESIST_MULTIPLIER = 0.5; // 被抵抗
-export const DEFAULT_DURABILITY = 10; // 一把武器能打中幾下（揮空不算）
+export const DEFAULT_DURABILITY = 20; // 一把武器能打中幾下（揮空不算）
 export const MAX_WEAPONS = 8; // 身上最多帶幾把
 
 // 主角可以播的動作名稱。甲負責讓這些名稱都播得出來。
