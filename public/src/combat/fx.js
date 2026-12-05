@@ -25,7 +25,7 @@ let nextRing = 0, nextTrail = 0;
 const trailPoint = new THREE.Vector3();
 const scratchColor = new THREE.Color();
 const TRAIL_OPTIONS = { count: 2, speed: 0.5, up: 0.4, grav: 0, lifeTime: 0.3 };
-const PARTICLE_ATTRIBUTES = ['shape', 'size', 'angle', 'fade'];
+let spawnDirty = false; // 形狀、大小只在粒子生成或覆寫時改變
 let trauma = 0; // 鏡頭震動的強度，會自己慢慢變小
 let forgeOpen = false;
 let stopTimer = null;
@@ -161,6 +161,7 @@ export function initFx(g) {
 export function burst(at, color, { count = 18, speed = 4, up = 1.5, spread = 1, grav = 9, lifeTime = 0.55, dir = null } = {}, element = null) {
   const c = color instanceof THREE.Color ? color : scratchColor.set(color);
   for (let n = 0; n < Math.min(count, MAX_PARTICLES); n += 1) {
+    spawnDirty = true;
     const i = next;
     next = (next + 1) % MAX_PARTICLES;
     // 隨機方向；有給 dir 的話偏向那個方向（被彈開的火花用）
@@ -252,9 +253,12 @@ export function updateFx(dt) {
     if (trail.age >= trail.next) { trail.next = trail.age + 0.025; elementBurst(trailPoint, trail.element, TRAIL_OPTIONS); }
     if (t >= 1) trail.mesh.visible = false;
   }
-  // 粒子
+  // 閒置時不重傳粒子資料；到期那一格仍須傳送透明與藏起的位置。
+  let particlesChanged = spawnDirty;
+  let anglesChanged = spawnDirty;
   for (let i = 0; i < MAX_PARTICLES; i += 1) {
     if (life[i] <= 0) continue;
+    particlesChanged = true;
     life[i] -= dt;
     if (life[i] <= 0) {
       posAttr.setXYZ(i, 0, -1000, 0);
@@ -267,7 +271,10 @@ export function updateFx(dt) {
       const x = vel[i * 3], z = vel[i * 3 + 2];
       vel[i * 3] -= z * dt * 2; vel[i * 3 + 2] += x * dt * 2;
     }
-    if (shapes[i] > 1) angles[i] += dt * (shapes[i] === 3 ? 12 : 2.5);
+    if (shapes[i] > 1 && dt !== 0) {
+      angles[i] += dt * (shapes[i] === 3 ? 12 : 2.5);
+      anglesChanged = true;
+    }
     // 一點空氣阻力
     const drag = 1 - Math.min(1, 2.2 * dt);
     vel[i * 3] *= drag;
@@ -286,9 +293,17 @@ export function updateFx(dt) {
     fades[i] = k;
     colAttr.setXYZ(i, base[i * 3] * k, base[i * 3 + 1] * k, base[i * 3 + 2] * k);
   }
-  posAttr.needsUpdate = true;
-  colAttr.needsUpdate = true;
-  for (const name of PARTICLE_ATTRIBUTES) points.geometry.attributes[name].needsUpdate = true;
+  if (particlesChanged) {
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    points.geometry.attributes.fade.needsUpdate = true;
+  }
+  if (spawnDirty) {
+    points.geometry.attributes.shape.needsUpdate = true;
+    points.geometry.attributes.size.needsUpdate = true;
+  }
+  if (anglesChanged) points.geometry.attributes.angle.needsUpdate = true;
+  spawnDirty = false;
 
   // 光環
   for (let i = rings.length - 1; i >= 0; i -= 1) {

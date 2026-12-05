@@ -1,5 +1,6 @@
 // 所有聲音都在使用者操作後即時合成；不讀取音檔、不呼叫外部服務。
 const STORAGE_KEY = 'handy-arsenal-muted';
+const VOLUME_KEYS = { music: 'handy-arsenal-music-volume', effects: 'handy-arsenal-effects-volume' };
 const MAX_VOICES = 24;
 const MASTER_LEVEL = 0.24;
 let game;
@@ -9,6 +10,13 @@ let musicBus;
 let effectsBus;
 let noiseBuffer;
 let button;
+let muteButton;
+let panel;
+let panelStatus;
+let musicVolume = 100;
+let effectsVolume = 100;
+let lastMusicLevel;
+let lastEffectsLevel;
 let muted = false;
 let ended = false;
 let track = 'field';
@@ -28,9 +36,176 @@ const hz = (note) => 440 * 2 ** ((note - 69) / 12);
 
 function refreshButton() {
   button.textContent = muted ? '🔇' : '🔊';
-  button.setAttribute('aria-label', muted ? '開啟音效與音樂' : '靜音音效與音樂');
-  button.setAttribute('aria-pressed', String(muted));
-  button.title = muted ? '開啟聲音' : '靜音';
+  button.setAttribute('aria-label', muted ? '聲音設定，目前已靜音' : '聲音設定');
+  button.title = muted ? '聲音設定（已靜音）' : '聲音設定';
+  muteButton.setAttribute('aria-pressed', String(muted));
+  muteButton.textContent = muted ? '已靜音' : '全部靜音';
+  if (panelStatus) panelStatus.textContent = muted ? '目前已靜音；開啟聲音後套用音量。' : '音量會自動儲存。調整時遊戲持續進行。';
+}
+
+function readVolume(kind) {
+  try {
+    const saved = localStorage.getItem(VOLUME_KEYS[kind]);
+    if (saved == null || String(saved).trim() === '') return 100;
+    const value = Number(saved);
+    return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
+  } catch (error) {
+    console.warn('[音效] 無法讀取音量偏好，使用預設音量：', error);
+    return 100;
+  }
+}
+
+function mixVolumes() {
+  if (!context) return;
+  const level = (game.paused ? 0.12 : 0.28) * musicVolume / 100;
+  // 只有音量或暫停狀態改變才排淡變，不在每幀堆疊自動化事件。
+  if (level !== lastMusicLevel) {
+    musicBus.gain.cancelScheduledValues(context.currentTime);
+    musicBus.gain.setTargetAtTime(level, context.currentTime, 0.2);
+    lastMusicLevel = level;
+  }
+  const effectsLevel = 0.8 * effectsVolume / 100;
+  if (effectsLevel !== lastEffectsLevel) {
+    effectsBus.gain.cancelScheduledValues(context.currentTime);
+    effectsBus.gain.setTargetAtTime(effectsLevel, context.currentTime, 0.025);
+    lastEffectsLevel = effectsLevel;
+  }
+}
+
+function releaseInput() {
+  const input = game.input;
+  if (!input) return;
+  input.endFrame();
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyJ', 'KeyF', 'KeyR', 'KeyC',
+    'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab',
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8']) input.setHeld(code, false);
+  input.mouse.left = input.mouse.right = false;
+  input.stick.x = input.stick.y = 0;
+}
+
+function closeSettings(restoreFocus = false) {
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && !button.hidden) button.focus({ preventScroll: true });
+  else if (panel.contains(document.activeElement)) document.activeElement.blur();
+}
+
+function initSettings(hud) {
+  button.setAttribute('aria-controls', 'c-audio-panel');
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-haspopup', 'dialog');
+  panel = document.createElement('section');
+  panel.id = 'c-audio-panel';
+  panel.className = 'c-audio-panel';
+  panel.hidden = true;
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'false');
+  panel.setAttribute('aria-labelledby', 'c-audio-heading');
+  const heading = document.createElement('h2');
+  heading.id = 'c-audio-heading';
+  heading.textContent = '聲音設定';
+  panel.appendChild(heading);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'c-audio-close';
+  close.textContent = '關閉';
+  close.setAttribute('aria-label', '關閉聲音設定');
+  close.addEventListener('click', () => closeSettings(true));
+  panel.appendChild(close);
+  muteButton = document.createElement('button');
+  muteButton.type = 'button';
+  muteButton.className = 'c-audio-mute';
+  muteButton.setAttribute('aria-label', '全部靜音');
+  muteButton.addEventListener('click', async () => {
+    muted = !muted;
+    refreshButton();
+    try { localStorage.setItem(STORAGE_KEY, muted ? '1' : '0'); }
+    catch (error) {
+      console.warn('[音效] 無法儲存靜音偏好：', error);
+      panelStatus.textContent = '無法儲存靜音偏好；本次遊戲仍會套用。';
+    }
+    if (muted) stopVoices();
+    await unlock();
+    setVolume();
+  });
+  panel.appendChild(muteButton);
+  const ranges = [];
+  for (const [kind, title] of [['music', '音樂'], ['effects', '音效']]) {
+    const row = document.createElement('div');
+    row.className = 'c-audio-channel';
+    const label = document.createElement('label');
+    label.htmlFor = `c-audio-${kind}`;
+    label.textContent = title;
+    const output = document.createElement('output');
+    output.setAttribute('for', label.htmlFor);
+    output.setAttribute('aria-hidden', 'true');
+    const range = document.createElement('input');
+    range.id = label.htmlFor;
+    range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '1';
+    range.value = String(kind === 'music' ? musicVolume : effectsVolume);
+    const showValue = () => {
+      output.textContent = `${range.value}%`;
+      range.setAttribute('aria-valuetext', `${range.value}%`);
+    };
+    showValue();
+    range.addEventListener('input', () => {
+      const volume = Number(range.value);
+      if (kind === 'music') musicVolume = volume;
+      else effectsVolume = volume;
+      showValue(); mixVolumes();
+      try { localStorage.setItem(VOLUME_KEYS[kind], String(volume)); }
+      catch (error) {
+        console.warn('[音效] 無法儲存音量偏好：', error);
+        panelStatus.textContent = '無法儲存音量；本次遊戲仍會套用。';
+      }
+    });
+    row.appendChild(label); row.appendChild(output); row.appendChild(range);
+    panel.appendChild(row); ranges.push(range);
+  }
+  panelStatus = document.createElement('p');
+  panelStatus.className = 'c-audio-note';
+  panelStatus.setAttribute('role', 'status');
+  panel.appendChild(panelStatus);
+  hud.appendChild(panel);
+  button.addEventListener('click', async () => {
+    if (button.hidden) return;
+    if (!panel.hidden) { closeSettings(true); return; }
+    releaseInput();
+    if (document.pointerLockElement) document.exitPointerLock();
+    panel.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    muteButton.focus({ preventScroll: true });
+    await unlock();
+  });
+  hud.addEventListener('focusin', releaseInput);
+  hud.addEventListener('focusout', (event) => {
+    if (!hud.contains(event.relatedTarget)) closeSettings();
+  });
+  hud.addEventListener('pointerdown', releaseInput);
+  hud.addEventListener('pointermove', (event) => event.stopPropagation());
+  window.addEventListener('pointerdown', (event) => {
+    if (!hud.contains(event.target)) closeSettings();
+  }, true);
+  window.addEventListener('blur', () => closeSettings());
+  window.addEventListener('keydown', (event) => {
+    if (!hud.contains(document.activeElement)) return;
+    // 面板關閉時，開場仍管理喇叭的 Tab；開啟時由音效自己管理焦點。
+    if (panel.hidden && game.paused && document.activeElement === button && event.code === 'Tab') return;
+    event.stopImmediatePropagation();
+    if (!panel.hidden && event.code === 'Tab') {
+      event.preventDefault();
+      const focusable = [button, close, muteButton, ...ranges];
+      const index = focusable.indexOf(document.activeElement);
+      focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length].focus();
+      return;
+    }
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      if (!panel.hidden) closeSettings(true);
+      else button.blur();
+    }
+  }, true);
 }
 
 function setVolume() {
@@ -64,8 +239,10 @@ async function unlock() {
       limiter.release.value = 0.18;
       effectsBus = context.createGain();
       musicBus = context.createGain();
-      effectsBus.gain.value = 0.8;
-      musicBus.gain.value = 0.28;
+      effectsBus.gain.value = 0.8 * effectsVolume / 100;
+      musicBus.gain.value = (game.paused ? 0.12 : 0.28) * musicVolume / 100;
+      lastMusicLevel = musicBus.gain.value;
+      lastEffectsLevel = effectsBus.gain.value;
       effectsBus.connect(limiter);
       musicBus.connect(limiter);
       limiter.connect(master);
@@ -106,7 +283,8 @@ function stopVoices(musicOnly = false) {
 function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
   type = 'sine', noise = false, filter = 1500, delay = 0, music = false, attack = 0.008 } = {}) {
   if (!context || context.state !== 'running' || muted || document.hidden) return;
-  if (voices.size >= (music ? MAX_VOICES : MAX_VOICES - 4)) return;
+  if ((music ? musicVolume : effectsVolume) === 0) return;
+  if (voices.size >= (music || musicVolume === 0 ? MAX_VOICES : MAX_VOICES - 4)) return;
   const at = context.currentTime + Math.max(0, delay);
   const source = noise ? context.createBufferSource() : context.createOscillator();
   if (noise) source.buffer = noiseBuffer;
@@ -162,6 +340,40 @@ function swing(style) {
   });
 }
 
+// 特效在發生的那一刻呼叫；各自冷卻，不因同一顆炸彈打中多隻怪而疊音。
+const EFFECT_CUES = {
+    explode: () => {
+      sound({ noise: true, filter: 380, duration: 0.55, volume: 0.14 });
+      sound({ frequency: 120, end: 28, duration: 0.45, type: 'triangle', volume: 0.14 });
+      sound({ noise: true, filter: 2200, duration: 0.09, volume: 0.055 });
+    },
+    burn: () => {
+      sound({ noise: true, filter: 1700, duration: 0.6, volume: 0.085, attack: 0.04 });
+      sound({ frequency: 210, end: 65, duration: 0.26, type: 'triangle', volume: 0.07 });
+    },
+    pull: () => {
+      sound({ frequency: 90, end: 330, duration: 0.65, type: 'sine', volume: 0.09, attack: 0.06 });
+      sound({ noise: true, filter: 720, duration: 0.6, volume: 0.065, attack: 0.12 });
+    },
+    'pull-end': () => {
+      sound({ frequency: 390, end: 42, duration: 0.28, type: 'triangle', volume: 0.11 });
+      sound({ noise: true, filter: 420, duration: 0.17, volume: 0.075 });
+    },
+    trap: () => {
+      sound({ frequency: 540, end: 240, duration: 0.09, type: 'triangle', volume: 0.075 });
+      sound({ noise: true, filter: 1800, duration: 0.055, volume: 0.05 });
+    },
+    'trap-trigger': () => {
+      sound({ frequency: 720, end: 170, duration: 0.28, type: 'triangle', volume: 0.11 });
+      sound({ noise: true, filter: 2600, duration: 0.18, volume: 0.075 });
+    },
+    heal: () => notes([72, 76, 79, 84], 0.08, 0.075),
+    dud: () => sound({ frequency: 230, end: 82, duration: 0.13, type: 'triangle', volume: 0.075 }),
+};
+function playEffect(effect) {
+  if (Object.hasOwn(EFFECT_CUES, effect)) cue(`effect:${effect}`, EFFECT_CUES[effect], effect === 'burn' || effect === 'pull' ? 0.2 : 0.09);
+}
+
 function checkWeakness(monster) {
   if (monster?.type !== 'boss' || !monster.alive) return;
   const before = bossWeaknesses.get(monster.id);
@@ -176,12 +388,16 @@ export async function init(g) {
   game = g;
   try { muted = localStorage.getItem(STORAGE_KEY) === '1'; }
   catch (error) { console.warn('[音效] 無法讀取靜音偏好，使用本次工作階段設定：', error); }
+  musicVolume = readVolume('music');
+  effectsVolume = readVolume('effects');
   button = document.createElement('button');
   button.type = 'button';
   button.className = 'c-audio-toggle';
-  document.getElementById('hud-audio').appendChild(button);
-  // 開場透過 game 取得音效控制，讓對話框的鍵盤焦點也能到達靜音按鈕。
-  game.audio = { toggleButton: button, playForgeHammer(element) {
+  const hud = document.getElementById('hud-audio');
+  hud.appendChild(button);
+  initSettings(hud);
+  // 開場沿用 toggleButton 取得喇叭入口；面板內再調整靜音和通道音量。
+  game.audio = { toggleButton: button, playEffect, playForgeHammer(element) {
     cue('forge-hammer', () => {
       const bright = /雷|電|鋼|鐵|冰/.test(element);
       sound({ frequency: bright ? 1250 : 860, end: 320, duration: 0.16, type: 'triangle', volume: 0.085 });
@@ -190,18 +406,13 @@ export async function init(g) {
     }, 0.3);
   } };
   // 窄螢幕的鍛造面板可能頂到右上角，暫時收起聲音鈕以讓出關閉按鈕。
-  game.events.on('forge:open', () => { button.hidden = true; });
-  game.events.on('forge:close', () => { button.hidden = false; });
-  refreshButton();
-  button.addEventListener('click', async () => {
-    muted = !muted;
-    try { localStorage.setItem(STORAGE_KEY, muted ? '1' : '0'); }
-    catch (error) { console.warn('[音效] 無法儲存靜音偏好：', error); }
-    refreshButton();
-    if (muted) stopVoices();
-    await unlock();
-    setVolume();
+  game.events.on('forge:open', () => {
+    closeSettings();
+    button.hidden = true;
+    if (hud.contains(document.activeElement)) document.activeElement.blur();
   });
+  game.events.on('forge:close', () => { button.hidden = ended; });
+  refreshButton();
   window.addEventListener('pointerdown', unlock, true);
   window.addEventListener('keydown', unlock, true);
   document.addEventListener('visibilitychange', async () => {
@@ -243,8 +454,14 @@ export async function init(g) {
   game.events.on('player:hurt', () => cue('hurt', () => {
     sound({ frequency: 185, end: 76, duration: 0.24, type: 'sawtooth', filter: 650, volume: 0.12 });
   }, 0.15));
+  game.events.on('player:blocked', () => cue('blocked', () => {
+    sound({ frequency: 1480, end: 720, duration: 0.19, type: 'triangle', volume: 0.10 });
+    sound({ frequency: 970, end: 530, duration: 0.15, volume: 0.065 });
+    sound({ noise: true, filter: 3600, duration: 0.065, volume: 0.075 });
+  }, 0.09));
   game.events.on('player:died', () => {
     ended = true; stopVoices(true);
+    closeSettings(); button.hidden = true;
     cue('lost', () => notes([59, 54, 47, 40], 0.22, 0.1, 'triangle'), 1);
   });
   game.events.on('weapon:added', () => cue('forge', () => notes([64, 71, 78, 83], 0.13, 0.11), 0.3));
@@ -267,17 +484,20 @@ export async function init(g) {
   }, 0.15));
   game.events.on('game:won', () => {
     ended = true; stopVoices(true);
+    closeSettings(); button.hidden = true;
     cue('won', () => notes([62, 69, 66, 74, 81, 78], 0.17, 0.12), 2);
   });
 }
 
 export function update(dt) {
   if (!game) return;
+  // 打擊停頓不影響面板；只有鍛造與結算明確收起聲音設定。
+  if (ended) { closeSettings(); button.hidden = true; }
   // 不增加跨模組事件；也涵蓋主控台直接調血量的測試情境。
   for (const monster of game.monsters) checkWeakness(monster);
   if (!context || context.state !== 'running' || muted || document.hidden || ended) return;
   const now = context.currentTime;
-  musicBus.gain.setTargetAtTime(game.paused ? 0.12 : 0.28, now, 0.2);
+  mixVolumes();
   const score = MUSIC[track];
   if (nextBeat < now - score.step) nextBeat = now + 0.03;
   // 只預排極短片段，切換分頁或掉幀時不追補積欠的音符。

@@ -62,6 +62,7 @@ export function useEffect({ weapon }) {
   const amount = healAmount(weapon);
   const gained = Math.min(amount, p.maxHp - p.hp);
   p.hp = Math.min(p.maxHp, p.hp + amount);
+  if (gained > 0) game.audio?.playEffect?.('heal');
   tmp.set(p.position.x, p.position.y + 1.1, p.position.z);
   burst(tmp, 0x7dffa0, { count: 34, speed: 2.4, up: 3, grav: -1.5, lifeTime: 0.8 });
   ring(new THREE.Vector3(p.position.x, p.position.y + 0.08, p.position.z), 0x7dffa0, { from: 0.3, to: 1.8, lifeTime: 0.5 });
@@ -82,6 +83,7 @@ export function impactEffect(m, weapon, point, dir) {
     case 'trap': slip(m, weapon); break;
     case 'dud':
     default:
+      if (weapon.effect === 'dud') game.audio?.playEffect?.('dud');
       host.showText(m, DUD_LINES[Math.floor(Math.random() * DUD_LINES.length)], 'c-miss');
       burst(at, 0xb9c2d6, { count: 6, speed: 1.6, up: 1, lifeTime: 0.4 });
   }
@@ -96,7 +98,10 @@ export function landEffect(weapon, at) {
     case 'explode': explode(weapon, at); break;
     case 'burn':
       if (onGround) startFire(weapon, onGround, zone);
-      else burst(at, 0xff7a2a, { count: 14, speed: 3 });
+      else {
+        game.audio?.playEffect?.('burn');
+        burst(at, 0xff7a2a, { count: 14, speed: 3 });
+      }
       break;
     case 'pull': openVortex(weapon, onGround || new THREE.Vector3(at.x, game.player.position.y, at.z), zone); break;
     case 'trap':
@@ -104,12 +109,15 @@ export function landEffect(weapon, at) {
       break;
     case 'dud':
     default:
+      if (weapon.effect === 'dud') game.audio?.playEffect?.('dud');
       burst(at, 0xb9c2d6, { count: 5, speed: 1.2, up: 0.8, lifeTime: 0.35 });
   }
 }
 
 // ---------- 爆裂彈 ----------
 function explode(weapon, at) {
+  // 音效跟落地／命中時點一致，範圍內沒有怪物也要有爆炸聲。
+  game.audio?.playEffect?.('explode');
   burst(at, 0xff8a2a, { count: 60, speed: 9, up: 3 });
   burst(at, 0xffe27a, { count: 26, speed: 5, up: 2 });
   const y = groundAt(at);
@@ -126,6 +134,7 @@ function explode(weapon, at) {
 
 // ---------- 燃燒瓶：地上一片火 ----------
 function startFire(weapon, at, zone) {
+  game.audio?.playEffect?.('burn');
   const mesh = new THREE.Mesh(
     new THREE.CircleGeometry(FIRE_RADIUS, 28),
     new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -171,6 +180,7 @@ function updateFires(dt) {
 
 // ---------- 黑洞：把怪吸到一起 ----------
 function openVortex(weapon, at, zone) {
+  game.audio?.playEffect?.('pull');
   const group = new THREE.Group();
   const core = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), new THREE.MeshBasicMaterial({ color: 0x05020a }));
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: getGlowTexture(), color: 0x9a4dff, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -196,6 +206,7 @@ function updateVortexes(dt) {
     const center = v.group.position;
     if (v.t <= 0) {
       // 收束：最後往內一縮，貼在中心的怪吃一下
+      game.audio?.playEffect?.('pull-end');
       burst(center, 0xc58bff, { count: 40, speed: 7, up: 1 });
       ring(center, 0xffffff, { from: 0.2, to: 2.4, lifeTime: 0.3, flat: false, opacity: 0.8 });
       shake(0.5);
@@ -257,6 +268,7 @@ function placeTrap(weapon, at, zone) {
   game.scene.add(holder);
   burst(tmp.set(at.x, at.y + 0.2, at.z), 0xffe27a, { count: 8, speed: 1.6, up: 1.2, lifeTime: 0.35 });
   traps.push({ at: at.clone(), zone, t: TRAP_TIME, weapon, object: holder });
+  game.audio?.playEffect?.('trap');
 }
 
 function removeTrap(i) {
@@ -281,6 +293,7 @@ function updateTraps(dt) {
 
 // 滑倒：定住一下、躺平、扣一點血
 function slip(m, weapon) {
+  game.audio?.playEffect?.('trap-trigger');
   const boss = m.type === 'boss';
   const time = boss ? SLIP_TIME * 0.5 : SLIP_TIME;
   m.status ||= {};

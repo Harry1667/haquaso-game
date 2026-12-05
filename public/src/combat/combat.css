@@ -168,6 +168,26 @@
 @keyframes c-kill-sub { from { opacity: 0; transform: skewX(-10deg) translateX(-60px); } }
 @keyframes c-kill-text-out { to { opacity: 0; transform: translateX(80px); } }
 
+/* 一般擊殺只在怪物旁留短字，不遮住戰鬥中央或套用全畫面濾鏡。 */
+.c-kill-pop { position: absolute; left: var(--x); top: var(--y); pointer-events: none;
+  color: #fff; font-size: clamp(20px, 3vw, 28px); font-weight: 900; white-space: nowrap;
+  text-shadow: 0 2px 3px #101421, 0 0 8px var(--c); transform: translate(-50%, -100%);
+  animation: c-kill-pop .65s ease-out forwards; }
+@keyframes c-kill-pop {
+  0% { opacity: 0; transform: translate(-50%, -75%) scale(.92); }
+  18%, 60% { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -125%) scale(1); }
+}
+@keyframes c-kill-pop-fade { 0%, 100% { opacity: 0; } 18%, 65% { opacity: 1; } }
+.c-kill-pop.c-kill-reduced { animation-name: c-kill-pop-fade; }
+.c-kill-text.c-kill-reduced, .c-kill-reduced .c-kill-big, .c-kill-reduced .c-kill-sub { animation: none; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .c-kill-freeze, .c-kill-flash, .c-kill-lines, .c-kill-slash, .c-kill-bars { display: none; }
+  .c-kill-pop { animation-name: c-kill-pop-fade; }
+  .c-kill-text, .c-kill-big, .c-kill-sub { animation: none; transform: none; }
+}
+
 /* 魔王血條固定在安全區；一般名牌的長句可以換行，不撐破直式畫面。 */
 .c-label { max-width: min(300px, calc(100vw - 24px)); }
 .c-why { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; box-sizing: border-box; }

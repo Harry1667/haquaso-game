@@ -1,11 +1,30 @@
 /* 音效按鈕保留右上角的觸控空間，並避開瀏海。 */
-#hud-audio { z-index: 40; }
-.c-audio-toggle { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
-  width: 46px; height: 46px; border: 1px solid #c5a77c; border-radius: 14px; background: #1a202eed;
-  color: #fff; font: inherit; font-size: 23px; cursor: pointer; pointer-events: auto; touch-action: manipulation;
-  box-shadow: 0 3px 10px #0005; transition: background .15s; }
-.c-audio-toggle:hover { background: #3a3440; }
-.c-audio-toggle:active { background: #655038; }
-.c-audio-toggle:focus-visible { outline: 3px solid #ffe3a6; outline-offset: 3px; }
+#hud-audio { z-index: 40; --c-audio-surface: #1a202ef5; --c-audio-border: #c5a77c; --c-audio-focus: #ffe3a6; }
+.c-audio-toggle, .c-audio-mute, .c-audio-close {
+  min-width: 46px; min-height: 46px; border: 1px solid var(--c-audio-border); border-radius: 14px;
+  background: var(--c-audio-surface); color: #fff; font: inherit; font-size: 16px;
+  cursor: pointer; pointer-events: auto; touch-action: manipulation;
+  box-shadow: 0 3px 10px #0005; transition: background .15s;
+}
+.c-audio-toggle { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 46px; font-size: 23px; }
+.c-audio-mute { width: 100%; padding: 0 12px; margin-bottom: 8px; }
+.c-audio-mute[aria-pressed="true"] { background: #655038; border-color: var(--c-audio-focus); }
+.c-audio-close { position: absolute; top: 8px; right: 8px; padding: 0 10px; font-size: 14px; }
+.c-audio-toggle:hover, .c-audio-mute:hover, .c-audio-close:hover { background: #3a3440; }
+.c-audio-toggle:active, .c-audio-mute:active, .c-audio-close:active { background: #655038; }
+#hud-audio :focus-visible { outline: 3px solid var(--c-audio-focus); outline-offset: 3px; }
 .c-audio-toggle:disabled { opacity: .5; }
-@media (prefers-reduced-motion: reduce) { .c-audio-toggle { transition: none; } }
+.c-audio-panel {
+  position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 58px); right: max(12px, env(safe-area-inset-right));
+  box-sizing: border-box; width: min(292px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto;
+  border: 1px solid var(--c-audio-border); border-radius: 16px; padding: 16px;
+  background: var(--c-audio-surface); color: #fff5df; box-shadow: 0 8px 24px #0006; pointer-events: auto;
+}
+.c-audio-panel h2 { margin: 0 60px 20px 0; font-size: 18px; line-height: 1.5; }
+.c-audio-channel { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; margin-top: 8px; font-size: 16px; line-height: 1.5; }
+.c-audio-channel output { font-variant-numeric: tabular-nums; color: #ffe3a6; }
+.c-audio-channel input { grid-column: 1 / -1; box-sizing: border-box; margin: 0; width: 100%; min-height: 44px; accent-color: #f2c67e; cursor: pointer; touch-action: pan-y; }
+.c-audio-note { margin: 8px 0 0; color: #d9d2c2; font-size: 13px; line-height: 1.6; }
+#hud-audio [hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .c-audio-toggle, .c-audio-mute, .c-audio-close { transition: none; } }

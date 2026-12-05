@@ -200,7 +200,7 @@ async function checkCombatEffects() {
   const at = new THREE.Vector3(0, 3, 0);
   const aliases = [
     ['炎焰', '火'], ['海潮', '水'], ['電', '雷'], ['氣流', '風'],
-    ['葉片', '草'], ['金屬', '鋼'], ['霜凍', '冰'], ['暗影', '魔法'],
+    ['葉片', '草'], ['金屬', '鋼'], ['霜凍', '冰'], ['暗影', '暗'],
     ['未知', '通用'], ['無', '無'], ['', '無'],
   ];
   for (const [input, key] of aliases) assert.equal(fx.elementProfile(input).key, key);

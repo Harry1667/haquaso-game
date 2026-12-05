@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createHarness } = require('./node-check.cjs');
 
 const expected = [
-  ['skeleton', 'skeleton'], ['flyer', 'flyer', 'skeleton'], ['ghost', 'ghost', 'flyer'], ['boss'],
+  ['skeleton', 'skeleton'], ['flyer', 'flyer', 'blob'], ['ghost', 'ghost', 'flyer', 'blob'], ['boss'],
 ];
 const results = [];
 const harnesses = [];
@@ -23,7 +23,8 @@ function attack(h, monster, style, attackPower = 10, use = 'weapon') {
   game.player.position.copy(monster.position).add(new THREE.Vector3(0, 0, 4));
   game.player.zone = monster.zone;
   game.player.lockTarget = monster;
-  const weapon = { id: 'check', name: '驗證武器', attackStyle: style, attack: attackPower, use, element: '火', imageUrl: '' };
+  // 這裡只驗證攻擊方式倍率，使用無屬性以免燃燒等追加傷害混入。
+  const weapon = { id: 'check', name: '驗證武器', attackStyle: style, attack: attackPower, use, element: '無', imageUrl: '' };
   game.events.emit('player:attack', { weapon, origin: game.player.position.clone(), facing: new THREE.Vector3(0, 0, -1) });
   h.advance(0.6);
   return weapon;
@@ -71,7 +72,7 @@ async function run() {
   for (const m of normal.game.monsters) {
     // 一般怪的近戰距離較小，先移到主角前方再用事件打死。
     normal.game.player.position.copy(m.position).setZ(m.position.z + 2);
-    const weapon = { name: '驗證錘', attackStyle: 'smash', attack: 20, use: 'weapon', element: '雷' };
+    const weapon = { name: '驗證錘', attackStyle: 'smash', attack: m.maxHp, use: 'weapon', element: '無' };
     normal.game.events.emit('player:attack', { weapon, origin: normal.game.player.position.clone(), facing: new normal.THREE.Vector3(0, 0, -1) });
   }
   normal.advance(6);
@@ -88,7 +89,7 @@ async function run() {
   high.game.player.invulnerable = true;
   const ghost = high.game.monsters[0];
   attack(high, ghost, 'magic', 10);
-  assert.equal(ghost.hp, 22, '高層魔法飛行物應命中幽靈弱點');
+  assert.equal(ghost.hp, ghost.maxHp - 20, '高層魔法飛行物應命中幽靈弱點');
   const flyer = high.game.monsters[2];
   const hpBefore = flyer.hp;
   high.game.player.zone = high.game.world.zones[0];
@@ -105,7 +106,7 @@ async function run() {
     weapon: { attackStyle: 'slash', attack: 1, use: 'glide' },
     origin: tool.game.player.position.clone(), facing: new tool.THREE.Vector3(0, 0, -1),
   });
-  assert.equal(skeleton.hp, 29, '道具傷害應沿用 rules.js 的最低 1 點規則');
+  assert.equal(skeleton.hp, skeleton.maxHp - 1, '道具傷害應沿用 rules.js 的最低 1 點規則');
   results.push({ check: '高層遠程命中、跨層隔離、道具傷害', passed: true });
 
   const bossFight = await enter(4);

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 import { initFx } from './fx.js';
+import { initEffects } from './effects.js';
 import { initHud } from './hud.js';
 import { initKillcam, playKill, updateKill } from './killcam.js';
 
@@ -27,6 +28,8 @@ const game = {
   world: { groundHeight: () => 20 }, events: { on() {} },
 };
 initFx(game);
+// 魔王傷害會先經過盾牌判定；此案例沒有盾牌，仍需提供所屬遊戲。
+initEffects(game, {});
 initHud(fakeElement());
 initKillcam(game, fakeElement());
 const round = (n) => Math.round(n * 10000) / 10000;

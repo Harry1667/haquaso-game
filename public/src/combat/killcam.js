@@ -1,13 +1,9 @@
-// 乙：擊殺特效。擊殺的瞬間：
-//   1. 定格：畫面閃白、轉黑白高對比、從怪物噴出速度線、兩道斬擊線劃過、上下黑邊、「擊破！」大字砸下來
-//   2. 慢動作特寫：定格結束後鏡頭推近怪物，死亡動作慢慢播
-//   3. 倒地：碰到地面時塵土飛起、地面衝擊波、鏡頭震一下
-//   4. 化成光點：身體越來越亮，變成光點往上飄，最後「啵」一聲消失
-// 最後一隻怪會停更久，字變成「全部擊破！」。
+// 乙：一般擊殺用局部回饋，魔王終結保留定格、特寫與「全部擊破！」。
+// 兩種演出共用死亡、倒地與崩解進度，展示強度不影響勝利判定。
 import * as THREE from 'three';
 import { burst, ring, shake, hitstop, elementColor } from './fx.js';
 
-const FREEZE = 0.38; // 定格秒數
+const FREEZE = 0.09; // 一般擊殺只短暫停頓，避免打斷連續操作
 const FREEZE_LAST = 0.7; // 最後一隻的定格秒數
 const SLOWMO_SPEED = 0.35; // 死亡動作慢動作的速度
 const SLOWMO_TIME = 1.0; // 慢動作持續多久（遊戲秒數）
@@ -51,20 +47,22 @@ function overlay(className, seconds, setup) {
 
 const hex = (c) => `#${c.getHexString()}`;
 
-// 擊殺的瞬間呼叫。weapon：最後一擊的武器；isLast：是不是最後一隻
+// 擊殺的瞬間呼叫。isLast 由戰鬥模組傳入，目前只有魔王是最終擊殺。
 export function playKill(m, weapon, isLast) {
-  const freeze = isLast ? FREEZE_LAST : FREEZE;
+  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cinematic = Boolean(isLast);
+  const freeze = cinematic ? FREEZE_LAST : FREEZE;
   const color = elementColor(weapon?.element);
   const center = centerOf(m);
   const s = toScreen(center);
 
   // ---------- 1. 定格 ----------
   hitstop(freeze);
-  shake(0.7);
-  // 定格的時候粒子也會停在半空中，看起來像時間凍結
-  burst(center, color, { count: 70, speed: 10, up: 1 });
-  burst(center, 0xffffff, { count: 30, speed: 7, up: 1 });
-  ring(center, color, { from: 0.2, to: 3.5, lifeTime: 0.5, flat: false });
+  if (!reducedMotion) shake(cinematic ? 0.7 : 0.18);
+  // 一般擊殺只保留短促火花與局部光圈；完整粒子爆發留給魔王。
+  burst(center, color, { count: reducedMotion ? 8 : cinematic ? 70 : 18, speed: reducedMotion ? 1.5 : cinematic ? 10 : 4, up: 1 });
+  if (!reducedMotion) burst(center, 0xffffff, { count: cinematic ? 30 : 6, speed: cinematic ? 7 : 3, up: 1 });
+  ring(center, color, { from: 0.2, to: reducedMotion ? 0.8 : cinematic ? 3.5 : 1.2, lifeTime: 0.35, flat: false, opacity: reducedMotion ? 0.35 : 0.75 });
 
   const total = freeze + CAM_TIME; // 黑邊和大字要撐到慢動作結束
   const vars = (el) => {
@@ -74,32 +72,44 @@ export function playKill(m, weapon, isLast) {
     el.style.setProperty('--freeze', `${freeze}s`);
     el.style.setProperty('--total', `${total}s`);
   };
-  overlay('c-kill-freeze', freeze + 0.4, vars); // 黑白高對比
-  overlay('c-kill-flash', 0.4, vars); // 第一瞬間的負片＋閃白
-  overlay('c-kill-lines', freeze + 0.4, vars); // 速度線
-  // 兩道交叉的斬擊線，角度帶一點隨機
-  const a = -20 - Math.random() * 15;
-  overlay('c-kill-slash', freeze + 0.5, (el) => {
-    vars(el);
-    el.style.setProperty('--a', `${a}deg`);
-  });
-  overlay('c-kill-slash c-kill-slash2', freeze + 0.5, (el) => {
-    vars(el);
-    el.style.setProperty('--a', `${a + 70 + Math.random() * 20}deg`);
-  });
-  overlay('c-kill-bars', total + 0.5, vars); // 電影黑邊
-  overlay(`c-kill-text${isLast ? ' c-kill-last' : ''}`, total + 0.3, (el) => {
-    vars(el);
-    el.innerHTML = '<div class="c-kill-big"></div><div class="c-kill-sub"></div>';
-    el.querySelector('.c-kill-big').textContent = isLast ? '全部擊破！' : '擊破！';
-    const by = weapon && weapon.name && weapon.id !== 'fist' ? `以「${weapon.name}」終結 ` : '';
-    el.querySelector('.c-kill-sub').textContent = `${by}${m.name}`;
-  });
+  if (cinematic) {
+    if (!reducedMotion) {
+      overlay('c-kill-freeze', freeze + 0.4, vars);
+      overlay('c-kill-flash', 0.4, vars);
+      overlay('c-kill-lines', freeze + 0.4, vars);
+      const a = -20 - Math.random() * 15;
+      overlay('c-kill-slash', freeze + 0.5, (el) => {
+        vars(el);
+        el.style.setProperty('--a', `${a}deg`);
+      });
+      overlay('c-kill-slash c-kill-slash2', freeze + 0.5, (el) => {
+        vars(el);
+        el.style.setProperty('--a', `${a + 70 + Math.random() * 20}deg`);
+      });
+      overlay('c-kill-bars', total + 0.5, vars);
+    }
+    overlay(`c-kill-text c-kill-last${reducedMotion ? ' c-kill-reduced' : ''}`, total + 0.3, (el) => {
+      vars(el);
+      el.innerHTML = '<div class="c-kill-big"></div><div class="c-kill-sub"></div>';
+      el.querySelector('.c-kill-big').textContent = '全部擊破！';
+      const by = weapon && weapon.name && weapon.id !== 'fist' ? `以「${weapon.name}」終結 ` : '';
+      el.querySelector('.c-kill-sub').textContent = `${by}${m.name}`;
+    });
+  } else {
+    overlay(`c-kill-pop${reducedMotion ? ' c-kill-reduced' : ''}`, 0.65, (el) => {
+      vars(el);
+      el.style.setProperty('--x', `${Math.max(48, Math.min(innerWidth - 48, s.x))}px`);
+      el.style.setProperty('--y', `${Math.max(72, Math.min(innerHeight - 24, s.y))}px`);
+      el.textContent = '擊破！';
+    });
+  }
 
   // ---------- 2. 慢動作，交給 updateKill 處理 ----------
   m.kill = {
     t: 0,
     color,
+    cinematic,
+    reducedMotion,
     impacted: false,
     impactAt: 0,
     dissolveAt: 0,
@@ -114,6 +124,11 @@ export function playKill(m, weapon, isLast) {
       mat.emissive.copy(b.color);
       mat.emissiveIntensity = b.intensity;
     }
+  }
+  // 一般怪不改鏡頭；減少動態效果時保留魔王文字與崩解，省略推近。
+  if (!cinematic || reducedMotion) {
+    cam = null;
+    return;
   }
   // 特寫鏡頭的位置：怪物側邊、偏主角那一側、高一點。選離原本鏡頭比較近的那一側，轉場比較順。
   const p = game.player.position;
@@ -131,14 +146,14 @@ export function playKill(m, weapon, isLast) {
   if (Number.isFinite(shotGround)) shot.y = Math.max(shot.y, shotGround + 1.3);
   // 看的點：怪物和主角中間偏怪物
   const aim = center.clone().lerp(new THREE.Vector3(p.x, center.y, p.z), 0.3);
-  // 一般的怪不動鏡頭：每殺一隻視角就被拉到側邊再彈回來，玩家會暈，也會打斷操作
-  cam = isLast ? { m, t: 0, shot, aim } : null;
+  cam = { m, t: 0, shot, aim };
 }
 
 const dissolveWhite = new THREE.Color(0xffffff);
 const dissolveSpot = new THREE.Vector3();
 const DISSOLVE_PARTICLES = { count: 4, speed: 0.6, up: 1.2, grav: -2.5, lifeTime: 1.2 };
 const DISSOLVE_SPARK = { count: 1, speed: 0.3, up: 1.5, grav: -2, lifeTime: 1 };
+const DISSOLVE_SMALL = { count: 1, speed: 0.25, up: 0.5, grav: -0.5, lifeTime: 0.6 };
 
 // 每格更新屍體。回傳 true 表示已經完全消失。
 export function updateKill(m, dt) {
@@ -162,12 +177,14 @@ export function updateKill(m, dt) {
     k.impacted = true;
     k.impactAt = k.t;
     const ground = new THREE.Vector3(m.position.x, m.position.y + 0.1, m.position.z);
-    burst(ground, DUST_COLOR, { count: 45, speed: 5, up: 0.6, grav: 4, lifeTime: 0.9 });
-    burst(ground, 0xffffff, { count: 15, speed: 3, up: 0.3, grav: 2, lifeTime: 0.5 });
-    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
-    ring(new THREE.Vector3(m.position.x, m.position.y + 0.08, m.position.z), k.color, { from: 0.2, to: 2.6, lifeTime: 0.6 });
-    shake(0.45);
-    hitstop(0.05);
+    burst(ground, DUST_COLOR, { count: k.reducedMotion ? 5 : k.cinematic ? 45 : 12, speed: k.reducedMotion ? 1 : k.cinematic ? 5 : 2, up: 0.6, grav: 4, lifeTime: 0.6 });
+    if (k.cinematic && !k.reducedMotion) {
+      burst(ground, 0xffffff, { count: 15, speed: 3, up: 0.3, grav: 2, lifeTime: 0.5 });
+      ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
+      shake(0.45);
+      hitstop(0.05);
+    }
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.08, m.position.z), k.color, { from: 0.2, to: k.reducedMotion ? 0.7 : k.cinematic ? 2.6 : 1.1, lifeTime: 0.5, opacity: k.reducedMotion ? 0.3 : 0.6 });
   }
 
   // ---------- 4. 化成光點 ----------
@@ -187,26 +204,26 @@ export function updateKill(m, dt) {
     for (const mat of m.model.materials) {
       if (mat.emissive) {
         mat.emissive.copy(k.color).lerp(dissolveWhite, 0.4);
-        mat.emissiveIntensity = p * 3;
+        mat.emissiveIntensity = p * (k.reducedMotion ? 0.6 : k.cinematic ? 3 : 1.2);
       }
       mat.opacity = mat.userData.startOpacity * (1 - p * p);
     }
     // 從身體各處冒出光點往上飄（重力是負的）
     k.lastEmit += dt;
-    if (k.lastEmit > 0.03) {
+    if (k.lastEmit > (k.reducedMotion ? 0.14 : k.cinematic ? 0.03 : 0.09)) {
       k.lastEmit = 0;
       const spot = dissolveSpot.set(
         m.position.x + (Math.random() - 0.5) * m.size * 0.8,
         m.position.y + Math.random() * m.size * 0.5,
         m.position.z + (Math.random() - 0.5) * m.size * 0.8,
       );
-      burst(spot, k.color, DISSOLVE_PARTICLES);
-      burst(spot, 0xffffff, DISSOLVE_SPARK);
+      burst(spot, k.color, k.cinematic && !k.reducedMotion ? DISSOLVE_PARTICLES : DISSOLVE_SMALL);
+      if (k.cinematic && !k.reducedMotion) burst(spot, 0xffffff, DISSOLVE_SPARK);
     }
     if (p >= 1) {
       const c = new THREE.Vector3(m.position.x, m.position.y + 0.5, m.position.z);
-      burst(c, k.color, { count: 40, speed: 4, up: 3, grav: -1, lifeTime: 1 });
-      ring(c, k.color, { from: 0.3, to: 2.4, lifeTime: 0.4, flat: false });
+      burst(c, k.color, { count: k.reducedMotion ? 4 : k.cinematic ? 40 : 10, speed: k.reducedMotion ? 0.5 : k.cinematic ? 4 : 1.5, up: k.cinematic && !k.reducedMotion ? 3 : 0.7, grav: -1, lifeTime: 0.6 });
+      ring(c, k.color, { from: 0.3, to: k.reducedMotion ? 0.7 : k.cinematic ? 2.4 : 1, lifeTime: 0.4, flat: false, opacity: k.reducedMotion ? 0.3 : 0.7 });
       m.kill = null;
       return true;
     }
