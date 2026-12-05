@@ -1,0 +1,19 @@
+/* 丙的樣式。所有 class 用 f- 開頭，避免跟別人撞名。 */
+.f-bar { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 8px; pointer-events: auto; }
+.f-slot { position: relative; width: 72px; height: 72px; border-radius: 12px; background: rgba(20, 24, 40, .72);
+  border: 3px solid rgba(255, 255, 255, .25); }
+.f-slot.f-on { border-color: #ffd23f; box-shadow: 0 0 14px rgba(255, 210, 63, .7); }
+.f-slot img { position: absolute; inset: 4px 4px 12px 4px; width: 64px; height: 56px; object-fit: contain; }
+.f-style { position: absolute; right: 4px; top: 2px; font-size: 11px; font-weight: 800; text-shadow: 0 1px 2px #000; }
+.f-dur { position: absolute; left: 6px; right: 6px; bottom: 5px; height: 5px; border-radius: 3px; background: rgba(0, 0, 0, .6); overflow: hidden; }
+.f-dur > div { height: 100%; background: #6fe37a; }
+.f-key { position: absolute; left: 5px; top: 2px; font-size: 11px; font-weight: 800; opacity: .8; }
+.f-name { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); white-space: nowrap; font-size: 15px;
+  font-weight: 800; text-shadow: 0 1px 3px #000; }
+.f-panel { position: absolute; inset: 0; display: grid; place-content: center; background: rgba(8, 10, 20, .75); pointer-events: auto; }
+.f-panel[hidden] { display: none; }
+.f-box { width: min(520px, 90vw); padding: 24px 28px; border-radius: 16px; background: #1b2136; }
+.f-box h2 { margin: 0 0 8px; }
+.f-box a { color: #8fd0ff; }
+.f-box button { font: inherit; font-weight: 800; padding: 10px 18px; margin: 8px 8px 0 0; border: 0; border-radius: 10px;
+  background: #ffd23f; color: #1b1b1b; cursor: pointer; }

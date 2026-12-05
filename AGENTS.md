@@ -1,0 +1,77 @@
+# 給 AI 助手的工作說明
+
+你正在幫一位隊員開發黑客松作品。**動手之前，先做這三件事：**
+
+1. 問使用者：「你負責哪一塊？甲（世界與操作）、乙（戰鬥與怪物）、還是丙（鍛造與武器）？」使用者已經說了就不用再問。
+2. 讀 `docs/CONTRACT.md`（三塊之間的約定，全部讀完）。
+3. 讀你那一塊的任務單：甲讀 `docs/ROLE-A-world.md`，乙讀 `docs/ROLE-B-combat.md`，丙讀 `docs/ROLE-C-forge.md`。
+
+然後照任務單的順序，從第一項開始做。
+
+## 這個專案是什麼
+
+一款網頁上的第三人稱 3D 動作遊戲。玩家用鏡頭拍一樣現實物品，或在螢幕上畫一把武器，AI 把它鍛造成遊戲裡的武器。怪物各有弱點，玩家要造出對的武器才打得贏。
+
+- 比賽：主要主題是「網頁遊戲」，附加主題是 Picture This（影像 AI）。
+- 交件時間：2026-12-06 15:30。時間很緊，**先做出能跑的，再做好看的**。
+- 技術：瀏覽器端用 Three.js（ES modules，沒有打包工具），後端是一個 Node.js 檔案。
+
+## 怎麼跑
+
+```bash
+npm install
+node server.js
+```
+
+打開 http://localhost:5180 。需要 Node.js 18 以上。
+
+- 沒有 `.env` 也能跑。只有鍛造（呼叫 AI）需要金鑰，那是丙的工作。
+- 模型檢視器：http://localhost:5180/tools/model-viewer.html ，可以看每個模型的樣子、大小和動作名稱。
+
+## 鐵則（違反會讓三個人的程式合不起來）
+
+1. **只改自己資料夾裡的檔案。**
+   - 甲：`public/src/world/`
+   - 乙：`public/src/combat/`
+   - 丙：`public/src/forge/`、`server.js`
+2. **不要改共用檔案**：`public/index.html`、`public/src/main.js`、`public/src/core/`、`docs/CONTRACT.md`、`package.json`。需要改的話，停下來告訴使用者，請他找隊長（丙）。
+3. **不要 import 別人資料夾的檔案。** 三塊之間只透過 `game` 物件和事件溝通，寫法都在 `docs/CONTRACT.md`。可以 import `../core/` 裡的檔案。
+4. **對外介面不能變。** 你可以把自己那塊的內部整個重寫，但 `docs/CONTRACT.md` 寫的屬性、方法、事件，名稱和意義都要維持。
+5. **畫面元素放在自己的容器裡**：甲用 `#hud-world`，乙用 `#hud-combat`，丙用 `#hud-forge`。CSS 的 class 名稱加上自己的開頭（`w-`、`c-`、`f-`）。
+6. **金鑰絕對不能進 git。** `.env` 已經被忽略，不要把任何金鑰寫進程式碼、文件或提交訊息。
+7. **不要加打包工具或框架**（不要 Vite、Webpack、React、TypeScript）。需要 Three.js 的附加功能，用 `three/addons/...` 匯入，已經設定好了。需要新的 npm 套件時先問隊長。
+8. **程式碼註解用繁體中文。** 錯誤要印出來或顯示出來，不要悄悄吞掉。用 async/await，不用 callback。
+9. **素材只用 CC0 或確定可商用的**，並在 `public/assets/models/CREDITS.md` 補上來源。
+10. **不要模仿任何一款特定遊戲的角色、名稱、美術或音樂。** 借用玩法機制可以。
+
+## 怎麼交回程式
+
+每個人在自己的分支上工作，隊長負責合併到 `main`：
+
+```bash
+git checkout -b a-world      # 甲用 a-world，乙用 b-combat，丙用 c-forge
+# ……改程式……
+git add -A && git commit -m "說明這次改了什麼"
+git push -u origin a-world
+```
+
+合併時間（到時間前把能跑的版本推上去，就算沒做完）：
+
+| 時間 | 要達成 |
+|---|---|
+| 12/5 20:00 | 第一次合併：主角能走、場上有怪、能拿武器打 |
+| 12/6 10:00 | 第二次合併，之後不再加新功能 |
+| 12/6 12:30 | 全部凍結，只修錯 |
+
+每次合併後，先把 `main` 的新內容拉回自己的分支再繼續：
+
+```bash
+git pull origin main
+```
+
+## 每次推上去之前要確認
+
+1. `node server.js` 啟動後，http://localhost:5180 能進到遊戲，沒有出現紅色的錯誤畫面。
+2. 瀏覽器主控台沒有錯誤。
+3. 基本流程還能玩：走路、換武器（1 到 5）、攻擊（J）、打到怪會扣血、按 F 開關鍛造台。
+4. `git status` 裡沒有自己資料夾以外的改動。

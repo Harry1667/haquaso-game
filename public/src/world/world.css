@@ -1,0 +1,6 @@
+/* 甲的樣式。所有 class 用 w- 開頭，避免跟別人撞名。 */
+.w-hp { position: absolute; left: 20px; top: 20px; width: 240px; height: 22px; border-radius: 11px;
+  background: rgba(0, 0, 0, .45); overflow: hidden; border: 2px solid rgba(255, 255, 255, .6); }
+.w-hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff5d6c, #ff9f7a); transition: width .15s; }
+.w-hp span { position: absolute; left: 10px; top: 1px; font-size: 13px; font-weight: 800; text-shadow: 0 1px 2px #000; }
+.w-keys { position: absolute; left: 20px; top: 52px; font-size: 13px; color: #fff; text-shadow: 0 1px 3px #000; opacity: .9; }

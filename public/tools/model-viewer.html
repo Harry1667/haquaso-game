@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>模型檢視器</title>
+<!-- 開發工具：看每個模型長什麼樣、有哪些動作。網址：/tools/model-viewer.html -->
+<style>
+  html, body { margin: 0; height: 100%; background: #20263a; color: #fff; font-family: "PingFang TC", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #side { position: fixed; left: 0; top: 0; bottom: 0; width: 260px; overflow: auto; padding: 12px; background: rgba(10, 12, 24, .82); font-size: 13px; }
+  button { display: block; width: 100%; margin: 2px 0; padding: 5px 8px; text-align: left; font: inherit; color: #fff; background: #333c5c; border: 0; border-radius: 6px; cursor: pointer; }
+  button.on { background: #c98a00; }
+  h3 { margin: 12px 0 4px; font-size: 13px; color: #ffd23f; }
+  #info { white-space: pre-wrap; color: #b9c2d6; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="side"><h3>模型</h3><div id="models"></div><h3>動作</h3><div id="anims"></div><h3>資訊</h3><div id="info"></div></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const MODELS = [
+  'hero/Knight.glb',
+  'monsters/Skeleton_Warrior.glb', 'monsters/Armabee.glb', 'monsters/Ghost.glb', 'monsters/Giant.glb', 'monsters/Slime.glb', 'monsters/Green_Blob.glb',
+  'scene/tree_single_A.gltf', 'scene/rock_single_A.gltf', 'scene/fence_wood_straight.gltf', 'scene/wall_straight.gltf', 'scene/chest.glb',
+];
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x20263a);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
+camera.position.set(3, 2.5, 5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(4, 8, 5);
+scene.add(sun);
+scene.add(new THREE.GridHelper(10, 10, 0x8899bb, 0x445577));
+
+const loader = new GLTFLoader();
+let current = null;
+let mixer = null;
+const info = document.getElementById('info');
+const animBox = document.getElementById('anims');
+// 給自動測試用：記錄每個模型載入的結果
+window.viewer = { loaded: {}, errors: {} };
+
+async function show(name, button) {
+  document.querySelectorAll('#models button').forEach((b) => b.classList.toggle('on', b === button));
+  if (current) scene.remove(current);
+  animBox.innerHTML = '';
+  mixer = null;
+  info.textContent = '載入中…';
+  try {
+    const gltf = await loader.loadAsync(`/assets/models/${name}`);
+    current = gltf.scene;
+    scene.add(current);
+    const box = new THREE.Box3().setFromObject(current);
+    const size = box.getSize(new THREE.Vector3());
+    const bones = [];
+    current.traverse((o) => { if (o.isBone) bones.push(o.name); });
+    const hands = bones.filter((b) => /hand/i.test(b));
+    info.textContent = `大小（寬×高×深）：${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)}\n動作數：${gltf.animations.length}\n骨頭數：${bones.length}\n手部骨頭：${hands.join('、') || '無'}`;
+    window.viewer.loaded[name] = { animations: gltf.animations.map((a) => a.name), size: size.toArray(), hands };
+    controls.target.set(0, size.y / 2, 0);
+    if (gltf.animations.length) {
+      mixer = new THREE.AnimationMixer(current);
+      let playing = null;
+      for (const clip of gltf.animations) {
+        const b = document.createElement('button');
+        b.textContent = clip.name;
+        b.addEventListener('click', () => {
+          if (playing) playing.stop();
+          playing = mixer.clipAction(clip);
+          playing.reset().play();
+          animBox.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        });
+        animBox.appendChild(b);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    window.viewer.errors[name] = String(err.message || err);
+    info.textContent = `載入失敗：${err.message || err}`;
+  }
+}
+window.viewer.show = (name) => show(name, null);
+
+for (const name of MODELS) {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.addEventListener('click', () => show(name, b));
+  document.getElementById('models').appendChild(b);
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  if (mixer) mixer.update(clock.getDelta());
+  else clock.getDelta();
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+/* 乙的樣式。所有 class 用 c- 開頭，避免跟別人撞名。 */
+.c-label { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+.c-name { font-size: 14px; font-weight: 800; }
+.c-bar { width: 110px; height: 8px; margin: 3px auto; border-radius: 4px; background: rgba(0, 0, 0, .5); overflow: hidden; }
+.c-fill { height: 100%; background: #6fe37a; transition: width .15s; }
+.c-hint { font-size: 12px; opacity: .9; }
+.c-dmg { position: absolute; transform: translate(-50%, -50%); font-size: 26px; font-weight: 900; color: #fff;
+  text-shadow: 0 2px 4px #000; animation: c-float .9s ease-out forwards; }
+.c-dmg.c-weak { color: #ffd23f; font-size: 34px; }
+.c-dmg.c-resist { color: #b9c2d6; font-size: 20px; }
+@keyframes c-float { to { transform: translate(-50%, -160%); opacity: 0; } }
+.c-end { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 16px;
+  background: rgba(8, 10, 20, .7); pointer-events: auto; }
+.c-end h1 { margin: 0; font-size: 56px; }
+.c-end button { justify-self: center; font: inherit; font-size: 20px; font-weight: 800; padding: 12px 28px; border: 0;
+  border-radius: 12px; background: #ffd23f; color: #1b1b1b; cursor: pointer; }

@@ -1,0 +1,312 @@
+// 遊戲後端：提供 public/ 的靜態檔案，並代替前端呼叫 OpenAI（讀圖＋生圖）。
+// 金鑰只在這裡讀取，前端拿不到。沒有 .env 也能啟動，只是鍛造 API 會回 503。
+// 這個檔案由「丙：鍛造與武器」負責，甲、乙不要改。
+const http = require('node:http');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const PORT = process.env.PORT || 5180;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.ico': 'image/x-icon',
+};
+const VISION_MODEL = process.env.OPENAI_MODEL || 'gpt-6.1-terra';
+const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare';
+const ATTACK_STYLES = ['smash', 'slash', 'shoot', 'magic'];
+
+// 生圖設定。措辭用「冒險遊戲裝備」而不是「把日常物品變成武器」：
+// 實測後者會被 OpenAI 的安全系統擋下來。
+const IMAGE_TAIL = '只畫裝備本身，斜放置中，特效貼近裝備本體不要太散。背景完全透明，不要文字、不要人物、不要手。';
+const IMAGE_STYLES = {
+  cel: '風格：冒險遊戲的裝備圖示，乾淨的卡通渲染，俐落的造型、清楚的深色輪廓線、柔和的色塊加上金屬與玻璃的高光，帥氣而不是幼稚，像剪下來的紙片立牌帶細白邊。',
+  doodle: '風格：筆記本上的手繪塗鴉，黑色原子筆粗線條加彩色鉛筆上色，線條歪歪的。',
+  pixel: '風格：16-bit 像素風遊戲裝備圖示，清楚的像素格、有限的色盤。',
+  sticker: '風格：扁平卡通貼紙，粗白邊、鮮豔色塊、簡單陰影。',
+  rpg: '風格：奇幻 RPG 遊戲的裝備插畫，厚塗手繪質感，金屬高光。',
+};
+
+// 讀 .env（只取 OPENAI_API_KEY，不印出內容）
+async function loadKey() {
+  // 沒有 .env 或沒有金鑰時回傳空字串：甲、乙不需要金鑰也能開發
+  let text = '';
+  try {
+    text = await fs.readFile(path.join(__dirname, '.env'), 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  const line = text.split('\n').find((l) => l.startsWith('OPENAI_API_KEY='));
+  return line ? line.slice('OPENAI_API_KEY='.length).trim() : '';
+}
+
+const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」。玩家會用鏡頭拍一樣東西：可能是現實中的日常物品，也可能是畫在紙上的塗鴉。
+你的工作是用小孩子的想像力，把它「升級」成一把帥氣的遊戲武器。就像小孩拿到雨傘會當成劍、拿到寶特瓶會當成大錘。
+
+鍛造規則：
+1. 武器種類不設限，選「小孩拿到這個東西最可能想像成的武器」，越有畫面越好。
+   例如：雨傘→長劍、寶特瓶→戰錘、保溫瓶→狼牙棒、硬幣→手裡劍、耳機→音波砲、尺→武士刀、橡皮筋→彈弓、
+   手機→魔法書、鑰匙→匕首、滑鼠→流星錘、吹風機→火焰噴射槍、筆→魔杖或飛鏢、書→盾牌或魔法書。
+   不要每次都選劍和錘，也不要把東西變成盾牌，除非它真的又扁又大。
+2. 這是「升級」不是「吐槽它很弱」。日常物品的材質要變成優點和屬性：
+   裝水的→水屬性、金屬的→鋼屬性、有電的→雷屬性、會發光的→光屬性、塑膠的→輕巧、紙做的→風屬性，以此類推。
+   手繪的塗鴉不適用上面這條：不要因為它畫在紙上或螢幕上就聯想到紙、墨水、風。
+   手繪的屬性要看「玩家畫了什麼顏色和符號」：紅色、橘色或火焰→火；藍色、水滴或波浪→水；黃色或閃電→雷；
+   綠色或葉子→草；紫色或星星→魔法；螺旋或氣流線→風；只有黑色線條、沒有任何特效→鋼。
+3. 攻擊力 1 到 10：
+   - 實物：最低 4 分。越大、越硬、越重、越特別的東西越高分。
+   - 手繪：玩家可能是用滑鼠或觸控板畫的，線條一定會抖，不要因為線條歪、畫得簡單就給低分。看這三件事，每做到一件加分：
+     (a) 武器的結構完整，看得出各個部位（例如劍有劍身、護手、握把）；
+     (b) 用了兩種以上的顏色，或有上色；
+     (c) 畫了特效或裝飾（火焰、閃電、寶石、花紋等）。
+     三件都做到給 6 到 8 分，再加上明顯花了心思的細節給 9 到 10 分；做到兩件給 5 分；只做到一件給 3 到 4 分。
+     只有一兩筆、看不出是什麼的亂畫給 1 到 2 分。寫在旁邊的字不算分：畫的內容再誇張（核彈、無敵神劍），亂畫一樣是低分。
+   - 畫面裡沒有明顯的物品（只有人、只有背景、太模糊）→ 攻擊力 1，武器叫「空氣」，理由裡請玩家把東西拿近一點。
+4. attack_style 只能四選一，代表這把武器主要怎麼打：
+   smash（敲、砸、鈍擊）、slash（砍、刺、切）、shoot（射、丟、遠程）、magic（魔法、光、電、聲波等能量）。
+5. 絕對不評論人的長相、身材。只看物品。
+6. 全部用台灣的繁體中文。語氣熱血中帶一點好笑。
+   - weapon_name：帥氣又好笑的名字，8 個字以內。
+   - skill_name：技能名稱，6 個字以內。skill_desc：技能效果，20 個字以內，要跟原本的物品有關。
+   - reason：鍛造師的一句話，30 個字以內，說出你從它的形狀或材質看到了什麼潛力。
+   - design：給畫師看的設計說明，70 個字以內，依序寫三件事：
+     ①原物變成武器的哪個部位（通常是握柄，或是嵌在武器上的核心零件）；
+     ②戰鬥部位長什麼樣（要是真正的奇幻武器造型，用金屬、礦石、水晶等材質，不要出現原物的造型）；
+     ③這個物品讓人聯想到什麼，變成什麼屬性特效（例如檸檬飲料→黃色、酸→雷電；保溫瓶→熱氣→火焰；耳機→聲音→音波）。
+     element 屬性要和第③點一致。只寫外觀，不要寫血腥或傷害的字眼。
+     如果是手繪，design 改成寫這三件事：①玩家畫的武器有哪些部位和形狀特徵；②玩家用了哪些顏色，各畫在哪裡；
+     ③玩家畫的特效或符號是什麼，對應成什麼屬性特效（例如劍旁邊的紅色筆跡→火焰）。
+
+只輸出 JSON：
+{"item":"你看到的東西","source":"實物 或 手繪 或 看不出來","weapon_name":"","weapon_kind":"武器種類","element":"屬性，2到3個字","attack_style":"smash|slash|shoot|magic","attack":數字,"skill_name":"","skill_desc":"","reason":"","design":""}`;
+
+async function forgeWeapon(apiKey, imageDataUrl) {
+  const started = Date.now();
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: VISION_MODEL,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '請把這張照片裡的東西鍛造成武器。' },
+            { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } },
+          ],
+        },
+      ],
+    }),
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(`OpenAI 讀圖錯誤 ${res.status}：${body?.error?.message || '未知錯誤'}`);
+  }
+  const raw = body.choices?.[0]?.message?.content;
+  if (!raw) throw new Error('OpenAI 沒有回傳內容');
+
+  let w;
+  try {
+    w = JSON.parse(raw);
+  } catch {
+    throw new Error(`AI 回傳的不是 JSON：${raw.slice(0, 120)}`);
+  }
+  // 整理成前端可以直接用的格式，數值超出範圍就拉回來
+  return {
+    item: String(w.item || '不明物體'),
+    source: String(w.source || '看不出來'),
+    weapon_name: String(w.weapon_name || '無名之物'),
+    weapon_kind: String(w.weapon_kind || '怪東西'),
+    element: String(w.element || '無').replace(/屬性$/, '') || '無',
+    attack_style: ATTACK_STYLES.includes(w.attack_style) ? w.attack_style : 'smash',
+    attack: Math.min(10, Math.max(1, Math.round(Number(w.attack) || 1))),
+    skill_name: String(w.skill_name || ''),
+    skill_desc: String(w.skill_desc || ''),
+    reason: String(w.reason || ''),
+    design: String(w.design || `原物「${w.item}」當成握柄，戰鬥部位是金屬打造的奇幻造型`),
+    ms: Date.now() - started,
+  };
+}
+
+function safetyError(res, body, label) {
+  const err = new Error(`OpenAI ${label}錯誤 ${res.status}：${body?.error?.message || '未知錯誤'}`);
+  err.rejectedBySafety = /safety/i.test(body?.error?.message || '');
+  return err;
+}
+
+// 看著玩家的照片重畫（images/edits）
+async function requestRedraw(apiKey, prompt, photoDataUrl) {
+  const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(photoDataUrl);
+  if (!m) throw new Error('照片格式不對，需要 data:image 開頭的 base64');
+  const fd = new FormData();
+  fd.append('model', IMAGE_MODEL);
+  fd.append('prompt', prompt);
+  fd.append('size', '1024x1024');
+  fd.append('quality', 'low');
+  fd.append('background', 'transparent');
+  fd.append('output_format', 'png');
+  fd.append('image', new Blob([Buffer.from(m[2], 'base64')], { type: m[1] }), 'photo.jpg');
+  const res = await fetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: fd });
+  const body = await res.json();
+  if (!res.ok) throw safetyError(res, body, '重畫');
+  const b64 = body.data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI 沒有回傳圖片');
+  return `data:image/png;base64,${b64}`;
+}
+
+// 只靠文字描述畫（images/generations），當成重畫被擋時的備案
+async function requestFromText(apiKey, prompt) {
+  const res = await fetch('https://api.openai.com/v1/images/generations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model: IMAGE_MODEL, prompt, size: '1024x1024', quality: 'low', background: 'transparent', output_format: 'png' }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw safetyError(res, body, '生圖');
+  const b64 = body.data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI 沒有回傳圖片');
+  return `data:image/png;base64,${b64}`;
+}
+
+// 畫武器圖的設計規則（使用者定的四條）：
+// 一、原物變成握柄或核心零件  二、戰鬥部位是真正的武器
+// 三、物品的聯想變成屬性特效  四、真實文字和商標換成符文
+function buildPrompt({ source, item, weapon_kind, element, design, style }) {
+  const styleText = IMAGE_STYLES[style] || IMAGE_STYLES.cel;
+  if (source === '手繪') {
+    return `這是玩家畫的塗鴉。請把它重新畫成奇幻冒險遊戲裡的裝備「${weapon_kind}」。規則：` +
+      '一、保留玩家原本畫的形狀、比例、歪斜和所有部位，讓玩家一眼認得出是自己畫的那一個。' +
+      '二、保留玩家用的顏色：玩家用什麼顏色畫哪個部位，那個部位就以那個顏色為主色；只用黑色線條畫的部位可以畫成金屬色。' +
+      `三、玩家畫在武器旁邊或上面的特效筆跡，要畫成「${element}」屬性的特效，位置和玩家畫的大致相同。玩家畫的內容：${design}。` +
+      '四、塗鴉裡的文字不要畫出來。只畫圖案本身，忽略拿紙的手、紙張邊緣和背景。' +
+      `${styleText}${IMAGE_TAIL}`;
+  }
+  return `照片裡有一個物品：${item}。請以「這個物品」為材料，設計一把奇幻冒險遊戲裡的裝備「${weapon_kind}」。規則：` +
+    '一、物品本身變成握柄或核心零件，保留它的形狀、主要顏色和招牌特徵，讓人認得出是它。' +
+    '二、戰鬥部位是真正的奇幻裝備造型，用金屬、礦石、水晶打造，戰鬥部位上不要出現原物的造型。' +
+    `三、帶有「${element}」屬性的特效。設計說明：${design}。` +
+    '四、照片上所有真實的文字、品牌名稱、商標、吉祥物圖案都不要畫出來，改成看不懂的奇幻符文和抽象花紋。' +
+    `忽略照片裡的人、手和背景。${styleText}${IMAGE_TAIL}`;
+}
+
+async function drawWeapon(apiKey, info, photoDataUrl) {
+  const started = Date.now();
+  let image;
+  let fallback = false;
+  try {
+    image = await requestRedraw(apiKey, buildPrompt(info), photoDataUrl);
+  } catch (err) {
+    if (!err.rejectedBySafety) throw err;
+    // 重畫被安全系統擋下：改成不帶照片、只靠文字描述畫，至少有圖
+    fallback = true;
+    const styleText = IMAGE_STYLES[info.style] || IMAGE_STYLES.cel;
+    image = await requestFromText(apiKey, `奇幻冒險遊戲的裝備圖示，卡通、非寫實。裝備：造型靈感來自「${info.item}」的${info.weapon_kind}，帶有${info.element}屬性的特效。${styleText}${IMAGE_TAIL}`);
+  }
+  return { image, ms: Date.now() - started, fallback };
+}
+
+function readBody(req, limitBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limitBytes) {
+        reject(new Error('傳入的資料太大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+// 靜態檔案：/vendor/three/* 對應 node_modules/three/*，其餘對應 public/*
+async function serveStatic(req, res) {
+  let pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  if (pathname === '/') pathname = '/index.html';
+  let base = PUBLIC_DIR;
+  let rel = pathname;
+  if (pathname.startsWith('/vendor/three/')) {
+    base = THREE_DIR;
+    rel = pathname.slice('/vendor/three'.length);
+  }
+  const file = path.join(base, rel);
+  // 擋掉 ../ 跳出目錄
+  if (file !== base && !file.startsWith(base + path.sep)) return false;
+  let data;
+  try {
+    data = await fs.readFile(file);
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'EISDIR') return false;
+    throw err;
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  res.end(data);
+  return true;
+}
+
+const now = () => new Date().toLocaleTimeString('zh-TW', { hour12: false });
+
+async function main() {
+  const apiKey = await loadKey();
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (req.method === 'POST' && req.url.startsWith('/api/') && !apiKey) {
+        sendJson(res, 503, { error: '這台電腦沒有設定 OPENAI_API_KEY，鍛造功能不能用（開發其他部分不受影響）' });
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/forge') {
+        const { image } = JSON.parse(await readBody(req, 6 * 1024 * 1024));
+        if (typeof image !== 'string' || !image.startsWith('data:image/')) {
+          sendJson(res, 400, { error: '請傳入 data:image 開頭的圖片' });
+          return;
+        }
+        // 圖片只轉交給 OpenAI，不寫進硬碟；log 只記鑑定結果的文字
+        const r = await forgeWeapon(apiKey, image);
+        console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${r.item}（${r.source}）→ ${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
+        sendJson(res, 200, r);
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/draw') {
+        const d = JSON.parse(await readBody(req, 6 * 1024 * 1024));
+        if (typeof d.image !== 'string' || !d.image.startsWith('data:image/')) {
+          sendJson(res, 400, { error: '請傳入 data:image 開頭的照片' });
+          return;
+        }
+        const clip = (v, n) => String(v || '').slice(0, n);
+        const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20) };
+        const r = await drawWeapon(apiKey, info, d.image);
+        console.log(`[${now()}] 畫圖 ${(r.ms / 1000).toFixed(1)} 秒｜${info.source}｜${info.item} → ${info.weapon_kind}｜${info.style || 'cel'}${r.fallback ? '｜重畫被安全系統擋下，改用文字描述畫' : ''}`);
+        sendJson(res, 200, r);
+        return;
+      }
+      if (req.method === 'GET' && (await serveStatic(req, res))) return;
+      sendJson(res, 404, { error: '找不到這個路徑' });
+    } catch (err) {
+      console.error(`[${now()}] [錯誤] ${req.url}：${err.message}`);
+      sendJson(res, 500, { error: err.message });
+    }
+  });
+
+  server.listen(PORT, () => {
+    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}）`);
+  });
+}
+
+main().catch((err) => {
+  console.error('啟動失敗：', err.message);
+  process.exit(1);
+});

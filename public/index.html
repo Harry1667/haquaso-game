@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隨手武器（開發中）</title>
+<!--
+  共用檔案：只有隊長（丙）可以改。
+  甲、乙需要新的畫面元素時，用程式在自己的 HUD 容器裡建立，不要改這個檔。
+  甲用 #hud-world、乙用 #hud-combat、丙用 #hud-forge。
+-->
+<link rel="stylesheet" href="/src/core/base.css">
+<link rel="stylesheet" href="/src/world/world.css">
+<link rel="stylesheet" href="/src/combat/combat.css">
+<link rel="stylesheet" href="/src/forge/forge.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three/build/three.module.js",
+    "three/addons/": "/vendor/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="hud">
+  <div id="hud-world"></div>
+  <div id="hud-combat"></div>
+  <div id="hud-forge"></div>
+</div>
+<div id="fatal" hidden></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

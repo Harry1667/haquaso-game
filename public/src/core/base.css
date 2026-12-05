@@ -1,0 +1,8 @@
+/* 共用樣式：只有隊長（丙）可以改 */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1220; color: #fff;
+  font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+#game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* HUD 蓋在畫布上。容器本身不擋滑鼠，裡面的元件要互動時自己設 pointer-events: auto */
+#hud, #hud > div { position: fixed; inset: 0; pointer-events: none; }
+#fatal { position: fixed; inset: 0; z-index: 99; background: rgba(10, 12, 20, .92); color: #ffb4b4;
+  padding: 40px; font-size: 18px; white-space: pre-wrap; line-height: 1.6; }

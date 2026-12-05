@@ -1,0 +1,8 @@
+{
+  "name": "haquaso-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "three": "^0.170.0" }
+}

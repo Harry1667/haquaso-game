@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隨手武器店 demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; background: #14161f; color: #f2f2f5; }
+  header { padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #2a2e3d; gap: 16px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header .score { color: #a9b0c7; font-size: 15px; }
+  header select { font: inherit; font-size: 14px; background: #2e3350; color: #f2f2f5; border: 0; border-radius: 8px; padding: 6px 10px; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 20px 24px; max-width: 1240px; margin: 0 auto; }
+  .panel { background: #1d2030; border-radius: 16px; padding: 18px; min-height: 560px; display: flex; flex-direction: column; }
+  .panel h2 { margin: 0 0 12px; font-size: 16px; color: #a9b0c7; font-weight: 600; }
+
+  /* 左邊：鏡頭與武器卡 */
+  .cam-wrap { position: relative; border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+  video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+  .countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 120px; font-weight: 800; text-shadow: 0 4px 20px #000; }
+  .countdown.on { display: flex; }
+  .btn-row { display: flex; gap: 10px; margin-top: 12px; }
+  button { font: inherit; font-size: 17px; font-weight: 700; padding: 13px 18px; border: 0; border-radius: 12px; cursor: pointer; color: #14161f; background: #ffd24a; }
+  button.secondary { background: #2e3350; color: #f2f2f5; font-weight: 500; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .btn-row .grow { flex: 1; }
+  .hint { color: #a9b0c7; font-size: 14px; margin-top: 10px; line-height: 1.6; }
+  .error { color: #ff8a8a; font-size: 14px; margin-top: 10px; min-height: 20px; }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+  .tabs button { flex: 1; font-size: 15px; padding: 9px 12px; background: #2e3350; color: #a9b0c7; font-weight: 600; }
+  .tabs button.on { background: #ffd24a; color: #14161f; }
+  .draw-wrap { border-radius: 12px; overflow: hidden; background: #fdfdf8; aspect-ratio: 4 / 3; }
+  #drawCanvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  .tools { display: flex; gap: 5px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
+  .swatch.on { border-color: #fff; }
+  .tools .tool { font-size: 13px; padding: 7px 9px; background: #2e3350; color: #f2f2f5; font-weight: 500; }
+  .tools .tool.on { background: #5b64a8; }
+  .tools .spacer { flex: 1; }
+  .card { display: none; }
+  .card.on { display: block; }
+  .transform { display: grid; grid-template-columns: 2fr auto 3fr; gap: 12px; align-items: center; }
+  .transform > img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+  .arrow { font-size: 34px; color: #ffd24a; }
+  .weapon-box { position: relative; background: #262a40; border-radius: 12px; aspect-ratio: 1; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .weapon-box img { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .weapon-box img.on { display: block; animation: reveal .5s ease-out; }
+  @keyframes reveal { from { transform: scale(.6) rotate(-12deg); opacity: 0; filter: brightness(3); } to { transform: none; opacity: 1; filter: none; } }
+  .forging { text-align: center; color: #ffd24a; font-size: 16px; line-height: 1.8; }
+  .forging .anvil { font-size: 56px; display: block; animation: hammer .5s infinite alternate; }
+  @keyframes hammer { from { transform: rotate(-18deg) translateY(-6px); } to { transform: rotate(8deg); } }
+  .weapon-name { font-size: 28px; font-weight: 800; margin: 12px 0 6px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chip { background: #2e3350; border-radius: 999px; padding: 3px 11px; font-size: 13px; }
+  .chip.style { background: #3d3566; }
+  .weapon-from { color: #a9b0c7; font-size: 13px; }
+  .attack-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 16px; }
+  .pips { display: flex; gap: 3px; }
+  .pip { width: 16px; height: 16px; border-radius: 4px; background: #2e3350; }
+  .pip.on { background: #ff6b5e; }
+  .skill { font-size: 15px; margin: 6px 0; }
+  .skill b { color: #7fd4ff; }
+  .reason { background: #262a40; border-left: 4px solid #ffd24a; border-radius: 8px; padding: 8px 14px; font-size: 16px; line-height: 1.6; }
+  .ms { color: #6f7691; font-size: 12px; margin-top: 6px; }
+  .spinner { display: none; text-align: center; padding: 30px 0; font-size: 20px; color: #ffd24a; }
+  .spinner.on { display: block; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .4; } }
+
+  /* 右邊：怪物 */
+  .monster-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .monster-emoji { font-size: 150px; line-height: 1.1; }
+  .monster-emoji.hit { animation: shake .35s; }
+  .monster-emoji.dead { opacity: .25; transform: rotate(90deg) scale(.8); transition: all .5s; }
+  @keyframes shake { 20% { transform: translateX(-14px) rotate(-6deg); } 50% { transform: translateX(12px) rotate(5deg); } 80% { transform: translateX(-6px); } }
+  .monster-name { font-size: 26px; font-weight: 800; margin-top: 6px; }
+  .monster-hint { color: #a9b0c7; margin: 6px 0 14px; font-size: 15px; }
+  .hp-bar { width: 80%; height: 22px; background: #2e3350; border-radius: 11px; overflow: hidden; }
+  .hp-fill { height: 100%; background: #5ed38a; transition: width .3s; }
+  .hp-text { margin-top: 6px; color: #a9b0c7; font-size: 14px; }
+  .log { min-height: 110px; margin-top: 14px; font-size: 16px; line-height: 1.7; }
+  .log .big { font-size: 22px; font-weight: 800; color: #ffd24a; }
+  .log .weak { color: #5ed38a; font-weight: 700; }
+  .log .resist { color: #ff8a8a; font-weight: 700; }
+  .log .skillfx { color: #7fd4ff; font-weight: 700; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>隨手武器店 <small style="font-size:13px;color:#6f7691">demo</small></h1>
+  <label style="font-size:14px;color:#a9b0c7">武器畫風
+    <select id="styleSelect">
+      <option value="cel">卡通紙片</option>
+      <option value="sticker">扁平貼紙</option>
+      <option value="doodle">筆記本塗鴉</option>
+      <option value="pixel">像素</option>
+      <option value="rpg">奇幻厚塗</option>
+    </select>
+  </label>
+  <div class="score">第 <span id="stageNo">1</span> / 3 隻怪 ｜ 已用掉 <span id="usedCount">0</span> 把武器</div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2 id="leftTitle"></h2>
+
+    <div id="camArea">
+      <div class="tabs">
+        <button id="tabCam" class="on">📷 用鏡頭拍</button>
+        <button id="tabDraw">✏️ 在螢幕上畫</button>
+      </div>
+      <div id="camMode">
+      <div class="cam-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="countdown" id="countdown">3</div>
+      </div>
+      <div class="btn-row">
+        <button id="shootBtn" class="grow">📸 拍照鍛造（倒數 3 秒）</button>
+        <button id="uploadBtn" class="secondary">選照片</button>
+        <input type="file" id="fileInput" accept="image/*" hidden>
+      </div>
+      </div>
+      <div id="drawMode" style="display:none">
+        <div class="draw-wrap"><canvas id="drawCanvas" width="800" height="600"></canvas></div>
+        <div class="tools">
+          <span id="swatches" style="display:flex;gap:4px"></span>
+          <button class="tool on" data-size="6">細</button>
+          <button class="tool" data-size="16">粗</button>
+          <button class="tool" id="eraserBtn">橡皮擦</button>
+          <span class="spacer"></span>
+          <button class="tool" id="undoBtn">復原</button>
+          <button class="tool" id="clearBtn">清除</button>
+        </div>
+        <div class="btn-row"><button id="drawForgeBtn" class="grow">🔨 拿這張畫去鍛造</button></div>
+      </div>
+      <div class="hint">鍛造師會用小孩的想像力，把它升級成一把武器。東西越大、越硬、越特別越強；用畫的要畫得用心，亂畫很弱。</div>
+    </div>
+
+    <div class="spinner" id="spinner">🔍 鍛造師正在端詳你的東西……</div>
+
+    <div class="card" id="card">
+      <div class="transform">
+        <img id="shotImg" alt="你拍的照片">
+        <div class="arrow">➜</div>
+        <div class="weapon-box">
+          <div class="forging" id="forging"><span class="anvil">🔨</span>鍛造中……</div>
+          <img id="weaponImg" alt="AI 畫出來的武器">
+        </div>
+      </div>
+      <div class="weapon-name" id="weaponName"></div>
+      <div class="chips" id="chips"></div>
+      <div class="attack-row">攻擊力 <div class="pips" id="pips"></div> <b id="attackNum"></b></div>
+      <div class="skill" id="skill"></div>
+      <div class="reason" id="reason"></div>
+      <div class="ms" id="ms"></div>
+      <div class="btn-row">
+        <button id="attackBtn" class="grow">⚔️ 拿去打！</button>
+        <button id="retryBtn" class="secondary">不要這把，重拍</button>
+      </div>
+    </div>
+
+    <div class="error" id="error"></div>
+  </section>
+
+  <section class="panel">
+    <h2>② 打倒眼前的怪物（每把武器只能用 3 下，第 3 下會發動技能）</h2>
+    <div class="monster-stage">
+      <div class="monster-emoji" id="monsterEmoji"></div>
+      <div class="monster-name" id="monsterName"></div>
+      <div class="monster-hint" id="monsterHint"></div>
+      <div class="hp-bar"><div class="hp-fill" id="hpFill"></div></div>
+      <div class="hp-text" id="hpText"></div>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- 遊戲資料 ----------
+// 武器外觀和種類由 AI 自由決定；遊戲規則只看「攻擊方式」這四種
+const STYLES = {
+  smash: { icon: '🔨', label: '敲擊' },
+  slash: { icon: '🗡️', label: '斬擊' },
+  shoot: { icon: '🏹', label: '射擊' },
+  magic: { icon: '🪄', label: '魔法' },
+};
+// 每隻怪有一種弱點（傷害 2 倍）和一種抵抗（傷害減半）
+const MONSTERS = [
+  { emoji: '🗿', name: '石頭人', hp: 30, weak: 'smash', resist: 'slash', hint: '全身硬邦邦，刀劍砍不動，但很怕被敲。' },
+  { emoji: '🦇', name: '吵死人蝙蝠', hp: 36, weak: 'shoot', resist: 'smash', hint: '飛得很高，敲不到牠，要用射的或丟的。' },
+  { emoji: '👻', name: '期末考幽靈', hp: 42, weak: 'magic', resist: 'shoot', hint: '沒有實體，射什麼都會穿過去，要用魔法。' },
+];
+const STRIKES_PER_WEAPON = 3;
+const TITLE_CAM = '① 拿一樣東西對準鏡頭，或自己畫一把武器';
+
+// ---------- 狀態 ----------
+let stage = 0;
+let monsterHp = MONSTERS[0].hp;
+let usedCount = 0;
+let weapon = null;
+let busy = false;
+let forgeId = 0; // 用來丟掉過期的生圖結果（玩家已經重拍或打完）
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function showError(msg) { $('error').textContent = msg || ''; }
+
+function renderMonster() {
+  const m = MONSTERS[stage];
+  $('stageNo').textContent = stage + 1;
+  $('monsterEmoji').textContent = m.emoji;
+  $('monsterEmoji').classList.remove('dead');
+  $('monsterName').textContent = m.name;
+  $('monsterHint').textContent = m.hint;
+  renderHp();
+}
+function renderHp() {
+  const m = MONSTERS[stage];
+  $('hpFill').style.width = `${Math.max(0, monsterHp) / m.hp * 100}%`;
+  $('hpText').textContent = `HP ${Math.max(0, monsterHp)} / ${m.hp}`;
+}
+
+function showView(view) {
+  $('camArea').style.display = view === 'cam' ? 'block' : 'none';
+  $('spinner').classList.toggle('on', view === 'spin');
+  $('card').classList.toggle('on', view === 'card');
+  $('leftTitle').textContent = view === 'card' ? '① 鍛造結果' : TITLE_CAM;
+}
+
+// ---------- 鏡頭 ----------
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    $('video').srcObject = stream;
+  } catch (err) {
+    showError(`開不了鏡頭（${err.message}）。可以改按「選照片」。`);
+    $('shootBtn').disabled = true;
+  }
+}
+
+// 把畫面或圖片縮到長邊 640，轉成 JPEG，讓 AI 回應快一點
+function toJpegDataUrl(source, w, h) {
+  const scale = Math.min(1, 640 / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+async function shoot() {
+  if (busy) return;
+  const video = $('video');
+  if (!video.videoWidth) { showError('鏡頭還沒準備好，等一下再按。'); return; }
+  busy = true;
+  showError('');
+  $('shootBtn').disabled = true;
+  for (let n = 3; n >= 1; n--) {
+    $('countdown').textContent = n;
+    $('countdown').classList.add('on');
+    await sleep(700);
+  }
+  $('countdown').classList.remove('on');
+  const dataUrl = toJpegDataUrl(video, video.videoWidth, video.videoHeight);
+  $('shootBtn').disabled = false;
+  busy = false;
+  await forge(dataUrl);
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  try {
+    const bitmap = await createImageBitmap(file);
+    await forge(toJpegDataUrl(bitmap, bitmap.width, bitmap.height));
+  } catch (err) {
+    showError(`這張照片讀不了：${err.message}`);
+  }
+}
+
+async function postJson(url, payload) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `伺服器錯誤 ${res.status}`);
+  return data;
+}
+
+// ---------- 鍛造：先讀圖出文字，再背景生圖 ----------
+async function forge(dataUrl) {
+  if (busy) return;
+  busy = true;
+  showError('');
+  showView('spin');
+  const myId = ++forgeId;
+  try {
+    const data = await postJson('/api/forge', { image: dataUrl });
+    weapon = { ...data };
+    renderCard(dataUrl);
+    showView('card');
+    drawWeaponImage(myId, data, dataUrl); // 不等它，文字先給玩家看
+  } catch (err) {
+    showError(`鍛造失敗：${err.message}`);
+    showView('cam');
+  } finally {
+    busy = false;
+  }
+}
+
+async function drawWeaponImage(myId, data, dataUrl) {
+  const style = $('styleSelect').value;
+  try {
+    // 把照片一起送去，讓 AI 看著原物重畫
+    const r = await postJson('/api/draw', { image: dataUrl, source: data.source, item: data.item, weapon_kind: data.weapon_kind, element: data.element, design: data.design, style });
+    if (myId !== forgeId) return; // 玩家已經換下一把了
+    $('weaponImg').src = r.image;
+    $('weaponImg').classList.add('on');
+    $('forging').style.display = 'none';
+    $('ms').textContent += `，畫圖 ${(r.ms / 1000).toFixed(1)} 秒${r.fallback ? '（照片重畫被擋，改用文字描述畫）' : ''}`;
+  } catch (err) {
+    if (myId !== forgeId) return;
+    // 畫不出來不影響遊戲：改顯示攻擊方式的圖示，並把原因講清楚
+    $('forging').innerHTML = `<span style="font-size:72px">${STYLES[data.attack_style].icon}</span><br><span style="color:#ff8a8a;font-size:13px">武器圖畫不出來：${esc(err.message)}</span>`;
+  }
+}
+
+function renderCard(dataUrl) {
+  const s = STYLES[weapon.attack_style];
+  $('shotImg').src = dataUrl;
+  $('weaponImg').classList.remove('on');
+  $('weaponImg').removeAttribute('src');
+  $('forging').style.display = 'block';
+  $('forging').innerHTML = '<span class="anvil">🔨</span>鍛造中……';
+  $('weaponName').textContent = weapon.weapon_name;
+  $('chips').innerHTML =
+    `<span class="chip">${esc(weapon.weapon_kind)}</span>` +
+    `<span class="chip">${esc(weapon.element)}屬性</span>` +
+    `<span class="chip style">${s.icon} ${s.label}</span>` +
+    `<span class="weapon-from">原本是：${esc(weapon.item)}（${esc(weapon.source)}）</span>`;
+  $('attackNum').textContent = weapon.attack;
+  $('pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="pip ${i < weapon.attack ? 'on' : ''}"></div>`).join('');
+  $('skill').innerHTML = `技能 <b>${esc(weapon.skill_name)}</b>：${esc(weapon.skill_desc)}`;
+  $('reason').textContent = `鍛造師：「${weapon.reason}」`;
+  $('ms').textContent = `讀圖 ${(weapon.ms / 1000).toFixed(1)} 秒`;
+  $('attackBtn').disabled = false;
+  $('retryBtn').disabled = false;
+}
+
+// ---------- 戰鬥 ----------
+async function attack() {
+  if (busy || !weapon) return;
+  busy = true;
+  $('attackBtn').disabled = true;
+  $('retryBtn').disabled = true;
+  usedCount += 1;
+  $('usedCount').textContent = usedCount;
+
+  const m = MONSTERS[stage];
+  const w = weapon;
+  let mult = 1;
+  let note = '';
+  if (w.attack_style === m.weak) { mult = 2; note = '<span class="weak">打中弱點！傷害 2 倍</span>'; }
+  else if (w.attack_style === m.resist) { mult = 0.5; note = '<span class="resist">牠不怕這種攻擊，傷害減半</span>'; }
+
+  for (let i = 1; i <= STRIKES_PER_WEAPON && monsterHp > 0; i++) {
+    const isSkill = i === STRIKES_PER_WEAPON;
+    // 第 3 下發動技能，傷害多五成
+    const dmg = Math.max(1, Math.round(w.attack * mult * (isSkill ? 1.5 : 1)));
+    monsterHp -= dmg;
+    $('monsterEmoji').classList.remove('hit');
+    void $('monsterEmoji').offsetWidth; // 讓動畫可以重播
+    $('monsterEmoji').classList.add('hit');
+    renderHp();
+    const head = isSkill
+      ? `<span class="skillfx">發動技能「${esc(w.skill_name)}」！</span>造成 <b>${dmg}</b> 點傷害。`
+      : `用「${esc(w.weapon_name)}」打第 ${i} 下，造成 <b>${dmg}</b> 點傷害。`;
+    $('log').innerHTML = `${head}<br>${note}`;
+    await sleep(isSkill ? 1100 : 750);
+  }
+
+  weapon = null;
+  clearCanvas(); // 武器用掉了，畫布清空給下一把
+  if (monsterHp <= 0) {
+    $('monsterEmoji').classList.add('dead');
+    if (stage === MONSTERS.length - 1) {
+      $('log').innerHTML = `<span class="big">🎉 全部通關！</span><br>你總共用了 ${usedCount} 把武器。越少越厲害，重新整理可以再挑戰。`;
+      forgeId += 1;
+      showView('cam');
+      $('shootBtn').disabled = true;
+      busy = false;
+      return;
+    }
+    $('log').innerHTML = `<span class="big">打倒${m.name}了！</span><br>下一隻怪要出現了……`;
+    await sleep(1600);
+    stage += 1;
+    monsterHp = MONSTERS[stage].hp;
+    renderMonster();
+    $('log').innerHTML = '新的怪物出現了，去找下一樣東西！';
+  } else {
+    $('log').innerHTML += `<br><span class="big">「${esc(w.weapon_name)}」壞掉了！</span> 再找一樣東西來打。`;
+  }
+  forgeId += 1;
+  showView('cam');
+  busy = false;
+}
+
+// ---------- 畫布 ----------
+const PAPER = '#fdfdf8';
+const COLORS = ['#1d1d1f', '#d63b2f', '#2b62d9', '#2e9e4f', '#f2b705', '#8a5a2b', '#8e44ad', '#9aa3ad'];
+const canvas = $('drawCanvas');
+const ctx = canvas.getContext('2d');
+let penColor = COLORS[0];
+let penSize = 6;
+let erasing = false;
+let drawing = false;
+let strokeCount = 0;   // 畫了幾筆，用來擋空白畫布
+let undoStack = [];    // 每一筆之前的畫面，最多留 20 步
+
+function clearCanvas() {
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  strokeCount = 0;
+  undoStack = [];
+}
+function canvasPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height };
+}
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  showError('');
+  undoStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  if (undoStack.length > 20) undoStack.shift();
+  drawing = true;
+  strokeCount += 1;
+  const p = canvasPoint(e);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = erasing ? PAPER : penColor;
+  ctx.lineWidth = erasing ? 34 : penSize;
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y);
+  ctx.lineTo(p.x + 0.01, p.y); // 只點一下也要留下一個點
+  ctx.stroke();
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drawing) return;
+  const p = canvasPoint(e);
+  ctx.lineTo(p.x, p.y);
+  ctx.stroke();
+});
+const endStroke = () => { drawing = false; };
+canvas.addEventListener('pointerup', endStroke);
+canvas.addEventListener('pointercancel', endStroke);
+
+$('swatches').innerHTML = COLORS.map((c, i) => `<button class="swatch ${i === 0 ? 'on' : ''}" data-color="${c}" style="background:${c}" aria-label="顏色"></button>`).join('');
+$('swatches').addEventListener('click', (e) => {
+  const b = e.target.closest('.swatch');
+  if (!b) return;
+  penColor = b.dataset.color;
+  erasing = false;
+  $('eraserBtn').classList.remove('on');
+  document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s === b));
+});
+document.querySelectorAll('.tool[data-size]').forEach((b) => b.addEventListener('click', () => {
+  penSize = Number(b.dataset.size);
+  document.querySelectorAll('.tool[data-size]').forEach((s) => s.classList.toggle('on', s === b));
+}));
+$('eraserBtn').addEventListener('click', () => { erasing = !erasing; $('eraserBtn').classList.toggle('on', erasing); });
+$('undoBtn').addEventListener('click', () => {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  ctx.putImageData(prev, 0, 0);
+  strokeCount = Math.max(0, strokeCount - 1);
+});
+$('clearBtn').addEventListener('click', clearCanvas);
+$('drawForgeBtn').addEventListener('click', async () => {
+  if (strokeCount === 0) { showError('畫布還是空的，先畫一點東西。'); return; }
+  await forge(toJpegDataUrl(canvas, canvas.width, canvas.height));
+});
+
+function setMode(mode) {
+  $('camMode').style.display = mode === 'cam' ? 'block' : 'none';
+  $('drawMode').style.display = mode === 'draw' ? 'block' : 'none';
+  $('tabCam').classList.toggle('on', mode === 'cam');
+  $('tabDraw').classList.toggle('on', mode === 'draw');
+  showError('');
+}
+$('tabCam').addEventListener('click', () => setMode('cam'));
+$('tabDraw').addEventListener('click', () => setMode('draw'));
+clearCanvas();
+
+// ---------- 事件 ----------
+$('shootBtn').addEventListener('click', shoot);
+$('uploadBtn').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+$('attackBtn').addEventListener('click', attack);
+$('retryBtn').addEventListener('click', () => { weapon = null; forgeId += 1; showView('cam'); });
+
+renderMonster();
+showView('cam');
+startCamera();
+</script>
+</body>
+</html>
