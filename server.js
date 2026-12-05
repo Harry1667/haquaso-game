@@ -339,10 +339,10 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
 // 看畫好的武器圖，回答「怎麼拿」：前端用它決定模型的上下、握在哪、弓的弦朝哪。
 // 用幾何去猜常常猜反（弓身和弦的重量差很小），所以交給看得懂圖的 AI。
 const HOLD_PROMPT = `你會看到一張遊戲裝備的圖（單一物品、背景透明或純色）。請判斷角色要怎麼拿它，只回 JSON：
-{"tip":"up|down|left|right","grip":0到1的小數,"string":"left|right|none"}
+{"tip":"up|down|left|right","grip":0到1的小數,"string":"left|right|up|down|none"}
 - tip：這件裝備「打人或發射的那一端」在圖上朝哪個方向。劍是劍尖、錘是錘頭、槍是槍口、法杖是有寶石的那端、弓是弓身上端（弓直立時填 up）、雨傘或降落傘是撐開的傘面那端。
 - grip：手握的位置，從「尾端」（tip 的反方向那一端）算起，佔整件裝備長度的比例。握柄在最尾端大約 0.1，長槍握中後段大約 0.35，弓握在弓身正中間是 0.5。
-- string：只有弓和弩要填，弦在圖上靠左還是靠右（弓身是粗的彎的那一條，弦是細的直的那一條）；其他裝備填 none。`;
+- string：只有弓要填。弓身是粗的、彎成弧形的那一條，弦是細的、拉直連接弓身兩端的那一條。弓直立時，回答弦在弓身的左邊還是右邊（left 或 right）；弓橫放時，回答弦在弓身的上面還是下面（up 或 down）。換個說法：弧形凸出去的方向的「反方向」就是弦那一側。其他裝備填 none。`;
 async function describeHold(apiKey, imageDataUrl, kind) {
   const started = Date.now();
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -370,7 +370,7 @@ async function describeHold(apiKey, imageDataUrl, kind) {
   return {
     tip: ['up', 'down', 'left', 'right'].includes(d.tip) ? d.tip : 'up',
     grip: Number.isFinite(grip) ? Math.min(0.6, Math.max(0.04, grip)) : 0.12,
-    string: ['left', 'right'].includes(d.string) ? d.string : 'none',
+    string: ['left', 'right', 'up', 'down'].includes(d.string) ? d.string : 'none',
     ms: Date.now() - started,
   };
 }

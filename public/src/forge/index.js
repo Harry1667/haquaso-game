@@ -214,7 +214,19 @@ function faceFlatToCamera() {
   // 背在背上的道具要貼著背，不能跟著鏡頭轉（不然整張圖會繞著身體打轉、切進身體）
   if (!flat?.parent || !game.camera || current.mode === 'back') return;
   flat.parent.worldToLocal(flatLocal.copy(game.camera.position));
-  flat.rotation.y = Math.atan2(flatLocal.x - flat.position.x, flatLocal.z - flat.position.z);
+  const toCamera = Math.atan2(flatLocal.x - flat.position.x, flatLocal.z - flat.position.z);
+  if (flat.userData.bowYaw === undefined) {
+    flat.rotation.y = toCamera;
+    return;
+  }
+  // 弓不能整片跟著鏡頭轉：那樣弓身朝前還是朝後就變成看鏡頭在哪一邊，有一半的機會是反的。
+  // 改成以「弓身朝前」的擺法為準，最多只往鏡頭偏 60 度（正面或背面哪個近就用哪個），所以弓身永遠在前面。
+  const base = flat.userData.bowYaw;
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const front = wrap(toCamera - base);
+  const back = wrap(toCamera + Math.PI - base);
+  const turn = Math.abs(front) <= Math.abs(back) ? front : back;
+  flat.rotation.y = base + Math.max(-BOW_FLAT_TURN, Math.min(BOW_FLAT_TURN, turn));
 }
 
 const LAUNCHER = /弓|弩|槍|砲|炮|銃|吹箭/;
@@ -224,6 +236,9 @@ const BACK_WING_SIZE = 1.2; // 背在背上的滑翔道具（翅膀、滑翔翼�
 const BACK_PACK_SIZE = 0.8; // 背在背上的飛行道具（火箭、噴射背包、竹蜻蜓）最長的一邊
 // 拉弓動作拉滿時，「主角的正前方」在右手掛點座標裡的方向（demo-draw/hero-rig/rig.js 量出來的）
 const BOW_FORWARD = new THREE.Vector3(0.86, 0, 0.52);
+// 繞握柄軸轉這個角度，武器自己的 +X 會對到 BOW_FORWARD
+const BOW_FLAT_TURN = Math.PI / 3; // 平面的弓最多往鏡頭偏幾度
+const BOW_YAW = Math.atan2(-BOW_FORWARD.z, BOW_FORWARD.x);
 
 // ---------- 武器 ----------
 // 把鍛造結果（或測試資料）整理成遊戲裡的武器物件
@@ -359,7 +374,7 @@ export async function setWeaponModel(weapon, url, group = weapon.object3D) {
   }
 }
 
-// AI 看武器圖判斷出來的拿法：{ tip: 尖端在圖上朝哪, grip: 握的位置（從尾端算起的比例）, string: 弓弦在圖的哪一側 }
+// AI 看武器圖判斷出來的拿法：{ tip: 尖端在圖上朝哪, grip: 握的位置（從尾端算起的比例）, string: 弓弦在圖的哪一側（left|right|up|down|none） }
 // 平面圖和立體模型哪個先到都可以，到了就重新擺一次。
 const TIP_TURN = { up: 0, left: -Math.PI / 2, right: Math.PI / 2, down: Math.PI };
 export function setHoldInfo(weapon, info) {
@@ -396,6 +411,18 @@ function layoutFlat(weapon, flat) {
     return;
   }
   // 軟的武器一律畫成握柄在下、筆直往上，不照 AI 說的方向轉（骨頭是沿著往上的方向排的）
+  if (weapon.hold === 'bow') {
+    // 弓：不看尖端（上下對稱），只看弦在圖的哪一側。先把圖轉成「弦在左或右」，再讓弦那一側朝向主角、弓身朝前。
+    // 還沒有 AI 的判斷時，先當作弦在右邊（最常見的畫法）。
+    // 弦在圖的右邊要多轉半圈、在左邊不用（實測：鍛造一把弓和它的鏡像，左右兩個面向拉弓截圖都是弓身在前）。
+    const string = weapon.holdInfo?.string;
+    flat.rotation.z = string === 'up' ? -Math.PI / 2 : string === 'down' ? Math.PI / 2 : 0;
+    flat.userData.bowYaw = BOW_YAW + (string === 'left' ? 0 : Math.PI);
+    flat.rotation.y = flat.userData.bowYaw;
+    flat.position.y = 0;
+    return;
+  }
+  flat.rotation.y = Math.PI / 2;
   flat.rotation.z = weapon.soft ? 0 : TIP_TURN[weapon.holdInfo?.tip] || 0;
   flat.position.y = (weapon.soft ? SOFT_LENGTH : WEAPON_LENGTH) * (0.5 - gripRatio(weapon));
 }
@@ -433,6 +460,7 @@ function normalizeModel(model, weapon) {
     : sourceSize.y === sourceMax ? Math.max(sourceSize.x, sourceSize.z) : Math.max(sourceSize.x, sourceSize.y);
   const isLong = sourceMax >= Math.max(sourceOtherMax, 0.001) * LONG_ASPECT;
   const mode = weapon.mode || 'grip';
+  let stringSide = weapon.holdInfo?.string || 'none';
 
   // 轉模型服務有時會把長軸放在 X 或 Z；握柄模式統一轉成沿 +Y。
   // 背負型（翅膀、滑翔翼）本來就是橫向展開的，照圖的方向掛，不能立起來。
@@ -441,8 +469,12 @@ function normalizeModel(model, weapon) {
     if (alongX) oriented.rotation.z = Math.PI / 2;
     else if (sourceSize.z > sourceSize.y) oriented.rotation.x = -Math.PI / 2;
     // AI 說尖端在圖的下方（或橫放時在左邊）：整把倒過來，讓尖端朝上。圖的右邊是模型的 +X、上面是 +Y。
+    // 弓上下對稱，翻過來只會讓弦跑到另一側，所以不翻。
     const tip = weapon.holdInfo?.tip;
-    if ((!alongX && tip === 'down') || (alongX && tip === 'left')) oriented.rotation.z += Math.PI;
+    if (weapon.hold !== 'bow' && ((!alongX && tip === 'down') || (alongX && tip === 'left'))) oriented.rotation.z += Math.PI;
+    // 橫放的弓被立起來之後：原本在上面的弦會跑到（圖的）右邊，在下面的跑到左邊
+    if (alongX) stringSide = { up: 'right', down: 'left' }[stringSide] || 'none';
+    else if (stringSide === 'up' || stringSide === 'down') stringSide = 'none';
   }
 
   oriented.updateMatrixWorld(true);
@@ -464,7 +496,7 @@ function normalizeModel(model, weapon) {
     const compact = weapon.use === 'glide' ? GLIDER_SIZE : COMPACT_SIZE;
     wrap.scale.setScalar(isLong ? (weapon.soft ? SOFT_LENGTH : WEAPON_LENGTH) / size.y : compact / maxEdge);
   }
-  if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center, weapon.holdInfo?.string);
+  if (weapon.hold === 'bow') wrap.rotation.y = bowYaw(oriented, size, center, stringSide);
 
   model.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
@@ -478,7 +510,7 @@ function bowYaw(oriented, size, center, stringSide) {
   const alongX = size.x >= size.z; // 弓面比較寬的那個水平軸
   // AI 看過圖：弦在圖的右邊（模型 +X）就不用轉，在左邊就轉半圈。這比下面用頂點分布去猜可靠得多。
   if (alongX && (stringSide === 'left' || stringSide === 'right')) {
-    return Math.atan2(-BOW_FORWARD.z, BOW_FORWARD.x) + (stringSide === 'left' ? Math.PI : 0);
+    return BOW_YAW + (stringSide === 'left' ? Math.PI : 0);
   }
   // 頂點平均位置偏向哪一側，那一側就是弓身（弦很細，頂點少）
   const sum = new THREE.Vector3();
@@ -494,7 +526,7 @@ function bowYaw(oriented, size, center, stringSide) {
     }
   });
   const lean = count ? (alongX ? sum.x / count - center.x : sum.z / count - center.z) : 0;
-  const base = alongX ? Math.atan2(-BOW_FORWARD.z, BOW_FORWARD.x) : Math.atan2(BOW_FORWARD.x, BOW_FORWARD.z);
+  const base = alongX ? BOW_YAW : Math.atan2(BOW_FORWARD.x, BOW_FORWARD.z);
   return base + (lean > 0 ? Math.PI : 0);
 }
 
