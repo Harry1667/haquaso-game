@@ -12,8 +12,9 @@ const LEVELS = [
   { name: '遺跡', center: [-3, 12, -62.5], rim: 13, radius: 10.2, edges: [-73, -52],
     entry: [1.5, -55], forge: [-1.5, -55, 'glide'], grass: [0x5a4b66, 0x6f5d7a], stone: [0x40354e, 0x59506a],
     spawns: [[-10, -62], [4, -63], [-1, -70], [-8, -67]] },
+  // 山頂的熔爐貼在魔王（站在 1, -110）背後，要繞過去才鍛造得到
   { name: '山頂', center: [1, 20, -109], rim: 14, radius: 10.7, edges: [-Infinity, -98],
-    entry: [-3, -101], forge: [-6, -101, null], grass: [0x292336, 0x3e3149], stone: [0x241a32, 0x47334e],
+    entry: [-3, -101], forge: [1, -113.6, null], grass: [0x292336, 0x3e3149], stone: [0x241a32, 0x47334e],
     spawns: [[-7, -110], [1, -110], [8, -109], [2, -116]] },
 ];
 

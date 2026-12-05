@@ -32,6 +32,13 @@ export const MODEL_DEFS = {
     glow: { material: 'Ghost_Main', color: 0x8a5cff, intensity: 0.55 }, // 身體微微發光
     clips: { idle: 'Flying_Idle', move: 'Fast_Flying', run: 'Fast_Flying', attack: 'Punch', hit: 'HitReact', die: 'Death' },
   },
+  blob: {
+    url: '/assets/models/monsters/Green_Blob.glb',
+    rawHeight: 1.9,
+    targetHeight: 1.35,
+    metalness: 0,
+    clips: { idle: 'Idle', move: 'Walk', run: 'Walk', attack: 'Bite_Front', hit: 'HitRecieve', die: 'Death' },
+  },
   boss: {
     url: '/assets/models/monsters/Giant.glb',
     rawHeight: 3.88,

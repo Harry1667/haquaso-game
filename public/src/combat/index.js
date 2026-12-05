@@ -29,6 +29,12 @@ const MONSTER_DEFS = [
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
+  {
+    // 怕斬擊的怪：讓「劍」有非它不可的場合
+    type: 'blob', name: '黏答答綠團子', hp: 50, weak: 'slash', resist: 'smash', hover: 0,
+    hint: '軟軟的很有彈性，敲下去會彈回來，要用砍的',
+    speed: 1.8, attackRange: 1.5, windup: 0.5, damage: 8, cooldown: 1.5, impactAt: 0.45,
+  },
 ];
 
 // 血量的算法：用對武器（攻擊 5 左右、打中弱點兩倍）大約五下打死一隻，一把耐久 20 的武器剛好打四隻。
@@ -42,8 +48,9 @@ function easedDef(def, zoneId) {
 
 const ZONE_ROSTERS = {
   tier1: ['skeleton', 'skeleton'],
-  tier2: ['flyer', 'flyer', 'skeleton'],
-  tier3: ['ghost', 'ghost', 'flyer'],
+  // 每一層有一種非它不可的武器：一層鎚、二層射擊加斬擊、三層魔法（射擊、斬擊沿用），山頂四種都要
+  tier2: ['flyer', 'flyer', 'blob'],
+  tier3: ['ghost', 'ghost', 'flyer', 'blob'],
   tier4: ['boss'],
 };
 

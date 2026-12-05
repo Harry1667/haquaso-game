@@ -138,7 +138,7 @@ function onKeyDown(event) {
 export async function init(g) {
   game = g;
   const query = new URLSearchParams(location.search);
-  if (query.get('dev') === '1' || query.get('skip') === '1' || query.has('tier')) return;
+  if (query.get('dev') === '1' || query.get('skip') === '1' || query.has('demo') || query.has('tier')) return;
   previousPaused = game.paused;
   previousFocus = document.activeElement;
   game.paused = true;

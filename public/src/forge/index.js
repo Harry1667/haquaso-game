@@ -91,6 +91,8 @@ export async function init(g) {
   // 網址帶 ?flat=1：只出平面的武器圖，不轉立體（試玩時省錢）
   if (query.has('flat')) status.model3d = false;
   const devMode = query.has('dev') || !status.forge;
+  // 示範模式（網址帶 ?demo=1）：上台發表用。跳過開場、武器不會壞、血量不會掉到 30 以下
+  demoMode = query.has('demo');
   buildHud(status, devMode);
   // 耐久只在「打中怪」時扣，揮空不扣。一次揮擊掃到好幾隻、或一發打中好幾隻，都只算一下。
   // 例外：消耗品（爆裂彈、燃燒瓶、黑洞、垃圾、陷阱、補給品）用一次就少一個，不管有沒有打中。
@@ -110,6 +112,8 @@ export async function init(g) {
   // 一次揮擊最多敲到裂石一下，所以不用像打怪那樣去重（而且甲的監聽可能比上面的 swing 計數先跑）
   game.events.on('gate:hit', ({ weapon }) => { if (weapon) game.inventory.use(weapon); });
   game.events.on('weapon:broken', ({ weapon }) => { if (weapon?.breakTip) toast(weapon.breakTip); });
+  // 山頂的熔爐長在魔王背上：進場時提醒一次
+  game.events.on('zone:entered', ({ zone }) => { if (zone?.id === 'tier4') toast('🔥 熔爐長在魔王背上！武器不夠用時，繞到它背後按 F 鍛造'); });
   game.events.on('weapon:upgraded', renderBar);
   // 打贏後會顯示圖鑑，把武器欄收起來才不會蓋住
   game.events.on('game:won', () => { bar.style.display = 'none'; });
@@ -126,6 +130,7 @@ export async function init(g) {
 
 const CONSUMED_ON_USE = ['explode', 'burn', 'pull', 'dud', 'trap', 'heal'];
 let devSet = DEV_WEAPONS;
+let demoMode = false;
 function giveDevWeapons() {
   for (const data of devSet) {
     if (game.inventory.weapons.length >= MAX_WEAPONS) break;
@@ -185,6 +190,7 @@ function updateStartHint() {
 
 export function update(dt = 0) {
   updateStartHint();
+  if (demoMode && game.player?.alive && game.player.hp < 30) game.player.hp = 30;
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
   if (input.pressed('KeyF')) toggleForge();
@@ -525,7 +531,7 @@ function createInventory() {
     },
     // 用一下：扣耐久，用完就壞掉
     use(weapon) {
-      if (weapon === FIST) return;
+      if (weapon === FIST || (demoMode && !weapon.breakTip)) return; // 示範模式武器不會壞（開場那把石鎚照樣碎，才演得出來）
       weapon.durability -= 1;
       if (weapon.durability > 0) {
         renderBar();
