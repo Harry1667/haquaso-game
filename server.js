@@ -81,10 +81,73 @@ async function makeModel3d(falKey, imageDataUrl) {
   const file = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!file.ok) throw new Error(`下載模型檔失敗（${file.status}）`);
   const buf = Buffer.from(await file.arrayBuffer());
-  if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'glTF' || buf.readUInt32LE(4) !== 2 || buf.readUInt32LE(8) !== buf.length) {
-    throw new Error('下載的模型檔不是有效的 GLB');
-  }
+  if (!isGlb(buf)) throw new Error('下載的模型檔不是有效的 GLB');
   return { model: `data:model/gltf-binary;base64,${buf.toString('base64')}`, bytes: buf.length, ms: Date.now() - started };
+}
+const isGlb = (buf) => buf.length >= 12 && buf.toString('ascii', 0, 4) === 'glTF' && buf.readUInt32LE(4) === 2 && buf.readUInt32LE(8) === buf.length;
+
+// ---------- 隊友電腦上的轉模型工人 ----------
+// 不花錢的做法：武器圖畫好後排進這裡，隊友電腦上的 worker/model3d_worker.py 主動連上來領圖，
+// 用它自己的顯示晶片轉成立體模型再傳回來。工人是「往外連」的，所以它的電腦不用開任何對外的埠。
+// 流程：前端 POST /api/model3d → 拿到工作編號 → 每兩秒問 GET /api/model3d/job/編號 → 完成時拿到模型。
+const WORKER_WAIT_MS = 25000; // 工人每次來問有沒有工作，最多讓它等這麼久（比 Nginx 預設的 60 秒短）
+const WORKER_ALIVE_MS = 45000; // 這段時間內工人來問過，就當它在線
+const JOB_TIMEOUT_MS = 150000; // 一件工作從排進來到做完的期限
+const JOB_KEEP_MS = 5 * 60 * 1000; // 做完的工作留多久給前端來拿
+const JOB_QUEUE_MAX = 12;
+const jobs = new Map(); // 編號 → { id, image, key, kind, status, model, error, at }
+const jobQueue = [];
+let workerSeenAt = 0;
+let workerWaiter = null; // 正在等工作的工人：有新工作時直接交給它
+const workerOnline = () => Date.now() - workerSeenAt < WORKER_ALIVE_MS;
+
+function addJob({ image, key, kind }) {
+  const job = { id: crypto.randomBytes(12).toString('hex'), image, key, kind: kind || '', status: 'queued', model: '', error: '', at: Date.now() };
+  jobs.set(job.id, job);
+  job.timer = setTimeout(() => endJob(job, { error: '隊友電腦太久沒有回應' }), JOB_TIMEOUT_MS);
+  if (workerWaiter) {
+    const give = workerWaiter;
+    workerWaiter = null;
+    give(job);
+  } else {
+    jobQueue.push(job);
+  }
+  return job;
+}
+
+// 工作結束（成功或失敗都走這裡）。已經結束的工作不會被改第二次。
+function endJob(job, { model = '', error = '' }) {
+  if (job.status === 'done' || job.status === 'failed') return false;
+  clearTimeout(job.timer);
+  const at = jobQueue.indexOf(job);
+  if (at >= 0) jobQueue.splice(at, 1);
+  Object.assign(job, { status: error ? 'failed' : 'done', model, error, image: '' });
+  setTimeout(() => jobs.delete(job.id), JOB_KEEP_MS).unref();
+  return true;
+}
+
+// 工人來領工作：有就立刻給，沒有就等到有或等到時間到（回 null）
+function takeJob(req) {
+  workerSeenAt = Date.now();
+  if (jobQueue.length) return Promise.resolve(jobQueue.shift());
+  return new Promise((resolve) => {
+    const done = (job) => {
+      clearTimeout(timer);
+      if (workerWaiter === done) workerWaiter = null;
+      workerSeenAt = Date.now();
+      resolve(job);
+    };
+    const timer = setTimeout(() => done(null), WORKER_WAIT_MS);
+    // 工人等到一半斷線：不能把工作交給已經不在的連線
+    req.on('close', () => {
+      if (workerWaiter === done) {
+        clearTimeout(timer);
+        workerWaiter = null;
+      }
+    });
+    if (workerWaiter) workerWaiter(null); // 同時只留一個等待中的工人
+    workerWaiter = done;
+  });
 }
 
 const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」。玩家會用鏡頭拍一樣東西：可能是現實中的日常物品，也可能是畫在紙上的塗鴉。
@@ -335,10 +398,12 @@ const LIMITS = {
   forge: { perIp: Number(process.env.FORGE_PER_10MIN) || 15, daily: Number(process.env.FORGE_DAILY_CAP) || 1500 },
   draw: { perIp: Number(process.env.FORGE_PER_10MIN) || 15, daily: Number(process.env.FORGE_DAILY_CAP) || 1500 },
   model3d: { perIp: Number(process.env.MODEL3D_PER_10MIN) || 10, daily: Number(process.env.MODEL3D_DAILY_CAP) || 30 },
+  // 交給隊友電腦轉的不花錢，上限只是防止有人灌爆佇列
+  model3dLocal: { perIp: Number(process.env.MODEL3D_LOCAL_PER_10MIN) || 20, daily: Number(process.env.MODEL3D_LOCAL_DAILY_CAP) || 3000 },
 };
 const WINDOW_MS = 10 * 60 * 1000;
 const ipHits = new Map(); // 「種類|IP」→ 時間戳陣列
-const dailyCount = { day: '', forge: 0, draw: 0, model3d: 0 };
+const dailyCount = { day: '', forge: 0, draw: 0, model3d: 0, model3dLocal: 0 };
 
 function clientIp(req) {
   // 放在 Nginx 後面時，真正的來源在 X-Forwarded-For 的第一個
@@ -348,7 +413,7 @@ function clientIp(req) {
 // 回傳空字串代表可以呼叫；否則回傳要給玩家看的原因
 function checkLimit(kind, req) {
   const today = new Date().toISOString().slice(0, 10);
-  if (dailyCount.day !== today) Object.assign(dailyCount, { day: today, forge: 0, draw: 0, model3d: 0 });
+  if (dailyCount.day !== today) Object.assign(dailyCount, { day: today, forge: 0, draw: 0, model3d: 0, model3dLocal: 0 });
   const limit = LIMITS[kind];
   if (dailyCount[kind] >= limit.daily) return '今天的鍛造次數已經用完了，明天再來';
   const key = `${kind}|${clientIp(req)}`;
@@ -364,7 +429,8 @@ function checkLimit(kind, req) {
   return '';
 }
 
-function readBody(req, limitBytes) {
+const readBody = async (req, limitBytes) => (await readRaw(req, limitBytes)).toString('utf8');
+function readRaw(req, limitBytes) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -377,7 +443,7 @@ function readBody(req, limitBytes) {
       }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -419,13 +485,84 @@ async function main() {
   const falKey = await loadKey('FAL_KEY');
   // .env 裡寫 MODEL3D_OFF=1 就不轉立體（測試期間省錢），武器維持平面
   const model3dOff = (await loadKey('MODEL3D_OFF')) === '1';
+  // 有設 WORKER_TOKEN 才接受隊友電腦來領工作；工人要帶同一串字才算數
+  const workerToken = await loadKey('WORKER_TOKEN');
+  const isWorker = (req) => {
+    const given = Buffer.from(String(req.headers['x-worker-token'] || ''));
+    const want = Buffer.from(workerToken);
+    return !!workerToken && given.length === want.length && crypto.timingSafeEqual(given, want);
+  };
+  const falReady = !!falKey && !model3dOff;
   await loadCache();
 
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/api/status') {
         // 前端用來決定要不要顯示鍛造功能（不會透露金鑰內容）
-        sendJson(res, 200, { forge: !!apiKey, model3d: !!falKey && !model3dOff });
+        sendJson(res, 200, { forge: !!apiKey, model3d: workerOnline() || falReady, model3dBy: workerOnline() ? 'worker' : falReady ? 'fal' : 'off' });
+        return;
+      }
+      if (req.method === 'GET' && req.url.startsWith('/api/model3d/job/')) {
+        const job = jobs.get(req.url.slice('/api/model3d/job/'.length));
+        if (!job) {
+          sendJson(res, 404, { error: '找不到這件雕刻工作（可能已經過期）' });
+          return;
+        }
+        sendJson(res, 200, job.status === 'done' ? { status: 'done', model: job.model } : { status: job.status, error: job.error, ahead: Math.max(0, jobQueue.indexOf(job)) });
+        return;
+      }
+      if (req.url.startsWith('/api/worker/')) {
+        if (!isWorker(req)) {
+          sendJson(res, workerToken ? 401 : 404, { error: workerToken ? '工人憑證不對' : '這台伺服器沒有開放工人連線' });
+          return;
+        }
+        const url = new URL(req.url, 'http://localhost');
+        if (req.method === 'GET' && url.pathname === '/api/worker/next') {
+          const job = await takeJob(req);
+          if (!job) {
+            res.writeHead(204).end();
+            return;
+          }
+          job.status = 'working';
+          job.takenAt = Date.now();
+          sendJson(res, 200, { id: job.id, image: job.image, kind: job.kind });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/worker/result') {
+          workerSeenAt = Date.now();
+          const job = jobs.get(url.searchParams.get('id') || '');
+          const failure = url.searchParams.get('error');
+          const body = await readRaw(req, 24 * 1024 * 1024);
+          if (!job) {
+            sendJson(res, 404, { error: '找不到這件工作' });
+            return;
+          }
+          if (failure) {
+            endJob(job, { error: `隊友電腦轉模型失敗：${failure.slice(0, 200)}` });
+            console.log(`[${now()}] 轉模型｜隊友電腦回報失敗：${failure.slice(0, 200)}`);
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          if (!isGlb(body)) {
+            endJob(job, { error: '隊友電腦傳回來的不是有效的 GLB' });
+            sendJson(res, 400, { error: '傳回來的不是有效的 GLB' });
+            return;
+          }
+          const model = `data:model/gltf-binary;base64,${body.toString('base64')}`;
+          if (!endJob(job, { model })) {
+            sendJson(res, 409, { error: '這件工作已經結束了（可能逾時）' });
+            return;
+          }
+          if (job.key && cacheIndex[job.key]) {
+            await writeCached(job.key, 'glb', model);
+            cacheIndex[job.key].model = true;
+            await saveCacheIndex();
+          }
+          console.log(`[${now()}] 轉模型（隊友電腦）${((Date.now() - job.at) / 1000).toFixed(1)} 秒｜${(body.length / 1024).toFixed(0)} KB`);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        sendJson(res, 404, { error: '沒有這個工人路徑' });
         return;
       }
       if (req.method === 'POST' && req.url === '/api/model3d') {
@@ -439,21 +576,33 @@ async function main() {
             return;
           }
         }
-        if (!falKey || model3dOff) {
-          sendJson(res, 503, { error: model3dOff ? '目前關閉了立體模型（測試期間）' : '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
+        if (!workerOnline() && !falReady) {
+          sendJson(res, 503, { error: workerToken ? '負責雕刻立體模型的電腦現在沒有連線' : model3dOff ? '目前關閉了立體模型（測試期間）' : '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
           return;
         }
         if (typeof image !== 'string' || !/^data:image\/(?:png|jpe?g|webp);base64,/i.test(image)) {
           sendJson(res, 400, { error: '請傳入 PNG、JPEG 或 WebP 的武器圖' });
           return;
         }
-        const blocked = checkLimit('model3d', req);
+        const byWorker = workerOnline();
+        if (byWorker && jobQueue.length >= JOB_QUEUE_MAX) {
+          sendJson(res, 429, { error: '排隊雕刻的武器太多了，等一下再試' });
+          return;
+        }
+        const blocked = checkLimit(byWorker ? 'model3dLocal' : 'model3d', req);
         if (blocked) {
           sendJson(res, 429, { error: blocked });
           return;
         }
         // 有快取憑證時用伺服器自己存的武器圖去轉，不用前端傳來的，避免有人塞別的圖進快取
         const source = (key && (await readCached(key, 'png', 'image/png'))) || image;
+        if (byWorker) {
+          // 隊友電腦在線：排進佇列，馬上回工作編號，前端再來問結果
+          const job = addJob({ image: source, key, kind: cacheIndex[key]?.kind });
+          console.log(`[${now()}] 轉模型｜排給隊友電腦（${cacheIndex[key]?.item || '手繪'}），前面還有 ${Math.max(0, jobQueue.length - 1)} 件`);
+          sendJson(res, 202, { job: job.id });
+          return;
+        }
         const r = await makeModel3d(falKey, source);
         if (key && cacheIndex[key]) {
           await writeCached(key, 'glb', r.model);
@@ -536,7 +685,7 @@ async function main() {
 
   // 放在 Nginx 後面時設 HOST=127.0.0.1，不直接對外
   server.listen(PORT, process.env.HOST || undefined, () => {
-    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型：${!falKey ? '沒有金鑰' : model3dOff ? '已關閉（MODEL3D_OFF=1）' : '開'}｜快取 ${Object.keys(cacheIndex).length} 筆）`);
+    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型：${workerToken ? '等隊友電腦連線' : '不收隊友電腦'}，fal ${!falKey ? '沒有金鑰' : model3dOff ? '已關閉（MODEL3D_OFF=1）' : '開'}｜快取 ${Object.keys(cacheIndex).length} 筆）`);
   });
 }
 

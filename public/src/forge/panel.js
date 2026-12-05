@@ -24,6 +24,25 @@ async function postJson(url, payload) {
   return data;
 }
 
+// 等隊友電腦把立體模型做完：每兩秒問一次，最多等三分鐘
+async function waitModelJob(id) {
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const res = await fetch(`/api/model3d/job/${id}`);
+    let data;
+    try {
+      data = await res.json();
+    } catch (cause) {
+      throw new Error(`伺服器回傳的不是 JSON（${res.status}）`, { cause });
+    }
+    if (!res.ok) throw new Error(data.error || `伺服器錯誤 ${res.status}`);
+    if (data.status === 'done') return data;
+    if (data.status === 'failed') throw new Error(data.error || '雕刻失敗');
+  }
+  throw new Error('等太久了');
+}
+
 // 把畫面或圖片縮小，轉成 JPEG
 function toJpegDataUrl(source, w, h) {
   const scale = Math.min(1, SEND_SIZE / Math.max(w, h));
@@ -293,7 +312,9 @@ export function createForgePanel(opts) {
   async function upgrade(weapon, imageUrl, ticket) {
     weapon.modelPending = true;
     try {
-      const r = await postJson('/api/model3d', { image: imageUrl, ticket });
+      let r = await postJson('/api/model3d', { image: imageUrl, ticket });
+      // 交給隊友電腦雕刻時，伺服器先回工作編號，要再去問結果
+      if (r.job) r = await waitModelJob(r.job);
       await opts.onModel(weapon, r.model);
       if (weapon.is3D) {
         opts.toast(`「${weapon.name}」雕刻完成，變成立體的了！`);
