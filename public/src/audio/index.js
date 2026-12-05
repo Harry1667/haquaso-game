@@ -1,5 +1,9 @@
-// 所有聲音都在使用者操作後即時合成；不讀取音檔、不呼叫外部服務。
+// 使用者操作後啟用合成器與本機音檔；所有聲音共用音量、限聲部及清理流程。
 import { createMusicDirector } from './music.js';
+import { createVictoryPlayer } from './victory.js';
+import { createDamagePlayer } from './damage.js';
+import { createWeaponPlayer, weaponMaterial, weaponProfile } from './weapon.js';
+import { createMonsterPlayer } from './monster.js';
 
 const STORAGE_KEY = 'handy-arsenal-muted';
 const VOLUME_KEYS = { music: 'handy-arsenal-music-volume', effects: 'handy-arsenal-effects-volume' };
@@ -22,6 +26,12 @@ let lastEffectsLevel;
 let muted = false;
 let ended = false;
 let musicDirector;
+let victoryPlayer;
+let defeatPlayer;
+let damagePlayer;
+let weaponPlayer;
+let monsterPlayer;
+let outcome = null;
 let resuming = false;
 let audioHud;
 let startingGameTime = 0;
@@ -171,7 +181,13 @@ function initSettings(hud) {
     showValue();
     range.addEventListener('input', () => {
       const volume = Number(range.value);
-      if (kind === 'music') musicVolume = volume;
+      if (kind === 'music') {
+        if ((musicVolume > 0) !== (volume > 0)) {
+          stepDistance = stepElapsed = 0;
+          stepStarted = false;
+        }
+        musicVolume = volume;
+      }
       else effectsVolume = volume;
       showValue(); mixVolumes();
       try { localStorage.setItem(VOLUME_KEYS[kind], String(volume)); }
@@ -279,6 +295,11 @@ async function unlock(event) {
       for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
     }
     if (context.state !== 'running') await context.resume();
+    void victoryPlayer.prepare(context);
+    void defeatPlayer.prepare(context);
+    void damagePlayer.prepare(context);
+    void weaponPlayer.prepare(context);
+    void monsterPlayer.prepare(context);
     setVolume();
     updateStart(0);
   } catch (error) {
@@ -289,9 +310,10 @@ async function unlock(event) {
   }
 }
 
-function stopVoices(musicOnly = false, effectsOnly = false) {
+function stopVoices(musicOnly = false, effectsOnly = false, category) {
   for (const voice of voices) {
     if (musicOnly && !voice.music || effectsOnly && voice.music) continue;
+    if (category && voice.category !== category) continue;
     // 切曲和靜音也走短淡出，避免直接切斷非零振幅而產生喀聲。
     const now = context.currentTime;
     const gain = voice.envelope.gain;
@@ -309,11 +331,13 @@ function stopVoices(musicOnly = false, effectsOnly = false) {
 // 乾聲直接混音，不用長殘響累積聲部；日常提示先讓出重要命中與受傷的空間。
 function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
   type = 'sine', noise = false, filter = 1500, filterEnd = filter, q = noise ? 0.7 : 0.3,
-  delay = 0, music = false, attack = 0.004, hold = 0, variation = 0, priority = 1 } = {}) {
+  delay = 0, music = false, attack = 0.004, hold = 0, variation = 0, priority = 1, category } = {}) {
   if (!context || context.state !== 'running' || muted || document.hidden) return;
   if ((music ? musicVolume : effectsVolume) === 0) return;
-  const limit = music ? MAX_VOICES : priority >= 2 ? MAX_VOICES - 4 : priority >= 1 ? 17 : 14;
+  // 最後一格留給勝利音檔，密集戰鬥結束時也能立即播放完整的一聲部素材。
+  const limit = priority >= 3 ? MAX_VOICES : music ? MAX_VOICES - 1 : priority >= 2 ? MAX_VOICES - 4 : priority >= 1 ? 17 : 14;
   if (voices.size >= limit) return;
+  if (category === 'monster' && (ended || [...voices].filter((voice) => voice.category === 'monster').length >= 2)) return;
   const at = context.currentTime + Math.max(0, delay);
   const length = Math.max(0.025, Math.min(0.95, duration));
   const rise = Math.max(0.001, Math.min(attack, length * 0.4));
@@ -343,7 +367,7 @@ function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
   source.connect(tone);
   tone.connect(envelope);
   envelope.connect(music ? musicBus : effectsBus);
-  const voice = { source, envelope, music, priority, cleanup() {
+  const voice = { source, envelope, music, priority, category, cleanup() {
     source.disconnect(); tone.disconnect(); envelope.disconnect(); voices.delete(voice);
   } };
   voices.add(voice);
@@ -351,6 +375,80 @@ function sound({ frequency = 220, end = frequency, duration = 0.2, volume = 0.1,
   if (noise) source.start(at, Math.random() * Math.max(0, 1 - length - 0.02));
   else source.start(at);
   source.stop(at + length + 0.015);
+}
+
+function playSampleBuffer(buffer, { gain = 0.45, category = 'ending', playbackRate = 1,
+  offset = 0, duration = buffer.duration - offset, priority = 2, filter, filterEnd = filter,
+  attack = 0.012, release = 0.075, onEnded } = {}) {
+  if (!context || context.state !== 'running' || muted || document.hidden || effectsVolume === 0) return false;
+  const limit = category === 'ending' ? MAX_VOICES : category === 'monster' ? 17
+    : category === 'weapon' ? priority >= 2 ? 20 : 17 : MAX_VOICES - 1;
+  if (voices.size >= limit) return false;
+  if (category === 'hurt' && [...voices].filter((voice) => voice.category === 'hurt').length >= 2) return false;
+  if (category === 'weapon' && (ended || [...voices].filter((voice) => voice.category === 'weapon').length >= 4)) return false;
+  if (category === 'monster' && (ended || [...voices].filter((voice) => voice.category === 'monster').length >= 2)) return false;
+  const rate = Math.max(0.5, Math.min(2, playbackRate));
+  const segment = Math.min(duration, buffer.duration - offset);
+  if (!Number.isFinite(segment) || segment <= 0 || !Number.isFinite(offset) || offset < 0) return false;
+  const at = context.currentTime;
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = rate;
+  const envelope = context.createGain();
+  const length = segment / rate;
+  const fade = Math.min(Math.max(0.008, release), length * 0.2);
+  envelope.gain.setValueAtTime(0, at);
+  envelope.gain.linearRampToValueAtTime(gain, at + Math.min(Math.max(0.001, attack), length * 0.1));
+  envelope.gain.setValueAtTime(gain, at + length - fade);
+  envelope.gain.linearRampToValueAtTime(0, at + length);
+  let tone;
+  if (Number.isFinite(filter)) {
+    tone = context.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.55;
+    tone.frequency.setValueAtTime(Math.max(40, Math.min(context.sampleRate * 0.45, filter)), at);
+    tone.frequency.exponentialRampToValueAtTime(Math.max(40, Math.min(context.sampleRate * 0.45, filterEnd)), at + length);
+    source.connect(tone); tone.connect(envelope);
+  } else source.connect(envelope);
+  envelope.connect(effectsBus);
+  const voice = { source, envelope, music: false, priority, category, cleanup() {
+    source.disconnect(); tone?.disconnect(); envelope.disconnect(); voices.delete(voice);
+    onEnded?.();
+  } };
+  voices.add(voice);
+  source.onended = voice.cleanup;
+  source.start(at, offset, segment);
+  source.stop(at + length + 0.015);
+  return true;
+}
+
+function victoryFallback() {
+  cue('won', () => {
+    // 素材失敗且戰鬥聲部滿載時，保留格仍先給一個可辨識的勝利共鳴。
+    sound({ frequency: hz(74), duration: 0.5, volume: 0.085, filter: 2200, filterEnd: 1000, hold: 0.03, priority: 3 });
+    notes([62, 69, 74, 78, 81], 0.14, 0.075, 'sine', 2);
+    sound({ frequency: hz(50), duration: 0.55, volume: 0.045, filter: 900, attack: 0.02, priority: 2 });
+  }, 2);
+}
+
+function defeatFallback() {
+  cue('lost', () => {
+    sound({ frequency: hz(50), duration: 0.55, volume: 0.075, filter: 900, hold: 0.025, priority: 3 });
+    notes([62, 57, 50], 0.19, 0.065, 'sine', 2);
+    grain(580, 0.38, 0.032, { attack: 0.06, filterEnd: 180, priority: 2 });
+  }, 1);
+}
+
+function finishAudio(result) {
+  // Boss 倒下與結算分開發生；首個結果定案後不截斷，也不因另一事件播第二首。
+  if (outcome) return;
+  outcome = result;
+  ended = true;
+  stopVoices(true);
+  stopVoices(false, false, 'hurt');
+  stopVoices(false, false, 'monster');
+  closeSettings(); button.hidden = true;
+  (result === 'won' ? victoryPlayer : defeatPlayer).playOnce();
 }
 
 function cue(key, play, gap = 0.07) {
@@ -403,31 +501,200 @@ function motif(kind) {
   else thud(hz(50), 0.045, 0.24, { variation: 0, priority });
 }
 
+function bladeFallback(kind, weapon, priority = 1) {
+  const material = weaponMaterial(weapon);
+  if (kind === 'swing') {
+    grain([4400, 3200, 5700][material], 0.17, 0.075, { attack: 0.025, filterEnd: 1700, q: 0.45, priority });
+    sound({ frequency: [1620, 1230, 2050][material], duration: 0.08, volume: 0.018, filter: 5400,
+      attack: 0.004, delay: 0.035, variation: 0.02, priority });
+  } else {
+    grain(kind === 'block' ? 5100 : 4200, 0.035, 0.08, { filterEnd: 1800, priority });
+    metal(kind === 'block' ? [740, 560, 920][material] : [1480, 1090, 1820][material],
+      kind === 'block' ? 0.075 : 0.055, kind === 'block' ? 0.24 : 0.16, { priority });
+  }
+}
+
+function monsterFallback(type) {
+  const options = { category: 'monster', priority: 0 };
+  // 一種怪物只用一個備援聲部，骨響、蟲嘶、氣聲、黏液與低吼不套同一撞擊音。
+  if (type === 'skeleton') grain(2650, 0.13, 0.055, { ...options, filterEnd: 950, q: 3.5 });
+  else if (type === 'flyer') sound({ ...options, frequency: 920, end: 760, type: 'sawtooth',
+    duration: 0.15, volume: 0.035, filter: 2400, filterEnd: 1200, attack: 0.007 });
+  else if (type === 'ghost') grain(1200, 0.32, 0.05, { ...options, attack: 0.035, filterEnd: 2800, q: 2.8 });
+  else if (type === 'blob') sound({ ...options, frequency: 390, end: 125, type: 'triangle',
+    duration: 0.13, volume: 0.07, filter: 950, filterEnd: 340, hold: 0.006 });
+  else if (type === 'boss') sound({ ...options, frequency: 88, end: 70, type: 'sawtooth',
+    duration: 0.4, volume: 0.055, filter: 660, filterEnd: 260, attack: 0.025, hold: 0.035 });
+}
+
+function weaponAccent(weapon, priority) {
+  const element = weapon.element || '';
+  if (/火|炎/.test(element) || weapon.effect === 'burn') {
+    grain(2100, 0.16, 0.028, { delay: 0.02, filterEnd: 650, q: 0.45, priority });
+  } else if (/雷|電/.test(element)) {
+    grain(6800, 0.025, 0.032, { delay: 0.025, filterEnd: 2800, q: 2.5, priority });
+  } else if (/冰|鋼|鐵/.test(element)) {
+    sound({ frequency: 2440, duration: 0.16, volume: 0.023, filter: 6200, delay: 0.014, variation: 0.02, priority });
+  } else if (/水|風|草/.test(element) || weapon.effect === 'pull') {
+    grain(1250, 0.2, 0.026, { delay: 0.018, attack: 0.025, filterEnd: 2600, q: 1.8, priority });
+  }
+}
+
+function semanticWeaponSound(profile, weapon, impact, priority = 1, resisted = false) {
+  const options = { priority };
+  if (profile === 'fist') {
+    if (impact) {
+      thud(resisted ? 205 : 150, 0.065, 0.09, options);
+      grain(650, 0.04, 0.035, { ...options, filterEnd: 280 });
+    } else grain(850, 0.075, 0.035, { ...options, attack: 0.014, filterEnd: 400 });
+  } else if (profile === 'wood') {
+    if (impact) {
+      sound({ ...options, frequency: resisted ? 430 : 225, end: resisted ? 390 : 205,
+        duration: 0.13, volume: 0.085, type: 'triangle', filter: 1800, filterEnd: 750 });
+      grain(1400, 0.055, 0.055, { ...options, filterEnd: 550 });
+    } else grain(1250, 0.14, 0.06, { ...options, attack: 0.023, filterEnd: 480, q: 0.5 });
+  } else if (profile === 'whip') {
+    grain(impact ? 6200 : 1800, impact ? 0.03 : 0.13, impact ? 0.095 : 0.06,
+      { ...options, attack: impact ? 0.001 : 0.018, filterEnd: impact ? 2500 : 6500, q: 0.5 });
+    grain(impact ? 1900 : 7200, impact ? 0.09 : 0.025, impact ? 0.045 : 0.055,
+      { ...options, delay: impact ? 0.01 : 0.085, filterEnd: impact ? 850 : 3100 });
+  } else if (profile === 'chain') {
+    metal(impact ? 510 : 820, impact ? 0.065 : 0.028, impact ? 0.23 : 0.11, options);
+    grain(2800, impact ? 0.045 : 0.12, impact ? 0.055 : 0.04,
+      { ...options, delay: impact ? 0 : 0.025, filterEnd: 1100 });
+  } else if (profile === 'utility') {
+    // 道具的實際爆炸、燃燒與治癒另有事件；這裡只給輕放、布料或彈簧的動作聲。
+    if (weapon.effect === 'guard') metal(520, impact ? 0.05 : 0.025, 0.16, options);
+    else if (weapon.use === 'glide') grain(1200, 0.2, 0.035, { ...options, attack: 0.035, filterEnd: 500 });
+    else if (weapon.use === 'bounce') sound({ ...options, frequency: 290, end: 250,
+      duration: 0.1, volume: 0.035, type: 'triangle', filter: 1500 });
+    else grain(impact ? 850 : 1400, impact ? 0.07 : 0.1, 0.035,
+      { ...options, attack: 0.008, filterEnd: 450 });
+  } else return false;
+  return true;
+}
+
 function swing(weapon) {
+  if (!weapon || ended || game.player?.alive === false) return;
   const style = weapon.attackStyle;
+  const material = weaponMaterial(weapon);
+  const profile = weaponProfile(weapon);
   cue('swing', () => {
+    if (semanticWeaponSound(profile, weapon, false)) return;
+    if (profile === 'flail') metal(720, 0.025, 0.12, { delay: 0.035 });
     if (style === 'smash') {
-      grain(530, 0.19, 0.075, { attack: 0.025, filterEnd: 180, q: 0.5 });
-      thud(96, 0.045, 0.16, { delay: 0.025 });
+      // 慣性掠風與武器本體輕震，揮空沒有命中的爆裂低頻。
+      grain([520, 380, 700][material], [0.22, 0.26, 0.18][material], 0.075,
+        { attack: 0.035, filterEnd: 190, q: 0.45 });
+      sound({ frequency: [168, 118, 215][material], duration: 0.12, volume: 0.027,
+        type: 'triangle', filter: 1100, delay: 0.055, variation: 0.025 });
     } else if (style === 'slash') {
-      grain(2700, 0.16, 0.085, { attack: 0.016, filterEnd: 750, q: 0.55 });
-      grain(5300, 0.055, 0.025, { delay: 0.025, filterEnd: 3100 });
+      weaponPlayer.play('swing', weapon);
     } else if (style === 'shoot') {
       if (weapon.hold === 'bow') {
-        sound({ frequency: 270, end: 235, duration: 0.13, volume: 0.065, type: 'triangle', filter: 2200, filterEnd: 650, variation: 0.025 });
-        grain(2400, 0.065, 0.045, { filterEnd: 900, delay: 0.008 });
+        // 弓弦鬆開的短撥弦，接箭羽劃過空氣；不混進火器爆音。
+        sound({ frequency: [294, 220, 392][material], end: [270, 204, 365][material], duration: 0.16,
+          volume: 0.07, type: 'triangle', filter: 3100, filterEnd: 850, variation: 0.02 });
+        sound({ frequency: [590, 470, 785][material], duration: 0.075, volume: 0.025,
+          filter: 3600, delay: 0.006, variation: 0.02 });
+        grain(3900, 0.105, 0.055, { attack: 0.009, filterEnd: 1300, delay: 0.014, q: 0.45 });
       } else if (weapon.hold === 'gun') {
-        grain(3200, 0.045, 0.085, { filterEnd: 700, q: 0.5 });
-        thud(130, 0.085, 0.11, { delay: 0.004 });
+        grain([3600, 2400, 4700][material], 0.04, 0.09, { filterEnd: 850, q: 0.45 });
+        thud([125, 92, 165][material], 0.09, [0.12, 0.18, 0.09][material], { delay: 0.003 });
+        sound({ frequency: 1780, duration: 0.06, volume: 0.025, filter: 4500, delay: 0.045, variation: 0.025 });
       } else {
-        grain(1800, 0.12, 0.065, { attack: 0.012, filterEnd: 650, q: 0.55 });
-        grain(3500, 0.04, 0.022, { delay: 0.025, filterEnd: 1600 });
+        // 薄刃旋轉由兩次短擦風組成，與直線射出的箭羽不同。
+        grain([3400, 2800, 4400][material], 0.07, 0.055, { attack: 0.01, filterEnd: 1300 });
+        grain(4500, 0.055, 0.032, { delay: [0.045, 0.065, 0.035][material], filterEnd: 2000 });
+        sound({ frequency: [1760, 1310, 2320][material], duration: 0.095, volume: 0.018, filter: 5400, delay: 0.018 });
       }
     } else {
-      sound({ frequency: hz(74), duration: 0.23, volume: 0.055, hold: 0.018, filter: 1800, filterEnd: 750 });
-      grain(1600, 0.19, 0.032, { attack: 0.035, filterEnd: 3200, q: 1.5 });
+      const root = [294, 247, 349][material];
+      sound({ frequency: root, duration: [0.28, 0.34, 0.24][material], volume: 0.05,
+        type: material === 1 ? 'triangle' : 'sine', attack: 0.025, hold: 0.035, filter: 1700, filterEnd: 650 });
+      sound({ frequency: root * [2.01, 2.756, 1.5][material], duration: 0.21, volume: 0.034,
+        attack: 0.035, delay: 0.018, filter: 2800, filterEnd: 1200 });
+      grain(1500, 0.2, 0.03, { attack: 0.045, filterEnd: 3600, q: 1.7 });
     }
   });
+}
+
+function weaponImpact(weapon, kind) {
+  const profile = weaponProfile(weapon);
+  const priority = kind === 'weak' ? 2 : 1;
+  const resisted = kind === 'resist';
+  if (effectImpact(weapon.effect, priority)) return;
+  if (semanticWeaponSound(profile, weapon, true, priority, resisted)) return;
+  if (profile === 'blade') weaponPlayer.play(resisted ? 'block' : 'hit', weapon, priority);
+  else if (resisted) synthWeaponImpact(weapon, kind);
+  else weaponPlayer.play(profile === 'flail' ? 'hammer' : profile, weapon, priority);
+  if (profile === 'flail') metal(610, 0.025, 0.12, { delay: 0.035, priority });
+  if (!resisted) weaponAccent(weapon, priority);
+}
+
+function effectImpact(effect, priority) {
+  const options = { priority };
+  // 持續傷害沿原武器發出 hit：只給短接觸材質，不重播整次施法或誤用投刃。
+  if (effect === 'burn') grain(1800, 0.13, 0.043, { ...options, attack: 0.009, filterEnd: 550, q: 0.5 });
+  else if (effect === 'explode') {
+    thud(68, 0.075, 0.14, options);
+    grain(1100, 0.075, 0.05, { ...options, filterEnd: 350 });
+  } else if (effect === 'pull') {
+    sound({ ...options, frequency: 145, duration: 0.17, volume: 0.045, attack: 0.025, filter: 650 });
+    grain(680, 0.1, 0.03, { ...options, filterEnd: 1500, q: 2 });
+  } else if (effect === 'trap') {
+    grain(2700, 0.055, 0.05, { ...options, filterEnd: 850 });
+    thud(150, 0.035, 0.08, { ...options, delay: 0.012 });
+  } else if (effect === 'guard') metal(520, 0.065, 0.19, options);
+  else if (effect !== 'dud' && effect !== 'heal') return false;
+  return true;
+}
+
+function synthWeaponImpact(weapon, kind) {
+  const material = weaponMaterial(weapon);
+  const priority = kind === 'weak' ? 2 : 1;
+  const resisted = kind === 'resist';
+  const style = weapon.attackStyle;
+  if (style === 'slash') {
+    weaponPlayer.play(resisted ? 'block' : 'hit', weapon, priority);
+  } else if (style === 'smash') {
+    thud([76, 59, 98][material], resisted ? 0.14 : 0.15,
+      resisted ? 0.12 : [0.27, 0.32, 0.21][material], { priority, type: material === 1 ? 'triangle' : 'sine' });
+    grain(resisted ? 1700 : [960, 650, 1400][material], resisted ? 0.055 : 0.12,
+      resisted ? 0.11 : 0.1, { filterEnd: 310, q: 0.55, priority });
+    // 重物接觸後的石屑和殼體顫動，不用刀刃的尖銳金屬尾音。
+    if (resisted) sound({ frequency: 340, duration: 0.12, volume: 0.075, type: 'triangle', filter: 1500, delay: 0.008, priority });
+    else grain([2100, 1350, 2900][material], 0.09, 0.05,
+      { delay: [0.035, 0.06, 0.02][material], filterEnd: 700, priority });
+  } else if (style === 'shoot') {
+    if (weapon.hold === 'bow') {
+      grain(resisted ? 4500 : 3200, 0.04, resisted ? 0.13 : 0.075, { filterEnd: 1300, priority });
+      sound({ frequency: [440, 320, 560][material], duration: resisted ? 0.14 : 0.075,
+        volume: resisted ? 0.1 : 0.06, type: 'triangle', filter: resisted ? 3600 : 1800, filterEnd: 850, priority });
+      if (resisted) grain(2400, 0.09, 0.06, { delay: 0.035, filterEnd: 4700, priority });
+    } else if (weapon.hold === 'gun') {
+      grain(resisted ? 6100 : 4100, 0.025, resisted ? 0.15 : 0.09, { filterEnd: 1900, priority });
+      if (resisted) sound({ frequency: [1660, 1280, 2100][material], end: 900, duration: 0.13,
+        volume: 0.085, type: 'triangle', filter: 5500, delay: 0.008, priority });
+      else { thud([156, 115, 210][material], 0.09, 0.095, { priority });
+        grain(1450, 0.08, 0.035, { delay: 0.02, filterEnd: 450, priority }); }
+    } else {
+      grain(5100, resisted ? 0.028 : 0.032, resisted ? 0.12 : 0.075, { filterEnd: 2600, priority });
+      sound({ frequency: [1850, 1380, 2410][material], duration: resisted ? 0.18 : 0.11,
+        volume: resisted ? 0.108 : 0.06, hold: resisted ? 0 : 0.006, filter: 6500, filterEnd: 1900, priority });
+      if (resisted) sound({ frequency: 3050, duration: 0.065, volume: 0.045, filter: 7000, delay: 0.045, priority });
+    }
+  } else {
+    const root = [349, 277, 440][material];
+    sound({ frequency: root * (resisted ? 0.5 : 1), duration: resisted ? 0.13 : 0.3,
+      volume: resisted ? 0.09 : 0.075, type: material === 1 ? 'triangle' : 'sine',
+      attack: 0.009, hold: resisted ? 0 : 0.035, filter: resisted ? 650 : 2300, filterEnd: 550, priority });
+    sound({ frequency: root * (resisted ? 1.414 : [2.01, 2.756, 1.5][material]),
+      duration: resisted ? 0.1 : 0.24, volume: resisted ? 0.047 : 0.04,
+      attack: 0.014, filter: resisted ? 1200 : 3500, filterEnd: 900, delay: 0.018, priority });
+    grain(resisted ? 700 : 2100, resisted ? 0.12 : 0.15, resisted ? 0.068 : 0.04,
+      { attack: 0.012, filterEnd: resisted ? 300 : 3800, q: 2.2, priority });
+  }
 }
 
 // 特效的瞬態、本體、短尾韻各有分工，不把每次施放都變成一串音階。
@@ -538,6 +805,8 @@ function resetMotion() {
 
 // 中頻鞋底摩擦加上短促踩地聲，讓筆電喇叭也能辨認左右腳的節奏。
 function footstep() {
+  // 有配樂時由穩定的低音與鼓點提供行進節奏；音樂關閉後才讓鞋底聲接手。
+  if (musicVolume > 0) return;
   cue('footstep', () => {
     const right = stepParity++ % 2;
     grain(right ? 1450 : 1250, 0.055, 0.028, { filterEnd: 450, priority: 0 });
@@ -627,6 +896,46 @@ function checkWeakness(monster) {
 export async function init(g) {
   game = g;
   musicDirector = createMusicDirector({ game, sound, stopMusic: () => stopVoices(true) });
+  victoryPlayer = createVictoryPlayer({
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden && effectsVolume > 0,
+    playBuffer: playSampleBuffer,
+    fallback: victoryFallback,
+  });
+  defeatPlayer = createVictoryPlayer({
+    url: '/src/audio/assets/player-defeat.mp3', label: '敗北',
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden && effectsVolume > 0,
+    playBuffer: playSampleBuffer,
+    fallback: defeatFallback,
+  });
+  damagePlayer = createDamagePlayer({
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden && effectsVolume > 0 && !ended,
+    playBuffer: (buffer, options) => playSampleBuffer(buffer, { ...options, category: 'hurt' }),
+    fallback: () => {
+      thud(74, 0.13, 0.2, { priority: 2 });
+      grain(850, 0.115, 0.09, { filterEnd: 220, priority: 2 });
+    },
+  });
+  weaponPlayer = createWeaponPlayer({
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden
+      && effectsVolume > 0 && !ended && game.player?.alive !== false,
+    playBuffer: (buffer, options) => playSampleBuffer(buffer, { ...options, category: 'weapon' }),
+    fallback: (kind, weapon, priority) => {
+      if (['swing', 'hit', 'block'].includes(kind)) bladeFallback(kind, weapon, priority);
+      else synthWeaponImpact(weapon, priority >= 2 ? 'weak' : 'normal');
+    },
+  });
+  monsterPlayer = createMonsterPlayer({
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden
+      && effectsVolume > 0 && !ended && game.player?.alive !== false,
+    getTime: () => context.currentTime,
+    playBuffer: (buffer, options) => playSampleBuffer(buffer, { ...options, category: 'monster', priority: 0 }),
+    fallback: monsterFallback,
+  });
+  void monsterPlayer.preload();
+  void weaponPlayer.preload();
+  void victoryPlayer.preload();
+  void defeatPlayer.preload();
+  void damagePlayer.preload();
   startingGameTime = Number.isFinite(game.time) ? game.time : 0;
   selectedWeapon = weaponKey(game.inventory?.current);
   for (const weapon of game.inventory?.weapons || []) upgradedWeapons.add(weaponKey(weapon));
@@ -690,71 +999,41 @@ export async function init(g) {
   });
   game.events.on('player:attack', ({ weapon }) => swing(weapon));
   game.events.on('monster:hit', ({ monster, multiplier, weapon }) => {
+    if (ended || game.player?.alive === false || !weapon) return;
+    if (weapon.effect === 'dud' || weapon.effect === 'heal') return;
     checkWeakness(monster);
     const kind = multiplier > 1 ? 'weak' : multiplier < 1 ? 'resist' : 'normal';
     cue(`hit:${kind}`, () => {
-      if (multiplier < 1) {
-        grain(2100, 0.045, 0.055, { filterEnd: 700 });
-        metal(460, 0.07, 0.15, { filter: 2400, filterEnd: 900 });
-      } else {
-        const priority = multiplier > 1 ? 2 : 1;
-        // 同一揮擊先中一般怪，也不能吞掉弱點；先保留雙音與破裂瞬態的三個聲部。
-        if (multiplier > 1) {
-          notes([86, 93], 0.055, 0.07, 'sine', 2);
-          grain(5100, 0.032, 0.09, { filterEnd: 2800, priority: 2 });
-        }
-        if (weapon.attackStyle === 'smash') {
-          thud(82, 0.14, 0.23, { priority });
-          grain(1050, 0.095, 0.09, { filterEnd: 320, priority });
-        } else if (weapon.attackStyle === 'slash') {
-          grain(3400, 0.1, 0.09, { filterEnd: 1500, q: 0.55, priority });
-          thud(185, 0.09, 0.085, { priority });
-          sound({ frequency: 1120, duration: 0.095, volume: 0.026, filter: 3200, variation: 0.025, priority });
-        } else if (weapon.attackStyle === 'shoot') {
-          grain(4200, 0.035, 0.075, { filterEnd: 1800, priority });
-          thud(210, 0.09, 0.085, { delay: 0.005, priority });
-        } else {
-          sound({ frequency: hz(67), duration: 0.25, volume: 0.08, hold: 0.018, filter: 1700, filterEnd: 650, variation: 0.015, priority });
-          grain(1300, 0.14, 0.05, { attack: 0.012, filterEnd: 2300, q: 2.5, priority });
-        }
-        if (multiplier <= 1) {
-          if (/火|炎/.test(weapon.element || '')) grain(1900, 0.16, 0.025, { delay: 0.015, filterEnd: 580 });
-          else if (/雷|電|鋼|鐵|冰/.test(weapon.element || '')) sound({ frequency: 1780, duration: 0.14, volume: 0.021, filter: 5000, variation: 0.025, delay: 0.01 });
-          else if (/水|風|草/.test(weapon.element || '')) grain(1100, 0.16, 0.025, { delay: 0.015, attack: 0.025, filterEnd: 2100 });
-        }
+      // 同一揮擊先中一般怪，也不能吞掉弱點；先保留雙音與破裂瞬態的三個聲部。
+      if (kind === 'weak') {
+        notes([86, 93], 0.055, 0.07, 'sine', 2);
+        grain(5100, 0.032, 0.09, { filterEnd: 2800, priority: 2 });
       }
+      weaponImpact(weapon, kind);
     });
+    // 怪物層有自己的去重，不因同格另一種怪已被命中而消失；弱點識別和武器先占聲部。
+    monsterPlayer.play(monster);
   });
   game.events.on('monster:died', ({ monster }) => {
-    if (monster.type === 'boss') { ended = true; stopVoices(true); }
-    cue('death', () => {
     if (monster.type === 'boss') {
-      thud(55, 0.14, 0.5, { priority: 2 });
-      grain(460, 0.7, 0.11, { attack: 0.018, filterEnd: 100, priority: 2 });
-      metal(225, 0.045, 0.4, { delay: 0.05, priority: 2 });
-    } else {
+      finishAudio('won');
+      return;
+    }
+    cue('death', () => {
       thud(125, 0.07, 0.2);
       grain(1700, 0.23, 0.055, { filterEnd: 380, delay: 0.02 });
       sound({ frequency: 350, duration: 0.18, volume: 0.024, filter: 1400, delay: 0.025 });
-    }
     });
   });
   game.events.on('player:hurt', () => cue('hurt', () => {
-    thud(74, 0.13, 0.2, { priority: 2 });
-    grain(850, 0.115, 0.09, { filterEnd: 220, priority: 2 });
+    if (damagePlayer.play()) thud(74, 0.035, 0.1, { priority: 2 });
   }, 0.15));
   game.events.on('player:blocked', () => cue('blocked', () => {
     grain(3700, 0.045, 0.075, { filterEnd: 1700, priority: 2 });
     metal(740, 0.10, 0.3, { priority: 2 });
   }, 0.09));
-  game.events.on('player:died', () => {
-    ended = true; stopVoices(true);
-    closeSettings(); button.hidden = true;
-    cue('lost', () => {
-      notes([62, 57, 50], 0.19, 0.065, 'sine', 2);
-      grain(580, 0.38, 0.032, { attack: 0.06, filterEnd: 180, priority: 2 });
-    }, 1);
-  });
+  game.events.on('player:died', () => finishAudio('lost'));
+  game.events.on('game:lost', () => finishAudio('lost'));
   game.events.on('weapon:added', () => cue('forge', () => motif('acquired'), 0.3));
   game.events.on('weapon:changed', ({ weapon }) => {
     const next = weaponKey(weapon);
@@ -802,14 +1081,7 @@ export async function init(g) {
       }
     }, 0.15);
   });
-  game.events.on('game:won', () => {
-    ended = true; stopVoices(true);
-    closeSettings(); button.hidden = true;
-    cue('won', () => {
-      notes([62, 69, 74, 78, 81], 0.14, 0.075, 'sine', 2);
-      sound({ frequency: hz(50), duration: 0.55, volume: 0.045, filter: 900, attack: 0.02, priority: 2 });
-    }, 2);
-  });
+  game.events.on('game:won', () => finishAudio('won'));
 }
 
 export function update(dt) {

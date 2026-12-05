@@ -76,6 +76,7 @@ async function run() {
   assert.ok(maxOverlap(encounter.sounds) <= 4, '切曲的淡出與新曲不可超過四個同時聲部');
 
   const fingerprints = new Set();
+  const arrangements = new Map();
   const report = [];
   for (const mode of ['explore', 'combat', 'boss']) {
     const h = harness();
@@ -87,16 +88,37 @@ async function run() {
     assert.ok(h.sounds.length > 150, '探索與戰鬥都應持續有節拍與旋律');
     assert.ok(h.sounds.some((sound) => sound.noise), '每種情境都含打擊節奏');
     assert.ok(h.sounds.some((sound) => sound.frequency < 200 && !sound.noise), '每種情境都有低音');
-    assert.ok(h.sounds.some((sound) => sound.frequency > 400 && !sound.noise), '每種情境都有主旋律');
+    const pitched = h.sounds.filter((sound) => !sound.noise && Number.isFinite(sound.frequency) && sound.end == null);
+    assert.ok(new Set(pitched.map((sound) => sound.frequency)).size >= 5, '每種情境都有多個有調性音高，低音魔王主題也要有旋律發展');
     assert.ok(h.sounds.every((sound) => sound.music === true && sound.duration >= 0.025 && sound.duration <= 0.95));
     assert.ok(h.sounds.every((sound) => sound.delay >= 0 && sound.delay <= 0.055 + 1e-8));
-    assert.ok(h.sounds.every((sound) => Number.isFinite(sound.volume) && sound.volume > 0 && sound.volume <= 0.11));
+    assert.ok(h.sounds.every((sound) => Number.isFinite(sound.volume) && sound.volume > 0 && sound.volume <= 0.18),
+      '配樂音量有效且不超過sound管線的單聲部上限，避免配器增益遭到截平');
     const peak = maxOverlap(h.sounds);
     assert.ok(peak <= 4, `${mode} 聲部預算不可超過四個，包含停止餘量`);
     fingerprints.add(JSON.stringify(h.sounds.slice(0, 30).map(({ frequency, noise, type }) => [frequency, noise, type])));
+    arrangements.set(mode, { pitched, drums: h.sounds.filter((sound) => !sound.noise && sound.end < sound.frequency) });
     report.push({ 情境: mode, 三十秒音符數: h.sounds.length, 最高同時聲部: peak });
   }
   assert.equal(fingerprints.size, 3, '三情境不能只有換速度，要有不同音符與配器');
+
+  const quantile = (values, fraction) => [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) * fraction)];
+  const explore = arrangements.get('explore'), bossArrangement = arrangements.get('boss');
+  for (const fraction of [0.5, 0.9]) {
+    assert.ok(quantile(bossArrangement.pitched.map((sound) => sound.frequency), fraction)
+      < quantile(explore.pitched.map((sound) => sound.frequency), fraction),
+    '魔王配樂的中段與主要高音域均須低於探索曲，不可只降低一顆低音或改速度');
+  }
+  assert.ok(explore.drums.length > 0 && bossArrangement.drums.length > 0, '探索與魔王都有實際低鼓打擊');
+  assert.ok(quantile(bossArrangement.drums.map((sound) => sound.frequency), 0.5)
+    < quantile(explore.drums.map((sound) => sound.frequency), 0.5), '魔王低鼓的主要音域需比探索更低沉');
+  const rhythm = (drums) => {
+    const intervals = drums.slice(1, 18).map((sound, index) => sound.start - drums[index].start);
+    const shortest = Math.min(...intervals.filter((interval) => interval > 0));
+    // 消除速度差，只比較相鄰鼓點的長短節奏；不固定拍號、音符或BPM。
+    return intervals.map((interval) => Math.round(interval / shortest * 20) / 20);
+  };
+  assert.notDeepEqual(rhythm(bossArrangement.drums), rhythm(explore.drums), '魔王須有獨立低鼓節奏，不能把探索曲單純放慢');
 
   const restore = harness();
   restore.play(0.5);
@@ -123,7 +145,7 @@ async function run() {
   assert.equal(incomplete.director.mode, 'explore');
   incomplete.game.player.position = null;
   assert.doesNotThrow(() => incomplete.update(0.1));
-  console.log(JSON.stringify({ 通過: true, 排程: report, 驗證: ['同層遭遇', '魔王真接戰', '四秒遲滯', '暫停', '四聲部預算', '三套主題', '不追補音符', '恢復與清理', '不修改遊戲狀態'] }, null, 2));
+  console.log(JSON.stringify({ 通過: true, 排程: report, 驗證: ['同層遭遇', '魔王真接戰', '四秒遲滯', '暫停', '四聲部預算', '三套主題', '魔王較低音域與獨立低鼓節奏', '不追補音符', '恢復與清理', '不修改遊戲狀態'] }, null, 2));
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

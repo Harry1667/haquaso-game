@@ -249,6 +249,7 @@ async function checkAudioIntro() {
   const storage = new Map();
   const errors = [];
   const sandbox = vm.createContext({ window, document, location: { search: '' }, URLSearchParams,
+    fetch: audioFixture.sandbox.fetch,
     performance: { now: () => 1000 }, addEventListener: window.addEventListener.bind(window),
     matchMedia: () => ({ matches: false }),
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
