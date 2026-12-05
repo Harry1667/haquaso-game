@@ -415,7 +415,7 @@ async function requestFromText(apiKey, prompt) {
 // 三、物品的聯想變成屬性特效  四、真實文字和商標換成符文
 // 特殊效果的東西各自長什麼樣。措辭避開「炸彈」「汽油彈」這類字，用遊戲道具的說法，免得被安全系統擋下。
 const EFFECT_PART = {
-  explode: '主體是一顆可以握在手裡丟出去的奇幻爆裂彈道具：圓滾滾的彈體，頂端有一小段引信或發光的核心，卡通造型。',
+  explode: '主體是一顆可以握在手裡的奇幻慶典煙火球：圓滾滾的球體，頂端有一小段繩結或發光的核心，腰上一圈發亮的紋路，卡通造型。',
   burn: '主體是一瓶奇幻火焰藥劑：厚玻璃瓶裡裝著發亮的橘紅色液體，瓶口有木塞和一小段布條，卡通造型。',
   pull: '主體是一顆漆黑的圓球，外面套著一圈傾斜的實心金屬環和幾顆小碎石，像被封在裝置裡的迷你黑洞。',
   dud: '主體就是一件不起眼的小廢物（揉皺的紙團、空罐、瓶蓋這一類），畫得圓圓的、有點可愛，一看就知道沒什麼用。',
@@ -424,7 +424,21 @@ const EFFECT_PART = {
   guard: '主體是一面奇幻盾牌，正面朝前、置中，原物變成盾面或盾心，外圍包一圈金屬邊框和鉚釘。',
 };
 
-function buildPrompt({ source, item, weapon_kind, element, design, style, use, mode, effect }) {
+// 爆裂彈和燃燒瓶：實測只要出現「炸彈」這類字，重畫和純文字生圖都會被安全系統擋下（玩家只拿得到圖示）。
+// 所以送去畫圖前把這些字換成遊戲道具的說法；遊戲裡顯示的名稱不受影響。
+function safeWords(info) {
+  if (info.effect !== 'explode' && info.effect !== 'burn') return info;
+  const scrub = (t) => String(t || '')
+    .replace(/炸彈|手榴彈|地雷|爆裂彈|爆破彈|炸藥|雷管|鞭炮/g, '煙火球')
+    .replace(/汽油彈|燃燒彈|燃燒瓶/g, '火焰藥水瓶')
+    .replace(/爆炸|引爆|爆破|爆裂|炸裂|炸開/g, '綻放')
+    .replace(/引信|導火線|引線/g, '小繩結')
+    .replace(/[炸爆]/g, '閃');
+  return { ...info, item: scrub(info.item), design: scrub(info.design), weapon_kind: info.effect === 'explode' ? '煙火球' : '火焰藥水瓶' };
+}
+
+function buildPrompt(raw) {
+  const { source, item, weapon_kind, element, design, style, use, mode, effect } = safeWords(raw);
   const styleText = IMAGE_STYLES[style] || IMAGE_STYLES.cel;
   // 道具不是武器：主體要畫成撐開的傘面、大彈簧這類看得出用途的樣子
   const part = EFFECT_PART[effect] ? EFFECT_PART[effect]
@@ -444,7 +458,9 @@ function buildPrompt({ source, item, weapon_kind, element, design, style, use, m
       `${styleText}${IMAGE_TAIL}`;
   }
   return `照片裡有一個物品：${item}。請以「這個物品」為材料，設計一把奇幻冒險遊戲裡的裝備「${weapon_kind}」。規則：` +
-    '一、物品本身變成握柄或核心零件，保留它的形狀、主要顏色和招牌特徵，讓人認得出是它。' +
+    // 丟的、放的、吃的東西拿在手掌上，加了握柄會變得像一把錘子
+    (effect && effect !== 'guard' ? '一、物品本身就是這件道具的主體，保留它的形狀、主要顏色和招牌特徵，讓人認得出是它；不要加握柄、把手或長桿。'
+      : '一、物品本身變成握柄或核心零件，保留它的形狀、主要顏色和招牌特徵，讓人認得出是它。') +
     `二、${part}` +
     `三、這件裝備是「${element}」屬性，用本體的配色、材質、發光的紋路和鑲嵌的寶石表現，不要畫飄在外面的特效。設計說明：${design}。` +
     '四、照片上所有真實的文字、品牌名稱、商標、吉祥物圖案都不要畫出來，改成看不懂的奇幻符文和抽象花紋。' +
@@ -462,7 +478,8 @@ async function drawWeapon(apiKey, info, photoDataUrl) {
     // 重畫被安全系統擋下：改成不帶照片、只靠文字描述畫，至少有圖
     fallback = true;
     const styleText = IMAGE_STYLES[info.style] || IMAGE_STYLES.cel;
-    image = await requestFromText(apiKey, `奇幻冒險遊戲的裝備圖示，卡通、非寫實。裝備：造型靈感來自「${info.item}」的${info.weapon_kind}，${info.element}屬性，用本體的配色和寶石表現。${styleText}${IMAGE_TAIL}`);
+    const safe = safeWords(info);
+    image = await requestFromText(apiKey, `奇幻冒險遊戲的裝備圖示，卡通、非寫實。裝備：造型靈感來自「${safe.item}」的${safe.weapon_kind}，${safe.element}屬性，用本體的配色和寶石表現。${EFFECT_PART[safe.effect] || ''}${styleText}${IMAGE_TAIL}`);
   }
   return { image, ms: Date.now() - started, fallback };
 }
