@@ -1,10 +1,11 @@
 // 乙：戰鬥與怪物。怪物模型、動作、命中判定、特效、輸贏流程。
 // 對外的介面（game.monsters、事件）要維持不變，定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
-import { calcDamage, MELEE_STYLES, STYLE_LABEL } from '../core/rules.js';
+import { calcDamage, MELEE_STYLES } from '../core/rules.js';
 import { MODEL_DEFS, preloadModels, createMonsterModel } from './models.js';
 import { initFx, updateFx, burst, ring, shake, hitstop, elementColor } from './fx.js';
 import { initProjectiles, updateProjectiles, fire } from './projectiles.js';
+import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
@@ -47,21 +48,33 @@ const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/�
 const KNOCKBACK_NORMAL = 2.5;
 const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
+const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
+const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
+const WIN_DELAY = 1.5; // 最後一隻倒下後，過多久顯示勝利畫面（秒）
+const LOSE_DELAY = 1.8;
 
 let game;
 let root;
-let ended = false;
+let outcome = ''; // '' | 'won' | 'lost'：勝負一決定就不再改
+let endScreen = null;
+const stats = { startAt: 0, broken: 0, weakHits: 0, resistStreak: 0 };
 const tmp = new THREE.Vector3();
 
 export async function init(g) {
   game = g;
   root = document.getElementById('hud-combat');
+  initHud(root);
   initFx(game);
   initProjectiles(game, hitMonster);
   await preloadModels([...new Set(MONSTER_DEFS.map((d) => d.type))]);
   game.monsters = await Promise.all(MONSTER_DEFS.map(createMonster));
   game.events.on('player:attack', onPlayerAttack);
-  game.events.on('player:died', () => setTimeout(() => endGame(false), 1800));
+  game.events.on('player:died', () => decideOutcome('lost'));
+  game.events.on('weapon:broken', () => {
+    stats.broken += 1;
+  });
+  stats.startAt = performance.now();
+  showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
 }
 
 export function update(dt) {
@@ -75,8 +88,10 @@ export function update(dt) {
   }
   separateMonsters();
   updateProjectiles(dt);
-  for (const m of game.monsters) updateLabel(m);
+  updateLabels();
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
+  // 結束畫面出現後，R 鍵重來（R 是保留給乙的按鍵）
+  if (endScreen && game.input.pressed('KeyR')) restart();
 }
 
 // ---------- 怪物 ----------
@@ -92,15 +107,8 @@ async function createMonster(def, i) {
   object3D.rotation.y = Math.random() * Math.PI * 2;
   game.scene.add(object3D);
 
-  const label = document.createElement('div');
-  label.className = 'c-label';
-  label.innerHTML = `<div class="c-name"></div><div class="c-bar"><div class="c-fill"></div></div><div class="c-hint"></div>`;
-  label.querySelector('.c-name').textContent = def.name;
-  label.querySelector('.c-hint').textContent = `怕${STYLE_LABEL[def.weak]}｜擋${STYLE_LABEL[def.resist]}`;
-  root.appendChild(label);
-
   const size = MODEL_DEFS[def.type].targetHeight;
-  return {
+  const m = {
     // ----- 對外介面（docs/CONTRACT.md）-----
     id: `m${i}`,
     type: def.type,
@@ -125,12 +133,14 @@ async function createMonster(def, i) {
     flash: null, // { t, color }
     deadTime: 0,
     gone: false, // 屍體已經消失
-    label,
+    label: null, // hud.js 的名牌
     model, // { root, mixer, play, materials }
     body, // 模型的外層，用來做飛行怪的上下浮動
     hover: def.hover,
     bobPhase: Math.random() * Math.PI * 2,
   };
+  m.label = createLabel(m);
+  return m;
 }
 
 function setState(m, state, timer = 0) {
@@ -487,9 +497,9 @@ function killMonster(m) {
   m.state = 'dead';
   m.deadTime = 0;
   m.dieLength = m.model.play('die', { restart: true });
-  m.label.remove();
+  m.label.el.remove();
   game.events.emit('monster:died', { monster: m });
-  if (game.monsters.every((x) => !x.alive)) setTimeout(() => endGame(true), 1500);
+  if (game.monsters.every((x) => !x.alive)) decideOutcome('won');
 }
 
 // 屍體：死亡動作播完，停一下，再沉到地下消失
@@ -549,9 +559,28 @@ function hitMonster(m, weapon, point, dir) {
   m.hp = Math.max(0, m.hp - damage);
   playHitFx(m, weapon, multiplier, at, flat);
   showDamage(m, damage, multiplier);
+  trackStreak(m, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   if (m.hp <= 0) killMonster(m);
   else reactToHit(m, multiplier);
+}
+
+// 連續被擋住兩下：提示玩家換武器，並告訴他這隻怕什麼
+function trackStreak(m, multiplier) {
+  if (multiplier > 1) stats.weakHits += 1;
+  if (multiplier >= 1) {
+    stats.resistStreak = 0;
+    return;
+  }
+  stats.resistStreak += 1;
+  if (stats.resistStreak >= RESIST_STREAK_TIP) {
+    stats.resistStreak = 0;
+    showTip(`換一種武器試試，或按 <b>F</b> 鍛造一把新的<br><small>${escapeHtml(m.name)} 怕 ${styleText(m.weak)}</small>`, 4);
+  }
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 // 三種命中要一眼分得出來：弱點（大、亮、停頓、打退）、普通、被擋住（灰、彈開、怪物不痛不癢）
@@ -585,12 +614,25 @@ function toScreen(m, y = m.height + 0.6) {
   return { x: (tmp.x * 0.5 + 0.5) * innerWidth, y: (-tmp.y * 0.5 + 0.5) * innerHeight, visible: tmp.z < 1 };
 }
 
-function updateLabel(m) {
-  if (!m.alive) return;
-  const s = toScreen(m);
-  m.label.style.display = s.visible ? '' : 'none';
-  m.label.style.transform = `translate(-50%, -100%) translate(${s.x}px, ${s.y}px)`;
-  m.label.querySelector('.c-fill').style.width = `${(m.hp / m.maxHp) * 100}%`;
+// 名牌：玩家正在看的那隻（鎖定的，或最近的）多顯示一行「為什麼」
+function updateLabels() {
+  const p = game.player;
+  let focus = p.lockTarget && p.lockTarget.alive ? p.lockTarget : null;
+  if (!focus) {
+    let best = FOCUS_RANGE;
+    for (const m of game.monsters) {
+      if (!m.alive) continue;
+      const d = Math.hypot(m.position.x - p.position.x, m.position.z - p.position.z);
+      if (d < best) {
+        best = d;
+        focus = m;
+      }
+    }
+  }
+  const style = game.inventory?.current?.attackStyle;
+  for (const m of game.monsters) {
+    if (m.alive) drawLabel(m, m.label, toScreen(m), m === focus, style);
+  }
 }
 
 // 傷害數字出現在怪物胸口，不要蓋住頭上的名牌
@@ -628,14 +670,25 @@ function showDamage(m, damage, multiplier) {
   setTimeout(() => el.remove(), 1100);
 }
 
-function endGame(won) {
-  if (ended) return;
-  ended = true;
-  game.events.emit(won ? 'game:won' : 'game:lost', {});
-  const el = document.createElement('div');
-  el.className = 'c-end';
-  el.innerHTML = `<h1></h1><button type="button">再玩一次</button>`;
-  el.querySelector('h1').textContent = won ? '全部打倒了！' : '你倒下了…';
-  el.querySelector('button').addEventListener('click', () => location.reload());
-  root.appendChild(el);
+// 勝負一決定就發事件，畫面晚一點出現（讓死亡動作播完）
+function decideOutcome(result) {
+  if (outcome) return;
+  outcome = result;
+  const seconds = (performance.now() - stats.startAt) / 1000;
+  if (result === 'won') game.events.emit('game:won', {});
+  setTimeout(() => {
+    if (result === 'lost') game.events.emit('game:lost', {});
+    endScreen = showEndScreen({
+      won: result === 'won',
+      seconds,
+      broken: stats.broken,
+      weakHits: stats.weakHits,
+      remaining: game.monsters.filter((m) => m.alive),
+    }, restart);
+  }, (result === 'won' ? WIN_DELAY : LOSE_DELAY) * 1000);
+}
+
+// 重來：主角的復活由甲負責、武器欄由丙負責，目前最穩的做法是重新載入頁面
+function restart() {
+  location.reload();
 }
