@@ -157,7 +157,9 @@ weapon.durability    // 剩幾下
 weapon.maxDurability
 weapon.skillName
 weapon.imageUrl      // 武器圖（透明背景的 PNG）
-weapon.object3D      // 拿在手上的模型
+weapon.modelUrl      // 立體模型的網址，沒有就是空字串
+weapon.is3D          // 立體模型是否已經載入（鍛造後要等二三十秒才會變成 true）
+weapon.object3D      // 拿在手上的模型。先是一片貼圖的平面，立體模型好了會自動換上
 ```
 
 ## 規則（core/rules.js）
@@ -192,6 +194,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `weapon:added` | 丙 | `{ weapon }` | 身上多了一把武器 |
 | `weapon:changed` | 丙 | `{ weapon }` | 手上的武器換了 |
 | `weapon:broken` | 丙 | `{ weapon }` | 武器用壞了 |
+| `weapon:upgraded` | 丙 | `{ weapon }` | 武器從平面圖變成立體模型 |
 | `forge:open`、`forge:close` | 丙 | `{}` | 鍛造台開關 |
 
 ## 一次攻擊的完整流程

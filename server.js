@@ -30,7 +30,7 @@ const IMAGE_STYLES = {
 };
 
 // 讀 .env（只取 OPENAI_API_KEY，不印出內容）
-async function loadKey() {
+async function loadKey(name = 'OPENAI_API_KEY') {
   // 沒有 .env 或沒有金鑰時回傳空字串：甲、乙不需要金鑰也能開發
   let text = '';
   try {
@@ -38,8 +38,29 @@ async function loadKey() {
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
-  const line = text.split('\n').find((l) => l.startsWith('OPENAI_API_KEY='));
-  return line ? line.slice('OPENAI_API_KEY='.length).trim() : '';
+  const line = text.split('\n').find((l) => l.startsWith(`${name}=`));
+  return line ? line.slice(name.length + 1).trim() : '';
+}
+
+// 把武器圖轉成立體模型（fal.ai 的 Rodin 快速版）。實測約 20 到 30 秒，一次 0.10 美元。
+// 回傳 data URL，前端可以直接交給 GLTFLoader。
+const MODEL3D_ENDPOINT = 'https://fal.run/fal-ai/hyper3d/rodin/v2.5/fast';
+async function makeModel3d(falKey, imageDataUrl) {
+  const started = Date.now();
+  const res = await fetch(MODEL3D_ENDPOINT, {
+    method: 'POST',
+    headers: { Authorization: `Key ${falKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image_urls: [imageDataUrl], material: 'Shaded', geometry_file_format: 'glb' }),
+    signal: AbortSignal.timeout(150000),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`圖轉模型失敗（${res.status}）：${text.slice(0, 200)}`);
+  const url = JSON.parse(text).model_mesh?.url;
+  if (!url) throw new Error('圖轉模型的回傳裡沒有模型檔');
+  const file = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  if (!file.ok) throw new Error(`下載模型檔失敗（${file.status}）`);
+  const buf = Buffer.from(await file.arrayBuffer());
+  return { model: `data:model/gltf-binary;base64,${buf.toString('base64')}`, bytes: buf.length, ms: Date.now() - started };
 }
 
 const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」。玩家會用鏡頭拍一樣東西：可能是現實中的日常物品，也可能是畫在紙上的塗鴉。
@@ -261,9 +282,25 @@ const now = () => new Date().toLocaleTimeString('zh-TW', { hour12: false });
 
 async function main() {
   const apiKey = await loadKey();
+  const falKey = await loadKey('FAL_KEY');
 
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.method === 'POST' && req.url === '/api/model3d') {
+        if (!falKey) {
+          sendJson(res, 503, { error: '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
+          return;
+        }
+        const { image } = JSON.parse(await readBody(req, 8 * 1024 * 1024));
+        if (typeof image !== 'string' || !image.startsWith('data:image/')) {
+          sendJson(res, 400, { error: '請傳入 data:image 開頭的武器圖' });
+          return;
+        }
+        const r = await makeModel3d(falKey, image);
+        console.log(`[${now()}] 轉模型 ${(r.ms / 1000).toFixed(1)} 秒｜${(r.bytes / 1024).toFixed(0)} KB`);
+        sendJson(res, 200, r);
+        return;
+      }
       if (req.method === 'POST' && req.url.startsWith('/api/') && !apiKey) {
         sendJson(res, 503, { error: '這台電腦沒有設定 OPENAI_API_KEY，鍛造功能不能用（開發其他部分不受影響）' });
         return;
@@ -302,7 +339,7 @@ async function main() {
   });
 
   server.listen(PORT, () => {
-    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}）`);
+    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型金鑰：${falKey ? '有' : '沒有'}）`);
   });
 }
 

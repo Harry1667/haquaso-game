@@ -1,14 +1,15 @@
 // 丙：鍛造與武器。這個檔案是「起始版本」：先給四把測試武器，鍛造面板還沒接上 AI。
 // 對外的介面（game.inventory、武器物件、事件）定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
 
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
 const DEV_WEAPONS = [
-  { name: '酸雷爆擊錘', kind: '戰錘', element: '雷', attackStyle: 'smash', attack: 6, skillName: '檸檬落雷', imageUrl: '/assets/weapons/dev-hammer.png' },
-  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png' },
-  { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png' },
-  { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png' },
+  { name: '酸雷爆擊錘', kind: '戰錘', element: '雷', attackStyle: 'smash', attack: 6, skillName: '檸檬落雷', imageUrl: '/assets/weapons/dev-hammer.png', modelUrl: '/assets/weapons/dev-hammer.glb' },
+  { name: '暴雨傘劍', kind: '長劍', element: '水', attackStyle: 'slash', attack: 6, skillName: '驟雨連斬', imageUrl: '/assets/weapons/dev-sword.png', modelUrl: '/assets/weapons/dev-sword.glb' },
+  { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
+  { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
 // 身上沒有武器時用拳頭：打不壞，但很弱
@@ -20,6 +21,13 @@ let panel;
 let nextId = 1;
 const holder = new THREE.Group(); // 掛在主角手上，裡面放目前武器的模型
 const loader = new THREE.TextureLoader();
+const gltfLoader = new GLTFLoader();
+
+// 拿在手上的武器大小。約定：握柄在原點，本體往 +Y 延伸。
+const WEAPON_LENGTH = 1.15; // 長形武器（劍、錘、杖）的全長，公尺
+const GRIP_RATIO = 0.12; // 手握在離底端多遠的位置（全長的比例）
+const COMPACT_SIZE = 0.6; // 不是長形的武器（手裡劍、書、盾）的最大邊長
+const LONG_ASPECT = 1.3; // 高度是寬度的幾倍以上才算長形
 
 export async function init(g) {
   game = g;
@@ -56,6 +64,8 @@ export function makeWeapon(data) {
     maxDurability: durability,
     skillName: data.skillName || '',
     imageUrl: data.imageUrl,
+    modelUrl: data.modelUrl || '',
+    is3D: false, // 立體模型載入完成後變成 true
     object3D: null,
   };
   nextId += 1;
@@ -63,19 +73,61 @@ export function makeWeapon(data) {
   return weapon;
 }
 
-// 起始版本：把武器圖貼在一片立著的平面上（握柄在下）。之後丙會換成加厚的立牌或立體模型。
+// 武器的模型。先放一片貼著武器圖的平面（立刻就有），有立體模型的話載入完成後換上去。
 function buildWeaponObject(weapon) {
+  const group = new THREE.Group();
   const tex = loader.load(weapon.imageUrl, undefined, undefined, () => console.error(`武器圖載入失敗：${weapon.imageUrl}`));
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.4, 1.4),
+  const flat = new THREE.Mesh(
+    new THREE.PlaneGeometry(WEAPON_LENGTH, WEAPON_LENGTH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide }),
   );
-  mesh.position.y = 0.45; // 握柄在圖的下方，往上移讓握柄落在手的位置
-  mesh.rotation.y = Math.PI / 2; // 側面朝前，揮起來才看得到整把
-  const group = new THREE.Group();
-  group.add(mesh);
+  flat.position.y = WEAPON_LENGTH * (0.5 - GRIP_RATIO); // 握柄在圖的下方，往上移讓握柄落在手的位置
+  flat.rotation.y = Math.PI / 2; // 側面朝前，揮起來才看得到整把
+  group.add(flat);
+  group.userData.flat = flat;
+  if (weapon.modelUrl) setWeaponModel(weapon, weapon.modelUrl, group);
   return group;
+}
+
+// 把武器換成立體模型。url 可以是檔案路徑，也可以是 /api/model3d 回傳的 data URL。
+// 鍛造時會先給平面版本讓玩家馬上能用，模型轉好之後再呼叫這個函式升級。
+export async function setWeaponModel(weapon, url, group = weapon.object3D) {
+  try {
+    const gltf = await gltfLoader.loadAsync(url);
+    const model = normalizeModel(gltf.scene);
+    if (group.userData.flat) group.remove(group.userData.flat);
+    group.add(model);
+    weapon.modelUrl = url;
+    weapon.is3D = true;
+    game.events.emit('weapon:upgraded', { weapon });
+  } catch (err) {
+    // 模型載入失敗時留著平面版本繼續用，但要印出原因
+    console.error(`武器「${weapon.name}」的立體模型載入失敗，改用平面版本：`, err);
+  }
+}
+
+// 把外部來的模型整理成約定的樣子：握柄在原點、本體往 +Y 延伸、大小固定
+function normalizeModel(model) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const wrap = new THREE.Group();
+  wrap.add(model);
+  const isLong = size.y >= Math.max(size.x, size.z) * LONG_ASPECT;
+  if (isLong) {
+    // 長形武器：握在靠近底端的地方
+    model.position.set(-center.x, -(box.min.y + size.y * GRIP_RATIO), -center.z);
+    wrap.scale.setScalar(WEAPON_LENGTH / size.y);
+  } else {
+    // 不是長形的：握在正中央
+    model.position.set(-center.x, -center.y, -center.z);
+    wrap.scale.setScalar(COMPACT_SIZE / Math.max(size.x, size.y, size.z));
+  }
+  model.traverse((o) => {
+    if (o.isMesh) o.castShadow = true;
+  });
+  return wrap;
 }
 
 function createInventory() {
