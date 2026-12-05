@@ -3,7 +3,13 @@
   background: rgba(0, 0, 0, .45); overflow: hidden; border: 2px solid rgba(255, 255, 255, .6); }
 .w-hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff5d6c, #ff9f7a); transition: width .15s; }
 .w-hp span { position: absolute; left: 10px; top: 1px; font-size: 13px; font-weight: 800; text-shadow: 0 1px 2px #000; }
-.w-keys { position: absolute; left: 20px; top: 52px; font-size: 13px; color: #fff; text-shadow: 0 1px 3px #000; opacity: .9; }
+.w-zone { position: absolute; left: 20px; top: 49px; color: #fff1cf; font-size: 15px; font-weight: 800;
+  text-shadow: 0 1px 5px #1c131e, 0 1px 2px #1c131e; }
+.w-keys { position: absolute; left: 20px; right: 20px; top: 73px; font-size: 13px; color: #fff;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000; }
+.w-hint { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85vw;
+  padding: 8px 16px; border: 1px solid #b58250; border-radius: 8px; background: #2e1c1b; color: #fff0c8;
+  font-size: 15px; font-weight: 750; box-shadow: 0 2px 10px #170e17a6; }
 .w-touch-enabled .w-keys,
 .w-touch-controls[hidden] { display: none; }
 
@@ -89,7 +95,11 @@
 }
 .w-touch-button:active { filter: brightness(.8); }
 .w-touch-button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.w-touch-jump { border-color: #d2c4ff; background: #453368; }
 
 @media (max-width: 900px) {
   .w-touch-controls { --w-touch-bottom: calc(var(--w-touch-weapon-bar-height) + var(--w-touch-bar-gap)); }
+}
+@media (max-width: 420px) {
+  .w-touch-controls { --w-touch-inset: 12px; --w-touch-stick-size: 96px; --w-touch-attack-size: 72px; }
 }

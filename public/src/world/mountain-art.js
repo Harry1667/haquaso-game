@@ -1,0 +1,582 @@
+import * as THREE from 'three';
+import { toonMaterial } from './toon.js';
+
+const BOX = new THREE.BoxGeometry();
+const STONE = new THREE.IcosahedronGeometry(1, 0);
+const LEAVES = new THREE.IcosahedronGeometry(1, 1);
+const TRUNK = new THREE.CylinderGeometry(0.58, 1, 1, 6);
+const SPIRE = new THREE.ConeGeometry(1, 1, 5);
+const FLAT = new THREE.PlaneGeometry();
+const GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+
+function createBatches(root) {
+  const groups = new Map();
+  const dummy = new THREE.Object3D();
+  const tint = new THREE.Color();
+  function add(geometry, color, position, scale, rotation = [0, 0, 0], material = toon, shadow = true) {
+    const key = `${geometry.id}/${material.id}/${shadow}`;
+    if (!groups.has(key)) groups.set(key, { geometry, material, shadow, items: [] });
+    dummy.position.set(...position);
+    dummy.scale.set(...scale);
+    dummy.rotation.set(...rotation);
+    dummy.updateMatrix();
+    groups.get(key).items.push({ matrix: dummy.matrix.clone(), color: tint.set(color).clone() });
+  }
+  const toon = toonMaterial();
+  function finish() {
+    for (const { geometry, material, shadow, items } of groups.values()) {
+      const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+      items.forEach(({ matrix, color }, i) => {
+        mesh.setMatrixAt(i, matrix);
+        mesh.setColorAt(i, color);
+      });
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = material === toon;
+      root.add(mesh);
+    }
+  }
+  return { add, finish };
+}
+
+export function buildScenery(scene, root, layout) {
+  const { platforms, zones, forges, entries, stairs, wall, launch, landingZ,
+    boulderPosition, seaY, groundHeight, obstacles } = layout;
+  const batch = createBatches(root);
+  const environment = createEnvironment(scene, root, zones[3], seaY);
+  const markers = forges.map((forge) => {
+    obstacles.push({ x: forge.x, z: forge.z + 0.1, r: 0.98 });
+    return addForge(root, batch, forge);
+  });
+
+  addTrail(root, [[0, 16], [0, 9], [0.8, 4], [2.4, -2], [1.1, -8], [stairs.x, -15]],
+    groundHeight, 1.1, 0xb0a14c);
+  addTrail(root, [[2, -24], [2, -26], [0.2, -31], [1.1, -38], [wall.x, -46]],
+    groundHeight, 1.2, 0xb49352);
+  addTrail(root, [[1.5, -52], [1.5, -55], [-1.8, -61], [-3.6, -67], [launch.x, -73]],
+    groundHeight, 1.15, 0x897984);
+
+  addStairs(batch, stairs);
+  addWall(batch, wall, groundHeight);
+  addBridge(batch, launch, landingZ);
+  addRuins(batch, groundHeight, obstacles);
+  addSummit(batch, zones[3]);
+
+  const trees = [
+    [[-10.8, 6], [10, 7], [-12, -5], [11.8, -4], [-8.4, -10.9], [7.5, -10.6]],
+    [[-4, -28.8], [9, -27.8], [-7, -32.5], [14.7, -32.5], [-8.2, -38], [15, -38.5],
+      [-6, -41.8], [11.4, -43.2], [-1.8, -43.5], [6.9, -35], [9, -40]],
+  ];
+  trees.forEach((grove, level) => {
+    grove.forEach(([x, z], i) => {
+      const scale = 0.85 + 0.44 * Math.sin((i + 2) * 2.2) ** 2;
+      addTree(batch, x, zones[level].center.y, z, scale, i, level);
+      obstacles.push({ x, z, r: 0.4 * scale });
+    });
+  });
+
+  let seed = 4927;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  for (const [index, surface] of platforms.slice(0, 3).entries()) {
+    const { x, y, z } = surface.zone.center;
+    for (let i = 0; i < 80; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = surface.zone.radius * (0.57 + random() * 0.54);
+      const px = x + radius * Math.cos(angle);
+      const pz = z + radius * Math.sin(angle);
+      if (groundHeight(px, pz) !== y || Math.abs(px - entries[index].x) < 3.7) continue;
+      const scale = 0.22 + random() * 0.46;
+      if (i % 9 === 0) {
+        const tooClose = surface.zone.spawns.some((spawn) => Math.hypot(spawn.x - px, spawn.z - pz) < 1.5);
+        if (tooClose) continue;
+        batch.add(STONE, index === 2 ? 0x51455d : 0xb89160, [px, y + scale * 0.22, pz],
+          [scale * 1.4, scale, scale], [0.35, angle, 0.4]);
+        obstacles.push({ x: px, z: pz, r: scale * 0.91 });
+      } else if (index < 2) {
+        const shade = i % 3 ? 0x739631 : 0xa9ba44;
+        batch.add(SPIRE, shade, [px, y + 0.11, pz], [0.13, scale, 0.11], [0.2, angle, -0.32], undefined, false);
+        batch.add(SPIRE, shade, [px + 0.13, y + 0.12, pz], [0.10, scale * 0.78, 0.09],
+          [-0.3, angle, 0.36], undefined, false);
+      }
+    }
+  }
+
+  batch.finish();
+  const boulder = addBoulder(root, boulderPosition);
+  let elapsed = 0;
+  function update(dt, position) {
+    elapsed += dt;
+    environment(elapsed, position);
+    markers.forEach(({ icon, flame, light, forge }, index) => {
+      const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
+      icon.position.y = forge.y + 3.59 + 0.10 * Math.sin(elapsed * 2.8 + index);
+      icon.rotation.y = Math.atan2(position.x - forge.x, position.z - forge.z);
+      icon.scale.setScalar(near ? 0.77 : 0.65);
+      icon.material.color.set(near ? 0xfff2a0 : 0xd59441);
+      flame.scale.y = 0.62 + 0.11 * Math.sin(elapsed * 9 + index * 2);
+      light.intensity = 8 + 1.4 * Math.sin(elapsed * 7 + index);
+    });
+  }
+  return { boulder, update };
+}
+
+function addTrail(root, points, groundHeight, width, color) {
+  const positions = [];
+  const indices = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const [x, z] = points[i];
+    const y = groundHeight(x, z);
+    if (!Number.isFinite(y)) continue;
+    const w = width * (1 + 0.22 * Math.sin(i * 4.2));
+    positions.push(x - w, y + 0.018, z, x + w, y + 0.018, z);
+  }
+  for (let i = 0; i < positions.length / 3 - 2; i += 2) indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const trail = new THREE.Mesh(geometry, toonMaterial({ color }));
+  trail.receiveShadow = true;
+  root.add(trail);
+}
+
+function addStairs(batch, { x, width, near, far }) {
+  const steps = 28;
+  const run = (near[1] - far[1]) / steps;
+  const rise = (far[0] - near[0]) / steps;
+  for (let step = 0; step < steps; step += 1) {
+    const z = near[1] - (step + 0.5) * run;
+    // 階梯外觀貼著連續的坡面，最高落差約 0.11 公尺。
+    for (let tile = 0; tile < 3; tile += 1) {
+      batch.add(BOX, (step + tile) % 4 === 0 ? 0xb98e64 : 0xc7a076,
+        [x + (tile - 1) * (width / 3), near[0] + (step + 0.5) * rise - 0.105, z],
+        [width / 3 - 0.045, 0.216, run - 0.018]);
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 2; i < steps; i += 5) {
+      batch.add(BOX, 0x9a785b, [x + width / 2 * side, near[0] + i * rise + 0.24, near[1] - i * run],
+        [0.55, 0.65, 0.8], [0, side * 0.06, 0]);
+    }
+  }
+}
+
+function addTree(batch, x, y, z, s, index, level) {
+  const side = index % 2 ? 1 : -1;
+  batch.add(TRUNK, 0x694628, [x, y + 1.34 * s, z], [0.32 * s, 2.85 * s, 0.32 * s], [0, 0, -0.12 * side]);
+  batch.add(TRUNK, 0x835333, [x + 0.53 * side * s, y + 2.23 * s, z],
+    [0.17 * s, 1.65 * s, 0.17 * s], [0.11, 0, -0.63 * side]);
+  const leaves = [[0, 3.1, 0, 1.42], [-0.95, 2.73, 0.11, 1.08],
+    [0.99, 2.83, -0.22, 1.15], [0.11, 3.77, -0.34, 1.03]];
+  const colors = level ? [0xec760d, 0xdc590a, 0xf79417, 0xfcb12a] : [0xe88f15, 0xd77212, 0xf2aa21, 0xffc74a];
+  leaves.forEach(([dx, dy, dz, r], i) => {
+    batch.add(LEAVES, colors[i], [x + dx * side * s, y + dy * s, z + dz * s],
+      [r * s, r * s * 0.72, r * s * 0.92], [0.25 * i, index * 1.7, 0.1 * side]);
+  });
+}
+
+function addForge(root, batch, forge) {
+  const { x, y, z } = forge;
+  const stone = y < 10 ? 0xa47a54 : 0x776177;
+  const edge = y < 10 ? 0xc49e72 : 0xae8a98;
+  batch.add(BOX, edge, [x, y + 0.15, z], [2.25, 0.3, 1.75]);
+  batch.add(BOX, stone, [x, y + 0.91, z - 0.28], [1.92, 1.3, 1.05]);
+  batch.add(BOX, stone, [x, y + 1.68, z - 0.31], [1.96, 0.38, 1.16]);
+  batch.add(BOX, stone, [x, y + 2.43, z - 0.37], [0.69, 1.28, 0.63]);
+  batch.add(BOX, edge, [x, y + 3.12, z - 0.37], [0.84, 0.2, 0.77]);
+  batch.add(BOX, edge, [x, y + 2.59, z - 0.37], [0.75, 0.11, 0.69]);
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 2; i += 1) {
+      batch.add(BOX, i ? stone : edge, [x + sign * 0.76, y + 0.48 + i * 0.31, z + 0.46], [0.39, 0.28, 0.56]);
+    }
+  }
+  const arch = new THREE.Shape();
+  arch.moveTo(-0.62, 0.29);
+  arch.lineTo(0.62, 0.29);
+  arch.lineTo(0.62, 0.91);
+  arch.absarc(0, 0.91, 0.62, 0, Math.PI, false);
+  arch.closePath();
+  const mouth = new THREE.Mesh(new THREE.ShapeGeometry(arch, 10), new THREE.MeshBasicMaterial({ color: 0x301216 }));
+  mouth.position.set(x, y, z + 0.37);
+  root.add(mouth);
+  for (let i = 0; i <= 6; i += 1) {
+    const a = i * Math.PI / 6;
+    batch.add(BOX, i % 2 ? stone : edge, [x + 0.75 * Math.cos(a), y + 0.93 + 0.75 * Math.sin(a), z + 0.49],
+      [0.33, 0.32, 0.52], [0, 0, a]);
+  }
+  const flame = new THREE.Mesh(STONE, new THREE.MeshBasicMaterial({ color: 0xffa527, toneMapped: false }));
+  flame.position.set(x, y + 0.61, z + 0.52);
+  flame.scale.set(0.52, 0.66, 0.17);
+  for (const sign of [-1, 1]) {
+    batch.add(STONE, sign > 0 ? 0xff751d : 0xffd34a, [x + sign * 0.22, y + 0.49, z + 0.62],
+      [0.25, 0.32, 0.14], [0.1, 0, sign * 0.42], GLOW, false);
+  }
+  const light = new THREE.PointLight(0xff6c2e, 8, 6, 2);
+  light.position.set(x, y + 1.03, z + 1.22);
+  const icon = new THREE.Mesh(anvilGeometry, new THREE.MeshBasicMaterial({
+    color: 0xd59441, side: THREE.DoubleSide, toneMapped: false,
+  }));
+  icon.position.set(x, y + 3.59, z);
+  root.add(flame, light, icon);
+  return { icon, flame, light, forge };
+}
+
+const anvilGeometry = (() => {
+  const shape = new THREE.Shape();
+  const points = [[-0.55, 0.26], [0.29, 0.26], [0.29, 0.15], [0.52, 0.15], [0.26, -0.03],
+    [0.08, -0.08], [0.13, -0.19], [0.26, -0.19], [0.26, -0.33], [-0.38, -0.33],
+    [-0.38, -0.19], [-0.23, -0.19], [-0.18, -0.04], [-0.42, -0.04]];
+  shape.moveTo(...points[0]);
+  for (const point of points.slice(1)) shape.lineTo(...point);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+})();
+
+function addBoulder(root, position) {
+  const boulder = new THREE.Group();
+  boulder.position.copy(position);
+  const material = toonMaterial({ color: 0x907358 });
+  const accent = toonMaterial({ color: 0xb28e69 });
+  for (const [x, y, z, sx, sy, sz, angle] of [
+    [-2.35, 1.38, 0, 1.58, 2.09, 1.34, 0.25],
+    [-0.59, 1.96, -0.25, 1.85, 3.1, 1.5, -0.1],
+    [1.8, 1.68, -0.43, 1.82, 2.67, 1.36, 0.4],
+    [2.83, 0.75, 0.27, 1.13, 1.83, 1.28, -0.3],
+  ]) {
+    const body = new THREE.Mesh(LEAVES, x > 2 ? accent : material);
+    body.position.set(x, y, z);
+    body.scale.set(sx, sy, sz);
+    body.rotation.set(0.12, x, angle);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    boulder.add(body);
+  }
+  const crackMaterial = new THREE.MeshBasicMaterial({ color: 0xffb447, toneMapped: false });
+  const seams = new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints([
+      [-1.27, 3.46, 0.93], [-1.02, 2.96, 1.21], [-1.02, 2.96, 1.21], [-1.26, 2.51, 1.44],
+      [-1.26, 2.51, 1.44], [-0.84, 1.95, 1.48], [-0.84, 1.95, 1.48], [-1.12, 1.37, 1.45],
+    ].map((point) => new THREE.Vector3(...point))),
+    new THREE.LineBasicMaterial({ color: 0x342521 }),
+  );
+  boulder.add(seams);
+  boulder.userData.cracks = [
+    [[-1.3, 3.1, 0.91], [-0.9, 2.35, 1.12], [-1.08, 1.55, 1.2]],
+    [[0.3, 1.02, 1.09], [0.49, 1.88, 1.13], [0.22, 2.52, 1.02]],
+  ].map((points) => {
+    const crack = new THREE.Group();
+    for (let i = 1; i < points.length; i += 1) {
+      const a = new THREE.Vector3(...points[i - 1]);
+      const b = new THREE.Vector3(...points[i]);
+      const piece = new THREE.Mesh(BOX, crackMaterial);
+      piece.position.copy(a).lerp(b, 0.5);
+      piece.scale.set(0.075, a.distanceTo(b), 0.07);
+      piece.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
+      crack.add(piece);
+    }
+    crack.visible = false;
+    boulder.add(crack);
+    return crack;
+  });
+  root.add(boulder);
+  return boulder;
+}
+
+function addWall(batch, { x, width, near }, groundHeight) {
+  const z = near[1] - 0.12;
+  const top = groundHeight(x, z);
+  for (let i = 0; i < 6; i += 1) {
+    const px = x + (i - 2.5) * width / 6;
+    batch.add(BOX, i % 2 ? 0x8b706a : 0x7e645e, [px, top - 0.16, z], [0.92, 0.28, 0.35], [0, i * 0.04, 0]);
+    if (i % 2 === 0) {
+      batch.add(BOX, 0xc9a173, [px, top - 1.1, z + 0.14], [0.14, 0.45, 0.05], [0, 0, -0.27]);
+      batch.add(BOX, 0xc9a173, [px + 0.11, top - 1.1, z + 0.14], [0.14, 0.45, 0.05], [0, 0, 0.27]);
+    }
+  }
+}
+
+function addBridge(batch, launch, landingZ) {
+  for (const [y, z, direction] of [[...launch.far, 1], [20, landingZ, -1]]) {
+    for (const sign of [-1, 1]) {
+      const x = launch.x + sign * 2.65;
+      batch.add(BOX, 0x685570, [x, y + 0.12, z + 0.4 * direction], [1.06, 0.43, 1.22]);
+      batch.add(BOX, 0x5a4961, [x, y + 1.08, z + 0.4 * direction], [0.72, 1.92, 0.75], [0.08, -0.12 * sign, -0.12 * sign]);
+      batch.add(STONE, 0x9b778d, [x + sign * 0.12, y + 1.98, z + 0.4 * direction], [0.52, 0.37, 0.52]);
+      batch.add(BOX, 0x744b4c, [x - sign * 0.39, y - 0.18, z - 0.29 * direction], [0.48, 0.25, 1.62], [-0.23 * direction, sign * 0.16, 0]);
+    }
+    for (let i = -1; i <= 1; i += 1) {
+      batch.add(BOX, 0x8d6560, [launch.x + i * 0.79, y - 0.13, z + 0.19 * direction],
+        [0.63, 0.15, 1.26 - Math.abs(i) * 0.24], [-0.13 * direction, i * 0.08, 0]);
+    }
+  }
+  for (let i = 0; i < 6; i += 1) {
+    const z = launch.far[1] + 1.35 + i * 2.05;
+    const y = THREE.MathUtils.lerp(launch.far[0], launch.near[0],
+      (z - launch.far[1]) / (launch.near[1] - launch.far[1]));
+    for (const sign of [-1, 1]) {
+      batch.add(BOX, 0x9d7888, [launch.x + sign * 2.4, y + 0.16, z],
+        [0.48, 0.4, 1.18], [0.63, 0, 0]);
+    }
+  }
+}
+
+function addRuins(batch, groundHeight, obstacles) {
+  for (const [x, z, height, yaw] of [[-9, -55.5, 4.1, -0.11], [5.8, -57, 3.7, 0.31], [-13, -63, 5.8, 0.16],
+    [-10.7, -65.1, 4.8, 0.22], [5.9, -67, 2.5, -0.3], [3.9, -70.3, 3.35, 0.18]]) {
+    const y = groundHeight(x, z);
+    if (!Number.isFinite(y)) continue;
+    obstacles.push({ x, z, r: 0.77 });
+    batch.add(BOX, 0x7c687f, [x, y + 0.16, z], [1.68, 0.32, 1.54], [0, yaw, 0]);
+    const count = Math.floor(height / 0.52);
+    for (let i = 0; i < count; i += 1) {
+      batch.add(BOX, i % 3 ? 0x64546e : 0x74617b,
+        [x + i * yaw * 0.058, y + 0.52 + i * 0.52, z], [1.18, 0.49, 1.15], [0, yaw + 0.028 * Math.sin(i * 3), 0]);
+    }
+    batch.add(BOX, 0x806b87, [x + count * yaw * 0.058, y + height, z], [1.54, 0.35, 1.47], [0, yaw, 0]);
+  }
+  batch.add(BOX, 0x61506d, [-11.8, 17.55, -64.1], [3.32, 0.61, 1.15], [0, 0.68, -0.28]);
+}
+
+function addSummit(batch, { center: { x, y, z } }) {
+  for (let i = 0; i < 42; i += 1) {
+    const angle = i * Math.PI * 2 / 42;
+    const radius = 8.8;
+    batch.add(BOX, i % 3 ? 0x49394e : 0x584158,
+      [x + Math.cos(angle) * radius, y + 0.04, z + Math.sin(angle) * radius],
+      [0.62, 0.08, 1.24], [0, -angle, 0]);
+  }
+  for (let i = 0; i < 24; i += 1) {
+    const angle = i * 2.399;
+    const radius = 3.4 + 4.8 * Math.sin(i * 3.8) ** 2;
+    const color = i % 4 ? 0xe14726 : 0xff9c52;
+    batch.add(BOX, color, [x + radius * Math.cos(angle), y + 0.027, z + radius * Math.sin(angle)],
+      [0.065, 0.05, 1.4 + 1.45 * Math.sin(i * 7.8) ** 2], [0, angle * 1.7, 0], GLOW, false);
+  }
+  for (const [dx, dz, h, tilt, width] of [[-8, -5, 6.2, 0.13, 1.5], [-4.5, -9, 8.4, -0.12, 1.8],
+    [0.7, -11.4, 10.1, 0.076, 2.27], [5.7, -9.4, 8, 0.14, 1.72], [9, -5, 6.1, -0.14, 1.52]]) {
+    const tx = x + dx;
+    const tz = z + dz;
+    const s = Math.sin(tilt);
+    const c = Math.cos(tilt);
+    batch.add(BOX, 0x2e2238, [tx - s * h * 0.5, y + c * h * 0.5, tz], [width, h, width], [0, 0, tilt]);
+    batch.add(BOX, 0x52304d, [tx - s * h, y + c * h, tz], [width * 1.25, 0.48, width * 1.25], [0, 0, tilt]);
+    batch.add(SPIRE, 0x2a1c36, [tx - s * (h + 1.6), y + c * (h + 1.6), tz],
+      [width * 0.83, 3.25, width * 0.83], [0, 0, tilt]);
+    for (const wh of [h * 0.52, h * 0.83]) {
+      batch.add(BOX, 0xff267d, [tx - s * wh, y + c * wh, tz + width * 0.503],
+        [0.23, 0.95, 0.035], [0, 0, tilt], GLOW, false);
+    }
+  }
+}
+
+function createEnvironment(scene, root, summit, seaY) {
+  const skyLow = new THREE.Color(0x326dc5);
+  const skyHigh = new THREE.Color(0x162c89);
+  const skyDuskLow = new THREE.Color(0x5b407c);
+  const skyDuskHigh = new THREE.Color(0x201039);
+  const fogDay = new THREE.Color(0x588abe);
+  const fogNight = new THREE.Color(0x684681);
+  scene.fog = new THREE.FogExp2(fogDay, 0.0075);
+
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(230, 24, 12),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: { horizon: { value: skyLow.clone() }, zenith: { value: skyHigh.clone() } },
+      vertexShader: `
+        varying vec3 vSky;
+        void main() {
+          vSky = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec3 vSky;
+        uniform vec3 horizon;
+        uniform vec3 zenith;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x),
+            mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
+        }
+        void main() {
+          vec3 dir = normalize(vSky);
+          vec3 sky = mix(horizon, zenith, smoothstep(-0.05, 0.72, dir.y));
+          vec3 stormDirection = normalize(vec3(0.0, 0.32, -1.0));
+          float storm = smoothstep(0.77, 1.0, dot(dir, stormDirection)) * smoothstep(0.0, .29, dir.y);
+          vec2 p = dir.xz * 9.0 + vec2(dir.y * 7.0, dir.y * 13.0);
+          float clouds = noise(p) * .68 + noise(p * 2.31) * .32;
+          sky = mix(sky, vec3(.16, .035, .28), storm * (.38 + clouds * .54));
+          float bright = smoothstep(.59, .82, clouds) * smoothstep(.025, .13, dir.y)
+            * (1.0 - smoothstep(.20, .43, dir.y)) * (1.0 - storm);
+          sky = mix(sky, vec3(.45, .65, .89), bright * .54);
+          gl_FragColor = vec4(sky, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }));
+  sky.renderOrder = -10;
+  sky.frustumCulled = false;
+  root.add(sky);
+
+  const waves = new THREE.ShaderMaterial({
+    fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { time: { value: 0 } }]),
+    vertexShader: `
+      #include <fog_pars_vertex>
+      varying vec2 vSea;
+      void main() {
+        vSea = (modelMatrix * vec4(position, 1.0)).xz;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      #include <fog_pars_fragment>
+      uniform float time;
+      varying vec2 vSea;
+      void main() {
+        vec2 p = vSea;
+        float wave = sin(p.y * 1.47 + sin(p.x * .55) * .7 + time * 1.6);
+        float wave2 = sin(p.x * .76 - p.y * .7 - time * .9);
+        float crest = smoothstep(.84, 1., wave) * smoothstep(.48, .94, wave2);
+        float island = 1. - smoothstep(15., 30., length(p * vec2(1.0, .73)));
+        vec3 base = mix(vec3(.012, .10, .31), vec3(.015, .34, .52), island);
+        gl_FragColor = vec4(base + vec3(.08, .2, .25) * (wave * .07 + crest * .3), 1.);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), waves);
+  ocean.position.set(0, seaY, -54);
+  ocean.rotation.x = -Math.PI / 2;
+  ocean.name = '海面';
+  root.add(ocean);
+
+  const storm = new THREE.Group();
+  storm.position.set(summit.center.x, 36.8, summit.center.z - 3);
+  storm.rotation.x = -0.95;
+  const vortex = new THREE.Mesh(FLAT, new THREE.ShaderMaterial({
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+    uniforms: { time: { value: 0 } },
+    vertexShader: `
+      varying vec2 vDisc;
+      void main() {
+        vDisc = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vDisc;
+      uniform float time;
+      void main() {
+        float r = length(vDisc);
+        float angle = atan(vDisc.y, vDisc.x);
+        float arms = pow(.5 + .5 * cos(angle * 3. + r * 16. + time), 3.5);
+        float glow = arms * (1. - smoothstep(.28, 1., r));
+        float center = 1. - smoothstep(.02, .34, r);
+        vec3 color = mix(vec3(.48, .01, .65), vec3(1., .075, .52), glow + center * .63);
+        color = mix(color, vec3(1., .61, .84), center * center);
+        gl_FragColor = vec4(color, clamp(glow * .79 + center + (1. - smoothstep(.25, 1., r)) * .19, 0., 1.));
+        #include <colorspace_fragment>
+      }`,
+  }));
+  vortex.scale.set(28, 23, 1);
+  storm.add(vortex);
+  root.add(storm);
+
+  const floats = new THREE.InstancedMesh(LEAVES, toonMaterial({ color: 0x31263e }), 8);
+  floats.frustumCulled = false;
+  root.add(floats);
+  const floating = new THREE.Object3D();
+
+  const hemi = new THREE.HemisphereLight(0xe2ebff, 0xb28d82, 1.65);
+  const sun = new THREE.DirectionalLight(0xffe0b3, 2.0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.normalBias = 0.05;
+  sun.shadow.bias = -0.0003;
+  Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 63 });
+  sun.shadow.camera.updateProjectionMatrix();
+  scene.add(hemi, sun, sun.target);
+
+  return (elapsed, position) => {
+    const shade = THREE.MathUtils.smoothstep(position.y, 1, 20);
+    sky.position.copy(position);
+    sky.material.uniforms.horizon.value.copy(skyLow).lerp(skyDuskLow, shade);
+    sky.material.uniforms.zenith.value.copy(skyHigh).lerp(skyDuskHigh, shade);
+    scene.fog.color.copy(fogDay).lerp(fogNight, shade);
+    scene.fog.density = THREE.MathUtils.lerp(0.0075, 0.023, shade);
+    hemi.intensity = THREE.MathUtils.lerp(1.65, 1.28, shade);
+    sun.intensity = THREE.MathUtils.lerp(2.0, 1.12, shade);
+    waves.uniforms.time.value = elapsed;
+    vortex.material.uniforms.time.value = elapsed * 0.88;
+    for (let i = 0; i < floats.count; i += 1) {
+      const a = i * 2.399;
+      const r = 12 + i % 3 * 3;
+      const s = 0.85 + i % 4 * 0.38;
+      floating.position.set(summit.center.x + r * Math.cos(a), 27 + i % 4 * 2.25 + Math.sin(elapsed * 0.8 + i) * 0.65,
+        summit.center.z + r * Math.sin(a));
+      floating.rotation.set(i * 0.9, i + elapsed * 0.2, i * 1.19);
+      floating.scale.set(s, s * 1.33, s * 0.84);
+      floating.updateMatrix();
+      floats.setMatrixAt(i, floating.matrix);
+    }
+    floats.instanceMatrix.needsUpdate = true;
+    // 讓陰影跟著當前平台，保留玩家附近的解析度。
+    sun.target.position.set(Math.round(position.x / 2) * 2, Math.round(position.y / 2) * 2, Math.round(position.z / 2) * 2);
+    sun.position.copy(sun.target.position).add(sunDirection);
+  };
+}
+
+const sunDirection = new THREE.Vector3(-11, 22, 13);
+
+export function createFragments(root) {
+  const particles = [];
+  const mesh = new THREE.InstancedMesh(STONE, toonMaterial(), 96);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  root.add(mesh);
+  const dummy = new THREE.Object3D();
+
+  function emit(origin, color, count, speed, sparks = false) {
+    for (let i = 0; i < count && particles.length < 96; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const vx = Math.cos(angle) * speed * (0.35 + Math.random() * 0.65);
+      const vz = Math.sin(angle) * speed * (0.35 + Math.random() * 0.65);
+      particles.push({
+        position: origin.clone(), velocity: new THREE.Vector3(vx, speed * (0.24 + Math.random() * 0.68), vz),
+        life: sparks ? 0.42 : 0.9, size: sparks ? 0.08 : 0.09 + Math.random() * 0.29,
+        color: new THREE.Color(color), angle,
+      });
+    }
+  }
+
+  function update(dt) {
+    for (let i = particles.length - 1; i >= 0; i -= 1) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      p.velocity.y -= 12 * dt;
+      p.position.addScaledVector(p.velocity, dt);
+    }
+    mesh.count = particles.length;
+    particles.forEach((p, i) => {
+      dummy.position.copy(p.position);
+      dummy.rotation.set(p.angle, p.life * 7, p.life * 5);
+      dummy.scale.setScalar(p.size * Math.min(1, p.life * 5));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, p.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+  return { emit, update };
+}
