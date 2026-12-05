@@ -1,3 +1,5 @@
+import { canPlace } from './props.js';
+
 const TOUCH_STICK_TRAVEL = 30;
 
 export function initTouchControls(game, root, dragCamera) {
@@ -28,6 +30,7 @@ export function initTouchControls(game, root, dragCamera) {
   const base = controls.querySelector('.w-touch-stick');
   const thumb = controls.querySelector('.w-touch-thumb');
   const jumpButton = controls.querySelector('.w-touch-jump');
+  const attackButton = controls.querySelector('.w-touch-attack');
   let stickPointer = null;
   let lookPointer = null;
   let jumpPointer = null;
@@ -152,6 +155,13 @@ export function initTouchControls(game, root, dragCamera) {
   });
   game.events.on('forge:open', syncVisibility);
   game.events.on('forge:close', syncVisibility);
+  game.events.on('weapon:changed', ({ weapon }) => {
+    const placing = canPlace(weapon);
+    attackButton.textContent = placing ? '放' : '攻擊';
+    attackButton.setAttribute('aria-label', placing ? '放置道具' : '攻擊');
+    jumpButton.setAttribute('aria-label', weapon.use === 'bounce' && weapon.mode === 'back'
+      ? '按住往上飛' : '跳，按住滑翔');
+  });
   function endControls() {
     ended = true;
     syncVisibility();

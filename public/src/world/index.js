@@ -4,6 +4,7 @@ import { MELEE_STYLES } from '../core/rules.js';
 import { buildMountain } from './mountain.js';
 import { createCameraRig } from './camera.js';
 import { JUMP_START_TIME, loadHero, RUN_REFERENCE_SPEED } from './hero.js';
+import { canPlace, createProps } from './props.js';
 import { initTouchControls } from './touch.js';
 
 const MOVE_SPEED = 5;
@@ -13,6 +14,10 @@ const PLAYER_RADIUS = 0.5;
 const GRAVITY = 24;
 const JUMP_HEIGHT = 1.3;
 const BOUNCE_HEIGHT = 5;
+const PAD_BOUNCE_HEIGHT = 6;
+const CLIMB_SPEED = 2.5;
+const FLIGHT_SPEED = 4;
+const FLIGHT_DURATION = 2.2;
 const GLIDE_SPEED = 7;
 const GLIDE_SINK = 1.6;
 const STEP_HEIGHT = 0.46;
@@ -23,12 +28,20 @@ const ROLL_COOLDOWN = 0.8;
 const MELEE_STEP_DISTANCE = 0.5;
 const ACTION_FADE = 0.12;
 const HIT_COLOR = new THREE.Color(0xff2929);
+const ITEM_HINTS = {
+  place: '按攻擊鍵把道具放在地上，再踩上去',
+  climb: '面對岩壁按攻擊鍵架梯子，再按住前進攀爬',
+  back: '按住空白鍵往上飛，落地後可以再用',
+};
 
 let game;
 let player;
 let mountain;
+let props;
 let cameraRig;
 let hpFill;
+let fuel;
+let fuelBar;
 let zoneLabel;
 let hint;
 let hintTime = 0;
@@ -40,16 +53,27 @@ export async function init(g) {
   const hero = await loadHero();
   mountain = buildMountain(game, startIndex, showHint);
   game.world = mountain.world;
+  props = createProps(game, mountain.rockMass, showItemHint);
   player = createPlayer(hero, startIndex);
   game.player = player;
   game.scene.add(player.object3D);
   cameraRig = createCameraRig(game, player, mountain);
   buildHud();
+  game.events.on('weapon:changed', ({ weapon }) => {
+    const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
+    if (message) showItemHint(weapon.mode === 'back' && hint.parentElement.classList.contains('w-touch-enabled')
+      ? '按住跳躍鈕往上飛，落地後可以再用' : message);
+    else if (hint.classList.contains('w-hint-item')) {
+      hintTime = 0;
+      hint.hidden = true;
+    }
+  });
   mountain.update(0, player);
 }
 
 export function update(dt) {
   cameraRig.updateControls(dt);
+  props.update(dt);
   const moving = player.update(dt);
   mountain.update(dt, player);
   cameraRig.update(dt, moving);
@@ -61,7 +85,7 @@ export function update(dt) {
   }
 }
 
-function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMaterials }, startIndex) {
+function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions, bodyMaterials }, startIndex) {
   const object3D = new THREE.Group();
   object3D.add(model);
   object3D.rotation.y = Math.PI;
@@ -75,11 +99,18 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
   const previousPosition = new THREE.Vector3();
   const wallRay = new THREE.Raycaster();
   const glideDirection = new THREE.Vector3();
+  const exhaust = new THREE.Vector3();
   const lastGrounded = object3D.position.clone();
   const entered = new Set();
   const originalColors = new Map([...bodyMaterials].map((mat) => [mat, [mat.color.clone(), mat.emissive.clone()]]));
   let verticalSpeed = 0;
   let glide = false;
+  let glideOnBack = false;
+  let climb = null;
+  let climbDistance = 0;
+  let flying = false;
+  let flightFuel = FLIGHT_DURATION;
+  let exhaustCooldown = 0;
   let attack = null;
   let roll = null;
   let rollCooldown = 0;
@@ -107,6 +138,13 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
   function faceToward(position) {
     aim.subVectors(position, p.position).setY(0);
     if (aim.lengthSq() > 0) desiredFacing.copy(aim).normalize();
+  }
+
+  function turnTowardDesired(dt) {
+    const yawDelta = Math.atan2(desiredFacing.x, desiredFacing.z) - object3D.rotation.y;
+    const turn = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+    object3D.rotation.y += THREE.MathUtils.clamp(turn, -TURN_SPEED * dt, TURN_SPEED * dt);
+    facing.set(Math.sin(object3D.rotation.y), 0, Math.cos(object3D.rotation.y));
   }
 
   function advanceAnimation(dt) {
@@ -161,6 +199,15 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
     return true;
   }
 
+  function bounceFromPad(prop) {
+    const height = prop.object.position.y + PAD_BOUNCE_HEIGHT - p.position.y;
+    verticalSpeed = Math.sqrt(2 * GRAVITY * height);
+    p.grounded = false;
+    glide = false;
+    mountain.bounce(prop.object.position);
+    props.rebound(prop);
+  }
+
   function stepPhysics(dx, dz, dt) {
     const { position } = p;
     const steps = Math.max(1, Math.ceil(dt * 120), Math.ceil(Math.hypot(dx, dz) / 0.13));
@@ -182,18 +229,37 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
       if (p.grounded && Math.abs(position.y - floor) <= STEP_HEIGHT) {
         position.y = floor;
         lastGrounded.copy(position);
+        const pad = props.findPad(position, floor, true);
+        if (pad) bounceFromPad(pad);
         continue;
       }
       p.grounded = false;
+      let fallTime = tick;
+      if (flying) {
+        const thrustTime = Math.min(tick, flightFuel);
+        position.y += FLIGHT_SPEED * thrustTime;
+        flightFuel = Math.max(0, flightFuel - thrustTime);
+        fallTime -= thrustTime;
+        if (flightFuel < 1e-8) {
+          flightFuel = 0;
+          flying = false;
+        }
+        if (fallTime <= 0) continue;
+      }
       const y = glide
-        ? position.y - GLIDE_SINK * tick
-        : position.y + verticalSpeed * tick - GRAVITY * tick * tick / 2;
-      verticalSpeed = glide ? -GLIDE_SINK : verticalSpeed - GRAVITY * tick;
-      if (verticalSpeed <= 0 && y <= floor && position.y >= floor - 0.035) {
+        ? position.y - GLIDE_SINK * fallTime
+        : position.y + verticalSpeed * fallTime - GRAVITY * fallTime * fallTime / 2;
+      verticalSpeed = glide ? -GLIDE_SINK : verticalSpeed - GRAVITY * fallTime;
+      const pad = verticalSpeed <= 0 && y <= position.y && props.findPad(position, y, false);
+      if (pad && (position.y >= floor || pad.object.position.y >= floor)) {
+        position.y = Math.max(y, pad.object.position.y);
+        bounceFromPad(pad);
+      } else if (verticalSpeed <= 0 && y <= floor && position.y >= floor - 0.035) {
         position.y = floor;
         p.grounded = true;
         verticalSpeed = 0;
         glide = false;
+        flightFuel = FLIGHT_DURATION;
         lastGrounded.copy(position);
       } else {
         position.y = y;
@@ -207,6 +273,8 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
     velocity.set(0, 0, 0);
     p.grounded = true;
     glide = false;
+    flying = false;
+    flightFuel = FLIGHT_DURATION;
     poseEquipment(0, 0);
     attack = null;
     roll = null;
@@ -225,9 +293,35 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
   }
 
   function locomotion(moving) {
-    if (glide) return 'glide';
+    if (flying) return 'fly';
+    if (glide) return glideOnBack || game.inventory?.current?.mode === 'back' ? 'fall' : 'glide';
     if (!p.grounded) return verticalSpeed > 0 ? 'jump' : 'fall';
     return moving ? 'run' : 'idle';
+  }
+
+  function stepClimb(forward, dt) {
+    const speed = THREE.MathUtils.clamp(forward, -1, 1);
+    climbDistance = THREE.MathUtils.clamp(climbDistance + speed * CLIMB_SPEED * dt, 0, climb.length);
+    p.position.lerpVectors(climb.base, climb.top, climbDistance / climb.length);
+    desiredFacing.copy(climb.facing);
+    turnTowardDesired(dt);
+    p.grounded = false;
+    velocity.set(0, 0, 0);
+    verticalSpeed = 0;
+    if (climbDistance >= climb.length || (climbDistance === 0 && speed < 0)) {
+      p.position.copy(speed > 0 ? climb.landing : climb.base);
+      lastGrounded.copy(p.position);
+      p.grounded = true;
+      flightFuel = FLIGHT_DURATION;
+      climb = null;
+      p.playAction('idle');
+      updateZone();
+    } else {
+      p.playAction('climb');
+      actions.get('climb').action.setEffectiveTimeScale(speed);
+    }
+    advanceAnimation(dt);
+    poseEquipment(0, 0);
   }
 
   function actionWeight(name) {
@@ -235,8 +329,13 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
     return action.isScheduled() ? action.getEffectiveWeight() : 0;
   }
 
+  function updateFuel(hasRocket) {
+    fuel.hidden = !hasRocket && !flying;
+    if (!fuel.hidden) fuelBar.value = flightFuel / FLIGHT_DURATION;
+  }
+
   const p = {
-    object3D, handSlot, position: object3D.position, facing,
+    object3D, handSlot, backSlot, position: object3D.position, facing,
     radius: PLAYER_RADIUS, hp: 100, maxHp: 100, alive: true, lockTarget: null,
     grounded: true, zone: game.world.zones[startIndex],
     get isAttacking() { return attack !== null; },
@@ -250,7 +349,7 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
       const startAt = name === 'jump' ? JUMP_START_TIME : 0;
       const duration = (clipDuration - startAt) / timeScale;
       if (currentAction === 'die' || ((attack || roll) && name !== 'die')) return duration;
-      if (currentAction === name && ['idle', 'run', 'jump', 'fall', 'glide'].includes(name)) return duration;
+      if (currentAction === name && ['idle', 'run', 'jump', 'fall', 'glide', 'climb', 'fly'].includes(name)) return duration;
 
       if (hitFraction !== undefined) {
         const hitAt = clipDuration * hitFraction;
@@ -264,6 +363,8 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
       if (name === 'die') {
         roll = null;
         glide = false;
+        flying = false;
+        climb = null;
       }
       // 途中再切動作時，從當下的混合權重繼續，避免骨架露出綁定姿勢。
       const from = new Map();
@@ -309,11 +410,13 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
       if (!p.alive) {
         advanceAnimation(dt);
         poseEquipment(0, 0);
+        updateFuel(false);
         return false;
       }
 
       const { input } = game;
       const weapon = game.inventory?.current;
+      const hasRocket = weapon?.use === 'bounce' && weapon.mode === 'back';
       const keyForward = Number(input.held('KeyW') || input.held('ArrowUp')) - Number(input.held('KeyS') || input.held('ArrowDown'));
       const keySide = Number(input.held('KeyD')) - Number(input.held('KeyA'));
       const stickX = input.stick?.x ?? 0;
@@ -328,14 +431,37 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
         const fz = -Math.cos(yaw);
         direction.set(fx * forward - fz * side, 0, fz * forward + fx * side).normalize();
       }
-      velocityChange.copy(direction).multiplyScalar(MOVE_SPEED * strength).sub(velocity);
-      velocity.add(velocityChange.clampLength(0, MOVE_ACCELERATION * dt));
 
       rollCooldown = Math.max(0, rollCooldown - dt);
+      if (climb && !props.hasLadder(climb)) climb = null;
+      if (!climb && p.grounded && !attack && !roll && forward > 0.15) {
+        climb = props.findLadder(p, direction);
+        climbDistance = 0;
+      }
+      if (climb) {
+        stepClimb(Math.abs(forward) > 0.15 ? forward : 0, dt);
+        updateFuel(hasRocket);
+        return true;
+      }
+
       const jumpPressed = input.pressed('Space');
-      const jump = p.grounded && !attack && !roll && jumpPressed;
+      const jumpHeld = input.held('Space');
+      if (flying && !jumpHeld) {
+        flying = false;
+        flightFuel = 0;
+      }
+      const canJump = p.grounded && !attack && !roll && jumpPressed;
+      if (canJump && hasRocket && jumpHeld) {
+        flying = true;
+        exhaustCooldown = 0;
+        p.grounded = false;
+        verticalSpeed = 0;
+        p.playAction('fly');
+        game.events.emit('item:used', { weapon });
+      }
+      const jump = canJump && !hasRocket;
       if (jump) {
-        const bounce = weapon?.use === 'bounce';
+        const bounce = weapon?.use === 'bounce' && (weapon.mode ?? 'grip') === 'grip';
         verticalSpeed = Math.sqrt(2 * GRAVITY * (bounce ? BOUNCE_HEIGHT : JUMP_HEIGHT));
         p.grounded = false;
         p.playAction('jump');
@@ -344,24 +470,32 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
           game.events.emit('item:used', { weapon });
         }
       }
-      if (!input.held('Space')) glide = false;
-      if (!glide && !p.grounded && !jump && !attack && !roll && weapon?.use === 'glide'
-        && input.held('Space') && (verticalSpeed <= 0 || jumpPressed)) {
+      if (!jumpHeld) glide = false;
+      if (!glide && !flying && !p.grounded && !jump && !attack && !roll && weapon?.use === 'glide'
+        && jumpHeld && (verticalSpeed <= 0 || jumpPressed)) {
         glideDirection.copy(moving ? direction : facing);
         glide = true;
+        glideOnBack = weapon.mode === 'back';
         game.events.emit('item:used', { weapon });
       }
+      const moveSpeed = flying ? FLIGHT_SPEED : MOVE_SPEED;
+      velocityChange.copy(direction).multiplyScalar(moveSpeed * strength).sub(velocity);
+      velocity.add(velocityChange.clampLength(0, MOVE_ACCELERATION * dt)).clampLength(0, moveSpeed);
 
       if (!roll && !attack) {
-        if (p.lockTarget && !glide) faceToward(p.lockTarget.position);
+        if (p.lockTarget && !glide && !flying) faceToward(p.lockTarget.position);
         else if (moving) desiredFacing.copy(direction);
 
-        if (!glide && !jump && weapon && (input.pressed('KeyJ') || input.mouse.clicked)) {
-          if (!p.lockTarget && !mountain.aimsAtGate(p.position, desiredFacing)) {
-            const target = findAttackTarget(p, weapon.attackStyle);
-            if (target) faceToward(target.position);
+        if (!glide && !flying && !jump && weapon && (input.pressed('KeyJ') || input.mouse.clicked)) {
+          if (canPlace(weapon)) {
+            props.place(weapon, p);
+          } else {
+            if (!p.lockTarget && !mountain.aimsAtGate(p.position, desiredFacing)) {
+              const target = findAttackTarget(p, weapon.attackStyle);
+              if (target) faceToward(target.position);
+            }
+            p.playAction(`attack_${weapon.attackStyle}`);
           }
-          p.playAction(`attack_${weapon.attackStyle}`);
         } else if (p.grounded && rollCooldown === 0 && (input.pressed('ShiftLeft') || input.pressed('ShiftRight'))) {
           if (moving) desiredFacing.copy(direction);
           p.playAction('roll');
@@ -406,10 +540,7 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
       const wasGrounded = p.grounded;
       previousPosition.copy(p.position);
       stepPhysics(dx, dz, dt);
-      const yawDelta = Math.atan2(desiredFacing.x, desiredFacing.z) - object3D.rotation.y;
-      const turn = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
-      object3D.rotation.y += THREE.MathUtils.clamp(turn, -TURN_SPEED * dt, TURN_SPEED * dt);
-      facing.set(Math.sin(object3D.rotation.y), 0, Math.cos(object3D.rotation.y));
+      turnTowardDesired(dt);
 
       if (!p.grounded && p.position.y < Math.max(-5.35, lastGrounded.y - 9)) {
         respawn();
@@ -435,12 +566,22 @@ function createPlayer({ model, handSlot, poseEquipment, mixer, actions, bodyMate
         p.playAction(locomotion(finishedRoll ? velocity.lengthSq() > 0.04 : runSpeed > 0.2));
       }
       actions.get('run').action.setEffectiveTimeScale(runSpeed / RUN_REFERENCE_SPEED);
-      poseEquipment(actionWeight('roll'), actionWeight('glide'));
-      return moving || glide || Boolean(roll);
+      const overhead = game.inventory?.current?.use === 'glide' && game.inventory.current.mode !== 'back';
+      poseEquipment(actionWeight('roll'), overhead ? actionWeight('glide') : 0);
+      if (flying) {
+        exhaustCooldown -= dt;
+        if (exhaustCooldown <= 0) {
+          exhaustCooldown += 0.05;
+          mountain.rocketExhaust(backSlot.localToWorld(exhaust.set(0, -0.3, 0.23)));
+        }
+      }
+      updateFuel(hasRocket);
+      return moving || flying || glide || Boolean(roll);
     },
   };
   p.playAction('idle');
   mixer.update(0);
+  poseEquipment(0, 0);
   return p;
 }
 
@@ -462,7 +603,18 @@ function findAttackTarget(player, attackStyle) {
   return nearest;
 }
 
-function showHint(message) {
+function showHint(message, ambient = false) {
+  if (ambient && hintTime > 0 && hint.classList.contains('w-hint-item')) return;
+  hint.classList.remove('w-hint-item');
+  revealHint(message);
+}
+
+function showItemHint(message) {
+  hint.classList.add('w-hint-item');
+  revealHint(message);
+}
+
+function revealHint(message) {
   hint.textContent = message;
   hint.hidden = false;
   hintTime = 2;
@@ -473,11 +625,14 @@ function buildHud() {
   root.innerHTML = `
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
-    <div class="w-keys">WASD 移動　Space 跳／滑翔　Shift 翻滾　Q / E 轉鏡頭　Tab 鎖定　J 或點擊 攻擊　1–6 換武器　F 鍛造</div>
+    <div class="w-keys">WASD 移動　Space 跳／滑翔　Shift 翻滾　Q / E 轉鏡頭　Tab 鎖定　J 或點擊 攻擊　1–8 換武器　F 鍛造</div>
+    <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
     <div class="w-hint" role="status" hidden></div>`;
   hpFill = root.querySelector('.w-hp-fill');
   zoneLabel = root.querySelector('.w-zone');
   zoneLabel.textContent = player.zone.name;
   hint = root.querySelector('.w-hint');
+  fuel = root.querySelector('.w-fuel');
+  fuelBar = fuel.querySelector('progress');
   initTouchControls(game, root, cameraRig.drag);
 }

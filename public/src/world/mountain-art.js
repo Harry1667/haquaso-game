@@ -625,13 +625,13 @@ export function createFragments(root) {
   root.add(mesh);
   const dummy = new THREE.Object3D();
 
-  function emit(origin, color, count, speed, sparks = false) {
+  function emit(origin, color, count, speed, sparks = false, lift = 1) {
     for (let i = 0; i < count && particles.length < 96; i += 1) {
       const angle = Math.random() * Math.PI * 2;
       const vx = Math.cos(angle) * speed * (0.35 + Math.random() * 0.65);
       const vz = Math.sin(angle) * speed * (0.35 + Math.random() * 0.65);
       particles.push({
-        position: origin.clone(), velocity: new THREE.Vector3(vx, speed * (0.24 + Math.random() * 0.68), vz),
+        position: origin.clone(), velocity: new THREE.Vector3(vx, lift * speed * (0.24 + Math.random() * 0.68), vz),
         life: sparks ? 0.42 : 0.9, size: sparks ? 0.08 : 0.09 + Math.random() * 0.29,
         color: new THREE.Color(color), angle,
       });

@@ -153,7 +153,7 @@ export function buildMountain(game, startIndex, showHint) {
     const approach = gates.slice(1).find((gate) => !gate.open
       && player.position.distanceToSquared(gate.position) < 5 ** 2);
     if (approach && nearGate !== approach) {
-      showHint(approach.need === 'bounce' ? '拿著彈跳道具起跳，越過岩壁' : '拿著滑翔道具，跳起後按住跳躍');
+      showHint(approach.need === 'bounce' ? '用上升道具越過岩壁' : '拿著滑翔道具，跳起後按住跳躍', true);
     }
     nearGate = approach;
     updateScenery(dt, player.position);
@@ -164,6 +164,7 @@ export function buildMountain(game, startIndex, showHint) {
     world, entries, zoneAt, aimsAtGate, openGate, update, fadeCanopies,
     cameraSolids: [rockMass, ...cameraSolids], colliders, boulder, rockMass,
     bounce(position) { fragments.emit(position, 0xffd363, 15, 3.5, true); },
+    rocketExhaust(position) { fragments.emit(position, 0xffa84c, 2, 1.6, true, -2); },
   };
 }
 

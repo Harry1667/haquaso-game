@@ -8,8 +8,8 @@ const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
 // run 的腳趾骨在觸地區間（第 3～6 格，30 FPS）向後移 0.54 公尺。
 export const RUN_REFERENCE_SPEED = 5.4;
 export const JUMP_START_TIME = 0.2;
-// 鍛造學徒的動作名稱已經和遊戲用的名稱一樣
-const CLIPS = Object.fromEntries(PLAYER_ACTIONS.map((name) => [name, name]));
+const OPTIONAL_CLIPS = { climb: 'idle', fly: 'fall' };
+const LOOPING_ACTIONS = ['idle', 'run', 'fall', 'glide', 'climb', 'fly'];
 
 // 命中時間以動畫的進度（0～1）表示，換模型時跟著調整。
 const ATTACKS = {
@@ -30,6 +30,8 @@ export async function loadHero() {
   model.scale.setScalar(MODEL_SCALE);
   const rightHand = model.getObjectByName('handslotr');
   if (!rightHand?.isBone) throw new Error(`主角模型缺少右手掛點：${MODEL_URL}`);
+  const upperBack = model.getObjectByName('chest') ?? model.getObjectByName('spine');
+  if (!upperBack?.isBone) throw new Error(`主角模型缺少上背骨頭：${MODEL_URL}`);
 
   applyToonMaterial(model);
   const bodyMaterials = new Set();
@@ -45,15 +47,21 @@ export async function loadHero() {
   const handSlot = new THREE.Group();
   handSlot.scale.setScalar(1 / MODEL_SCALE);
   rightHand.add(handSlot);
-  const poseEquipment = createEquipmentPose(model, rightHand, handSlot);
+  const backSlot = new THREE.Group();
+  backSlot.name = '背部掛點';
+  upperBack.add(backSlot);
+  const poseEquipment = createEquipmentPose(model, rightHand, handSlot, upperBack, backSlot);
 
   const mixer = new THREE.AnimationMixer(model);
   const actions = new Map();
-  for (const name of PLAYER_ACTIONS) {
-    const source = THREE.AnimationClip.findByName(animations, CLIPS[name]);
-    if (!source || source.duration <= 0) throw new Error(`主角模型缺少可播放的動作：${CLIPS[name]}`);
+  for (const name of [...PLAYER_ACTIONS, ...Object.keys(OPTIONAL_CLIPS)]) {
+    let source = THREE.AnimationClip.findByName(animations, name);
+    if ((!source || source.duration <= 0) && OPTIONAL_CLIPS[name]) {
+      source = THREE.AnimationClip.findByName(animations, OPTIONAL_CLIPS[name]);
+    }
+    if (!source || source.duration <= 0) throw new Error(`主角模型缺少可播放的動作：${name}`);
     // 空中位移與翻滾距離交給物理，保留模型本身的身體姿勢。
-    const clip = ['roll', 'jump', 'fall', 'glide'].includes(name) ? source.clone() : source;
+    const clip = ['roll', 'jump', 'fall', 'glide', 'climb', 'fly'].includes(name) ? source.clone() : source;
     if (clip !== source) {
       const root = clip.tracks.find((track) => track.name === 'root.position');
       if (root) {
@@ -65,28 +73,36 @@ export async function loadHero() {
       }
     }
     const action = mixer.clipAction(clip);
-    if (!['idle', 'run', 'fall', 'glide'].includes(name)) {
+    if (!LOOPING_ACTIONS.includes(name)) {
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
     }
     actions.set(name, { action, ...ATTACKS[name] });
   }
-  return { model, handSlot, poseEquipment, mixer, actions, bodyMaterials };
+  poseEquipment(0, 0);
+  return { model, handSlot, backSlot, poseEquipment, mixer, actions, bodyMaterials };
 }
 
-function createEquipmentPose(model, grip, handSlot) {
+function createEquipmentPose(model, grip, handSlot, upperBack, backSlot) {
   const up = new THREE.Vector3(0, 1, 0);
   const outward = new THREE.Vector3(-0.88, 0.46, -0.12).normalize();
   const modelRotation = new THREE.Quaternion();
   const gripInverse = new THREE.Quaternion();
   const target = new THREE.Quaternion();
+  const backRotation = new THREE.Quaternion().setFromAxisAngle(up, Math.PI);
+  const backOffset = new THREE.Vector3(0, 0, 0.15);
 
   return (rollWeight, glideWeight) => {
+    model.getWorldQuaternion(modelRotation);
+    // 掛點跟著胸骨移動，抵銷胸骨的轉動和縮放，讓裝備保持直立。
+    upperBack.getWorldQuaternion(backSlot.quaternion).invert().multiply(modelRotation).multiply(backRotation);
+    const scale = upperBack.getWorldScale(backSlot.scale);
+    scale.set(1 / scale.x, 1 / scale.y, 1 / scale.z);
+    backSlot.position.copy(backOffset).applyQuaternion(backSlot.quaternion).multiply(backSlot.scale);
     handSlot.quaternion.identity();
     handSlot.scale.setScalar(THREE.MathUtils.lerp(1, 0.52, rollWeight) / MODEL_SCALE);
     if (!rollWeight && !glideWeight) return;
     // 手臂由動畫控制。翻滾時武器朝外收短，滑翔時道具從掌心朝上。
-    model.getWorldQuaternion(modelRotation);
     grip.getWorldQuaternion(gripInverse).invert();
     if (rollWeight) {
       target.setFromUnitVectors(up, outward).premultiply(modelRotation).premultiply(gripInverse);

@@ -10,6 +10,16 @@
 .w-hint { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85vw;
   padding: 8px 16px; border: 1px solid #b58250; border-radius: 8px; background: #2e1c1b; color: #fff0c8;
   font-size: 15px; font-weight: 750; box-shadow: 0 2px 10px #170e17a6; }
+.w-hint-item { top: auto; bottom: 116px; box-sizing: border-box; text-align: center; }
+.w-fuel { position: absolute; left: 20px; top: 98px; padding: 4px 8px; border: 1px solid #b58250;
+  border-radius: 8px; background: #2e1c1b; color: #fff0c8; font-size: 12px; font-weight: 750; }
+.w-fuel label { display: flex; align-items: center; gap: 7px; }
+.w-fuel progress { width: 66px; height: 7px; appearance: none; border: 0; border-radius: 4px;
+  overflow: hidden; background: #68423b; color: #ffd23f; }
+.w-fuel progress::-webkit-progress-bar { background: #68423b; }
+.w-fuel progress::-webkit-progress-value { background: #ffd23f; }
+.w-fuel progress::-moz-progress-bar { background: #ffd23f; }
+.w-touch-enabled .w-fuel { top: 73px; }
 .w-touch-enabled .w-keys,
 .w-touch-controls[hidden] { display: none; }
 
@@ -99,6 +109,7 @@
 
 @media (max-width: 900px) {
   .w-touch-controls { --w-touch-bottom: calc(var(--w-touch-weapon-bar-height) + var(--w-touch-bar-gap)); }
+  .w-touch-enabled .w-hint-item { bottom: calc(310px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 420px) {
   .w-touch-controls { --w-touch-inset: 12px; --w-touch-stick-size: 96px; --w-touch-attack-size: 72px; }
