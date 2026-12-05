@@ -1,5 +1,6 @@
 // 開場只控制自己的畫面、暫停與公開輸入介面，不改動世界或鍛造模組。
-// 整段最多三次點擊就能動：標題 → 一張故事卡 → 一張「怎麼鍛造＋操作」卡。
+// 整段只有一張標題卡，按一下就開始玩：故事和操作說明都拿掉，只留一行按鍵提示。
+// （試玩的人反映「前面太多說明」。下面故事卡、操作卡的程式留著但不會走到。）
 const STORIES = [
   '魔王熔渣魔把世界上的武器全吞了。你是鍛造學徒，身上只剩幾把舊傢伙。',
 ];
@@ -60,9 +61,9 @@ function render() {
       <p class="c-intro-eyebrow">一件日常物品，一場山頂冒險</p>
       <h1 id="c-intro-heading" class="c-intro-title">隨手神兵</h1>
       <p class="c-intro-subtitle" lang="en">Handy Arsenal</p>
-      <p class="c-intro-tagline">拍下身邊的東西，鍛造成你的武器</p>
-      <button class="c-intro-primary" type="button" data-action="next">開始<span aria-hidden="true"> →</span></button>
-      <p class="c-intro-footnote">身邊有什麼，就能從那裡開始。</p>`;
+      <p class="c-intro-tagline">畫一把、或拍下身邊的東西，鍛造成你的武器</p>
+      <button class="c-intro-primary" type="button" data-action="play">開始<span aria-hidden="true"> →</span></button>
+      <p class="c-intro-footnote">${matchMedia('(pointer: coarse)').matches ? '左搖桿移動・右邊按鈕攻擊・🔨 鍛造' : 'WASD 移動・J 或左鍵攻擊・1–8 換武器・F 鍛造'}</p>`;
   } else if (step < STORIES.length) {
     card.innerHTML = `
       <div class="c-intro-chapter"><span class="c-intro-number">0${step + 1}</span><span>${CHAPTERS[step]}</span></div>
@@ -102,7 +103,7 @@ function advance(blockedCode) {
   const now = performance.now();
   if (now - lastAdvance < 180) return;
   lastAdvance = now;
-  if (step >= STORIES.length) finish(blockedCode);
+  if (step < 0 || step >= STORIES.length) finish(blockedCode);
   else { step += 1; render(); }
 }
 

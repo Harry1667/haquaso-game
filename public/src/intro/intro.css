@@ -58,7 +58,7 @@
 }
 @media (max-height: 480px) and (min-width: 561px) {
   .c-intro { padding-top: 24px; padding-bottom: 60px; padding-left: max(72px, env(safe-area-inset-left)); padding-right: max(72px, env(safe-area-inset-right)); }
-  .c-intro-emblem, .c-intro-footnote { display: none; }
+  .c-intro-emblem { display: none; }
   .c-intro-eyebrow { margin-bottom: 10px; }
   .c-intro-title { font-size: 52px; }
   .c-intro-subtitle { margin: 8px 0 12px; font-size: 18px; }
