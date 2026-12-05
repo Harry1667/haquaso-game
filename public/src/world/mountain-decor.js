@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonMaterial } from './toon.js';
 import { addRuinsDecor } from './mountain-ruins.js';
+import { addBridgeDecor } from './mountain-bridge.js';
 
 // ───────────── 搖動材質（花、草、垂藤、樹冠共用，全部在顯示卡上算，不花 CPU） ─────────────
 const swayTime = { value: 0 };
@@ -878,6 +879,7 @@ export function buildDecor(layout) {
   });
   addOrchard(ctx);
   const updateRuins = addRuinsDecor(ctx, 2);
+  addBridgeDecor(ctx);
   const updateMotes = createMotes(ctx);
   const updateLeaves = createFallingLeaves(ctx);
   return {

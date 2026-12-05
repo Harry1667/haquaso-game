@@ -37,10 +37,10 @@ const MOSS = [0x436d58, 0x4e7c62, 0x365d4c, 0x5a8a69];
 const RUNE_COLORS = [0x7ff0ff, 0xc59bff, 0x8affd0];
 
 // 兩種發光材質：符文（亮）和地面光圈（暗），update 時一起慢慢呼吸。
-const RUNE_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-const RING_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+export const RUNE_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+export const RING_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 // 火把、火盆、提燈的火光：忽明忽暗
-const FLAME_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+export const FLAME_GLOW = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
 export function addRuinsDecor(ctx, tier) {
   const { batch, geo: { BOX, STONE, LEAVES }, zones, random, allowed, obstacles } = ctx;
@@ -304,7 +304,7 @@ function mix(color, factor) {
 
 // ───────────── 細節：凹槽、裂縫、垂藤葉、旗幟、水晶、發光菇、碎石 ─────────────
 // 用自己的一串固定亂數，不會動到上面已經排好的柱子和符文石的位置。
-function makeRng(seed) {
+export function makeRng(seed) {
   let state = seed;
   return () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -313,7 +313,7 @@ function makeRng(seed) {
 }
 
 // 一面兩尾燕尾的旗：頂邊在 y=0（不動），往 +y 長 1 公尺；放的時候轉 180 度倒掛下來
-const BANNER = (() => {
+export const BANNER = (() => {
   const points = [
     [-0.5, 0, 0], [0.5, 0, 0], [0.5, 0.5, 0], [-0.5, 0, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0],
     [-0.5, 0.5, 0], [0.5, 0.5, 0], [0, 0.78, 0],
