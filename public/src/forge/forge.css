@@ -162,3 +162,16 @@
   [data-view="card"] .f-reason { padding: 6px 12px; font-size: 14px; line-height: 1.45; }
   [data-view="card"] .f-status { margin-top: 5px; min-height: 0; }
 }
+
+/* 鍛造面板開著時，提示移到面板左邊的空位，不蓋住面板上的按鈕 */
+body:has(.f-panel:not([hidden])) .f-toasts { left: 14px; top: 14px; transform: none; align-items: flex-start; width: calc((100vw - min(560px, 94vw)) / 2 - 28px); }
+body:has(.f-panel:not([hidden])) .f-toast { max-width: 100%; box-sizing: border-box; border-radius: 14px; font-size: 14px; line-height: 1.45; }
+@media (min-width: 760px) {
+  body:has(.f-panel:not([hidden]) [data-view="card"]:not([hidden])) .f-toasts { width: calc((100vw - min(880px, 94vw)) / 2 - 28px); }
+}
+/* 視窗太窄、面板旁邊沒有空位時：提示留在上方，但 1 秒後就淡掉 */
+@media (max-width: 899px) {
+  body:has(.f-panel:not([hidden])) .f-toasts { left: 50%; top: 6px; transform: translateX(-50%); align-items: center; width: auto; pointer-events: none; }
+  body:has(.f-panel:not([hidden])) .f-toast { animation: f-in .3s ease-out, f-toast-quick .35s ease-in 1s forwards; }
+}
+@keyframes f-toast-quick { to { opacity: 0; visibility: hidden; } }
