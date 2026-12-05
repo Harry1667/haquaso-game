@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { burst, ring, shake, hitstop, elementColor } from './fx.js';
 
-const FREEZE = 0.38; // 定格秒數
+const FREEZE = 0.2; // 定格秒數（原本 0.38，擊殺後停太久會覺得特效拖）
 const FREEZE_LAST = 0.7; // 最後一隻的定格秒數
 const SLOWMO_SPEED = 0.35; // 死亡動作慢動作的速度
 const SLOWMO_TIME = 1.0; // 慢動作持續多久（遊戲秒數）

@@ -112,12 +112,11 @@
 @keyframes c-kill-out { to { opacity: 0; } }
 
 /* 第一瞬間：負片，接著閃白 */
-.c-kill-flash { -webkit-backdrop-filter: invert(1); backdrop-filter: invert(1); background: rgba(255, 255, 255, 0);
+.c-kill-flash { -webkit-backdrop-filter: invert(1); backdrop-filter: invert(1); background: rgba(255, 255, 255, .9);
   animation: c-kill-flash .4s ease-out forwards; }
 @keyframes c-kill-flash {
-  0% { -webkit-backdrop-filter: invert(1); backdrop-filter: invert(1); background: rgba(255, 255, 255, 0); }
-  14% { -webkit-backdrop-filter: invert(1); backdrop-filter: invert(1); background: rgba(255, 255, 255, 0); }
-  15% { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255, 255, 255, .9); }
+  0% { -webkit-backdrop-filter: invert(1); backdrop-filter: invert(1); background: rgba(255, 255, 255, .9); }
+  6% { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255, 255, 255, .9); }
   100% { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255, 255, 255, 0); } }
 
 /* 速度線：從怪物的位置往外放射，中間挖空 */
@@ -155,17 +154,17 @@
 .c-kill-big { font-size: clamp(64px, 12vw, 132px); font-weight: 900; font-style: italic; letter-spacing: .08em; color: #fff;
   -webkit-text-stroke: 3px #111; paint-order: stroke fill;
   text-shadow: 0 0 24px var(--c), 0 0 60px var(--c), 6px 6px 0 #111;
-  transform: skewX(-10deg); animation: c-kill-slam .45s cubic-bezier(.2, 1.4, .4, 1) both; }
+  transform: skewX(-10deg); animation: c-kill-slam .22s cubic-bezier(.2, 1.4, .4, 1) both; }
 .c-kill-sub { padding: 4px 18px; font-size: clamp(16px, 2.2vw, 24px); font-weight: 800; color: #111; background: var(--c);
-  transform: skewX(-10deg); box-shadow: 4px 4px 0 #111; animation: c-kill-sub .5s ease-out .15s both; }
+  transform: skewX(-10deg); box-shadow: 4px 4px 0 #111; animation: c-kill-sub .2s ease-out .03s both; }
 .c-kill-last .c-kill-big { color: #ffe27a; font-size: clamp(56px, 10vw, 120px); }
 @keyframes c-kill-slam {
-  0% { opacity: 0; transform: skewX(-10deg) scale(3.2) rotate(-8deg); }
-  55% { opacity: 1; transform: skewX(-10deg) scale(.92) rotate(1deg); }
+  0% { opacity: .85; transform: skewX(-10deg) scale(1.9) rotate(-6deg); }
+  45% { opacity: 1; transform: skewX(-10deg) scale(.94) rotate(1deg); }
   70% { transform: skewX(-10deg) scale(1.06) translateX(-6px); }
   85% { transform: skewX(-10deg) scale(1) translateX(4px); }
   100% { transform: skewX(-10deg) scale(1); } }
-@keyframes c-kill-sub { from { opacity: 0; transform: skewX(-10deg) translateX(-60px); } }
+@keyframes c-kill-sub { from { opacity: 0; transform: skewX(-10deg) translateX(-30px); } }
 @keyframes c-kill-text-out { to { opacity: 0; transform: translateX(80px); } }
 
 /* 一般擊殺只在怪物旁留短字，不遮住戰鬥中央或套用全畫面濾鏡。 */
