@@ -252,7 +252,7 @@ export function createForgePanel(opts) {
       let imageUrl;
       let drawFailed = '';
       try {
-        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, style: 'cel' });
+        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, ticket: info.ticket, style: 'cel' });
         imageUrl = r.image;
       } catch (err) {
         // 畫不出來不影響遊戲：改用攻擊方式的圖示，武器照樣能用
@@ -271,7 +271,7 @@ export function createForgePanel(opts) {
         setStatus(`已放進武器欄。武器圖畫不出來（${drawFailed}），先用圖示代替。`);
       } else if (opts.canModel3d) {
         setStatus('已放進武器欄，現在就能用。立體模型雕刻中，大約 20 到 30 秒後會自動換上。');
-        upgrade(weapon, imageUrl); // 不等它，讓玩家先去打
+        upgrade(weapon, imageUrl, info.ticket); // 不等它，讓玩家先去打
       } else {
         setStatus('已放進武器欄，現在就能用。');
       }
@@ -285,10 +285,10 @@ export function createForgePanel(opts) {
   }
 
   // 背景把武器圖轉成立體模型
-  async function upgrade(weapon, imageUrl) {
+  async function upgrade(weapon, imageUrl, ticket) {
     weapon.modelPending = true;
     try {
-      const r = await postJson('/api/model3d', { image: imageUrl });
+      const r = await postJson('/api/model3d', { image: imageUrl, ticket });
       await opts.onModel(weapon, r.model);
       if (weapon.is3D) {
         opts.toast(`「${weapon.name}」雕刻完成，變成立體的了！`);

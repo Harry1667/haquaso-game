@@ -4,6 +4,7 @@
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const PORT = process.env.PORT || 5180;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -129,7 +130,7 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '') {
         {
           role: 'user',
           content: [
-            { type: 'text', text: `請把這張照片裡的東西鍛造成武器。${hintText}` },
+            { type: 'text', text: `請把這張照片裡的東西鍛造成武器。${hintText}${knownItemsText()}` },
             { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } },
           ],
         },
@@ -243,12 +244,53 @@ async function drawWeapon(apiKey, info, photoDataUrl) {
   return { image, ms: Date.now() - started, fallback };
 }
 
+// ---------- 鍛造結果的快取 ----------
+// 拍實物時，同一種「物品＋武器種類」做過一次就把武器圖和立體模型存在 cache/，下次直接拿出來用，不再付錢也不用等。
+// 手繪每個人畫的都不一樣，不存。存的是 AI 畫的武器圖和模型，不是玩家的照片。
+const CACHE_DIR = path.join(__dirname, 'cache');
+const CACHE_INDEX = path.join(CACHE_DIR, 'index.json');
+const TICKET_SECRET = crypto.randomBytes(16);
+let cacheIndex = {}; // key → { item, kind, element, attack_style, model, at }
+
+async function loadCache() {
+  await fs.mkdir(CACHE_DIR, { recursive: true });
+  try {
+    cacheIndex = JSON.parse(await fs.readFile(CACHE_INDEX, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.error('快取索引讀不了，從空的開始：', err.message);
+  }
+}
+const saveCacheIndex = () => fs.writeFile(CACHE_INDEX, JSON.stringify(cacheIndex, null, 1));
+const cacheKey = (item, kind) => crypto.createHash('sha1').update(`${String(item).replace(/\s+/g, '')}|${String(kind).replace(/\s+/g, '')}`).digest('hex').slice(0, 20);
+const signKey = (key) => crypto.createHmac('sha256', TICKET_SECRET).update(key).digest('hex').slice(0, 24);
+const makeTicket = (key) => `${key}.${signKey(key)}`;
+// 憑證是 /api/forge 發的，之後畫圖和轉模型帶著它才能讀寫快取；自己亂編的憑證無效
+function readTicket(ticket) {
+  const [key, sig] = String(ticket || '').split('.');
+  return /^[0-9a-f]{20}$/.test(key || '') && sig === signKey(key) ? key : '';
+}
+const cacheFile = (key, ext) => path.join(CACHE_DIR, `${key}.${ext}`);
+async function readCached(key, ext, mime) {
+  try {
+    return `data:${mime};base64,${(await fs.readFile(cacheFile(key, ext))).toString('base64')}`;
+  } catch (err) {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+  }
+}
+const writeCached = (key, ext, dataUrl) => fs.writeFile(cacheFile(key, ext), Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'));
+// 告訴讀圖的 AI 哪些東西做過了，同一種東西就會用同樣的名稱，才對得上快取
+function knownItemsText() {
+  const list = Object.values(cacheIndex).slice(-60).map((e) => `${e.item}→${e.kind}`);
+  return list.length ? `以下物品之前鍛造過（格式：物品→武器種類）：${list.join('；')}。如果照片裡是其中同一種東西，item 和 weapon_kind 請用一模一樣的字；不是就照常判斷。` : '';
+}
+
 // ---------- 限流 ----------
 // 每個 IP 在 10 分鐘內能呼叫幾次，加上全站每天的上限。數字可以用環境變數調整。
 const LIMITS = {
   forge: { perIp: Number(process.env.FORGE_PER_10MIN) || 15, daily: Number(process.env.FORGE_DAILY_CAP) || 1500 },
   draw: { perIp: Number(process.env.FORGE_PER_10MIN) || 15, daily: Number(process.env.FORGE_DAILY_CAP) || 1500 },
-  model3d: { perIp: Number(process.env.MODEL3D_PER_10MIN) || 10, daily: Number(process.env.MODEL3D_DAILY_CAP) || 80 },
+  model3d: { perIp: Number(process.env.MODEL3D_PER_10MIN) || 10, daily: Number(process.env.MODEL3D_DAILY_CAP) || 30 },
 };
 const WINDOW_MS = 10 * 60 * 1000;
 const ipHits = new Map(); // 「種類|IP」→ 時間戳陣列
@@ -331,20 +373,32 @@ const now = () => new Date().toLocaleTimeString('zh-TW', { hour12: false });
 async function main() {
   const apiKey = await loadKey();
   const falKey = await loadKey('FAL_KEY');
+  // .env 裡寫 MODEL3D_OFF=1 就不轉立體（測試期間省錢），武器維持平面
+  const model3dOff = (await loadKey('MODEL3D_OFF')) === '1';
+  await loadCache();
 
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/api/status') {
         // 前端用來決定要不要顯示鍛造功能（不會透露金鑰內容）
-        sendJson(res, 200, { forge: !!apiKey, model3d: !!falKey });
+        sendJson(res, 200, { forge: !!apiKey, model3d: !!falKey && !model3dOff });
         return;
       }
       if (req.method === 'POST' && req.url === '/api/model3d') {
-        if (!falKey) {
-          sendJson(res, 503, { error: '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
+        const { image, ticket } = JSON.parse(await readBody(req, 8 * 1024 * 1024));
+        const key = readTicket(ticket);
+        if (key) {
+          const cached = await readCached(key, 'glb', 'model/gltf-binary');
+          if (cached) {
+            console.log(`[${now()}] 轉模型｜用存好的（${cacheIndex[key]?.item || key}），沒有花錢`);
+            sendJson(res, 200, { model: cached, cached: true });
+            return;
+          }
+        }
+        if (!falKey || model3dOff) {
+          sendJson(res, 503, { error: model3dOff ? '目前關閉了立體模型（測試期間）' : '這台電腦沒有設定 FAL_KEY，不能把武器轉成立體模型' });
           return;
         }
-        const { image } = JSON.parse(await readBody(req, 8 * 1024 * 1024));
         if (typeof image !== 'string' || !image.startsWith('data:image/')) {
           sendJson(res, 400, { error: '請傳入 data:image 開頭的武器圖' });
           return;
@@ -354,7 +408,14 @@ async function main() {
           sendJson(res, 429, { error: blocked });
           return;
         }
-        const r = await makeModel3d(falKey, image);
+        // 有快取憑證時用伺服器自己存的武器圖去轉，不用前端傳來的，避免有人塞別的圖進快取
+        const source = (key && (await readCached(key, 'png', 'image/png'))) || image;
+        const r = await makeModel3d(falKey, source);
+        if (key && cacheIndex[key]) {
+          await writeCached(key, 'glb', r.model);
+          cacheIndex[key].model = true;
+          await saveCacheIndex();
+        }
         console.log(`[${now()}] 轉模型 ${(r.ms / 1000).toFixed(1)} 秒｜${(r.bytes / 1024).toFixed(0)} KB`);
         sendJson(res, 200, r);
         return;
@@ -379,6 +440,13 @@ async function main() {
         // 圖片只轉交給 OpenAI，不寫進硬碟；log 只記鑑定結果的文字
         const r = await forgeWeapon(apiKey, image, cleanHint);
         console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${cleanHint ? `玩家說：${cleanHint}｜` : ''}${r.item}（${r.source}）→ ${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
+        // 實物才進快取。做過的就沿用當時的屬性和攻擊方式，才會和存好的武器圖一致
+        if (r.source === '實物' && r.weapon_name !== '空氣') {
+          const key = cacheKey(r.item, r.weapon_kind);
+          const hit = cacheIndex[key];
+          if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style });
+          r.ticket = makeTicket(key);
+        }
         sendJson(res, 200, r);
         return;
       }
@@ -388,6 +456,15 @@ async function main() {
           sendJson(res, 400, { error: '請傳入 data:image 開頭的照片' });
           return;
         }
+        const key = readTicket(d.ticket);
+        if (key) {
+          const cached = await readCached(key, 'png', 'image/png');
+          if (cached) {
+            console.log(`[${now()}] 畫圖｜用存好的（${cacheIndex[key]?.item || key}），沒有花錢`);
+            sendJson(res, 200, { image: cached, cached: true });
+            return;
+          }
+        }
         const blocked = checkLimit('draw', req);
         if (blocked) {
           sendJson(res, 429, { error: blocked });
@@ -396,6 +473,11 @@ async function main() {
         const clip = (v, n) => String(v || '').slice(0, n);
         const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20) };
         const r = await drawWeapon(apiKey, info, d.image);
+        if (key && info.source === '實物') {
+          await writeCached(key, 'png', r.image);
+          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', model: false, at: new Date().toISOString() };
+          await saveCacheIndex();
+        }
         console.log(`[${now()}] 畫圖 ${(r.ms / 1000).toFixed(1)} 秒｜${info.source}｜${info.item} → ${info.weapon_kind}｜${info.style || 'cel'}${r.fallback ? '｜重畫被安全系統擋下，改用文字描述畫' : ''}`);
         sendJson(res, 200, r);
         return;
@@ -410,7 +492,7 @@ async function main() {
 
   // 放在 Nginx 後面時設 HOST=127.0.0.1，不直接對外
   server.listen(PORT, process.env.HOST || undefined, () => {
-    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型金鑰：${falKey ? '有' : '沒有'}）`);
+    console.log(`遊戲已啟動：http://localhost:${PORT}（鍛造金鑰：${apiKey ? '有' : '沒有，鍛造 API 停用'}｜轉模型：${!falKey ? '沒有金鑰' : model3dOff ? '已關閉（MODEL3D_OFF=1）' : '開'}｜快取 ${Object.keys(cacheIndex).length} 筆）`);
   });
 }
 

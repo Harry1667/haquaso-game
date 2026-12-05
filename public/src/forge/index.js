@@ -47,7 +47,10 @@ export async function init(g) {
   } catch (err) {
     console.error('查不到伺服器的鍛造狀態，當成沒有金鑰：', err);
   }
-  const devMode = new URLSearchParams(location.search).has('dev') || !status.forge;
+  const query = new URLSearchParams(location.search);
+  // 網址帶 ?flat=1：只出平面的武器圖，不轉立體（試玩時省錢）
+  if (query.has('flat')) status.model3d = false;
+  const devMode = query.has('dev') || !status.forge;
   buildHud(status, devMode);
   game.events.on('player:attack', ({ weapon }) => game.inventory.use(weapon));
   game.events.on('weapon:upgraded', renderBar);
