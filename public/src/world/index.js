@@ -46,7 +46,7 @@ const SAFE_RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4)
 const ITEM_HINTS = {
   place: '按攻擊鍵把道具放在地上，再踩上去',
   climb: '面對岩壁按攻擊鍵架梯子，再按住前進攀爬',
-  back: '按住空白鍵往上飛，落地後可以再用',
+  back: '按住空白鍵往上飛，燃料用完繼續按住會慢慢飄下來',
 };
 
 let game;
@@ -585,12 +585,15 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         }
       }
       if (!jumpHeld) glide = false;
-      if (!glide && !flying && !p.grounded && !jump && !attack && !roll && weapon?.use === 'glide'
+      // 飛行道具（火箭、直升機）燃料用完後，繼續按住空白鍵就改成滑翔慢慢飄下來，不會直接摔下去
+      const spentRocket = hasRocket && flightFuel <= 0.05;
+      if (!glide && !flying && !p.grounded && !jump && !attack && !roll && (weapon?.use === 'glide' || spentRocket)
         && jumpHeld && (verticalSpeed <= 0 || jumpPressed)) {
         glideDirection.copy(moving ? direction : facing);
         glide = true;
         glideOnBack = weapon.mode === 'back';
-        game.events.emit('item:used', { weapon });
+        // 飛行道具起飛時已經算過一次使用，轉成滑翔不再多扣耐久
+        if (!spentRocket) game.events.emit('item:used', { weapon });
       }
       const moveSpeed = flying ? FLIGHT_FORWARD_SPEED : MOVE_SPEED;
       const airborne = !p.grounded && !flying;
