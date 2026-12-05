@@ -1,8 +1,10 @@
-// 丙：鍛造與武器。這個檔案是「起始版本」：先給四把測試武器，鍛造面板還沒接上 AI。
+// 丙：鍛造與武器。武器物件、武器欄、手上的模型在這個檔案；鍛造台的畫面在 panel.js。
+// 伺服器有 AI 金鑰時，玩家從空手開始，要自己鍛造；沒有金鑰（隊友的電腦）或網址帶 ?dev=1 時，直接給四把測試武器。
 // 對外的介面（game.inventory、武器物件、事件）定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL } from '../core/rules.js';
+import { createForgePanel } from './panel.js';
 
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
 const DEV_WEAPONS = [
@@ -18,6 +20,9 @@ const FIST = { id: 'fist', name: '拳頭', kind: '拳頭', element: '無', attac
 let game;
 let bar;
 let panel;
+let toasts;
+let startHint;
+const TOAST_MS = 4500;
 let nextId = 1;
 const holder = new THREE.Group(); // 掛在主角手上，裡面放目前武器的模型
 const loader = new THREE.TextureLoader();
@@ -33,16 +38,62 @@ export async function init(g) {
   game = g;
   game.inventory = createInventory();
   if (game.player) game.player.handSlot.add(holder);
-  buildHud();
+  // 問伺服器有沒有金鑰（不會拿到金鑰內容）
+  let status = { forge: false, model3d: false };
+  try {
+    const res = await fetch('/api/status');
+    if (!res.ok) throw new Error(`伺服器回傳 ${res.status}`);
+    status = await res.json();
+  } catch (err) {
+    console.error('查不到伺服器的鍛造狀態，當成沒有金鑰：', err);
+  }
+  const devMode = new URLSearchParams(location.search).has('dev') || !status.forge;
+  buildHud(status, devMode);
   game.events.on('player:attack', ({ weapon }) => game.inventory.use(weapon));
-  for (const data of DEV_WEAPONS) game.inventory.add(makeWeapon(data));
-  game.inventory.select(0);
+  game.events.on('weapon:upgraded', renderBar);
+  if (devMode) giveDevWeapons();
+  refresh();
+}
+
+function giveDevWeapons() {
+  for (const data of DEV_WEAPONS) {
+    if (game.inventory.weapons.length >= MAX_WEAPONS) break;
+    game.inventory.add(makeWeapon(data));
+  }
+}
+
+// 鍛造完成：把 AI 的結果變成武器放進武器欄，並拿在手上。滿了就丟掉最快壞的那一把。
+function addForgedWeapon(info, imageUrl) {
+  const inv = game.inventory;
+  const weapon = makeWeapon({
+    name: info.weapon_name, kind: info.weapon_kind, element: info.element, attackStyle: info.attack_style,
+    attack: info.attack, skillName: info.skill_name, imageUrl,
+  });
+  weapon.skillDesc = info.skill_desc;
+  weapon.item = info.item; // 原本是什麼東西
+  if (inv.weapons.length >= MAX_WEAPONS) {
+    const drop = inv.weapons.reduce((a, b) => (b.durability < a.durability ? b : a));
+    inv.remove(drop);
+    toast(`武器欄滿了，丟掉了快壞的「${drop.name}」`);
+  }
+  inv.add(weapon);
+  inv.select(inv.weapons.indexOf(weapon));
+  return weapon;
+}
+
+function toast(text) {
+  const item = document.createElement('div');
+  item.className = 'f-toast';
+  item.textContent = text;
+  toasts.appendChild(item);
+  setTimeout(() => item.remove(), TOAST_MS);
 }
 
 export function update() {
   const { input } = game;
   // 鍛造面板開著的時候遊戲是暫停的，這裡仍然會被呼叫
-  if (input.pressed('KeyF')) toggleForge();
+  if (input.pressed('KeyF')) panel.toggle();
+  else if (input.pressed('Escape')) panel.close();
   if (game.paused) return;
   for (let i = 0; i < MAX_WEAPONS; i += 1) {
     if (input.pressed(`Digit${i + 1}`)) game.inventory.select(i);
@@ -66,6 +117,7 @@ export function makeWeapon(data) {
     imageUrl: data.imageUrl,
     modelUrl: data.modelUrl || '',
     is3D: false, // 立體模型載入完成後變成 true
+    modelPending: false, // 立體模型正在後端製作中
     object3D: null,
   };
   nextId += 1;
@@ -150,6 +202,15 @@ function createInventory() {
       inv.index = i;
       refresh();
     },
+    // 丟掉一把（武器欄滿了要換新的時候用）
+    remove(weapon) {
+      const at = inv.weapons.indexOf(weapon);
+      if (at === -1) return;
+      inv.weapons.splice(at, 1);
+      if (at < inv.index) inv.index -= 1;
+      if (inv.index >= inv.weapons.length) inv.index = Math.max(0, inv.weapons.length - 1);
+      refresh();
+    },
     // 用一下：扣耐久，用完就壞掉
     use(weapon) {
       if (weapon === FIST) return;
@@ -179,32 +240,42 @@ function refresh() {
 }
 
 // ---------- 畫面上的資訊 ----------
-function buildHud() {
+function buildHud(status, devMode) {
   const root = document.getElementById('hud-forge');
   bar = document.createElement('div');
   bar.className = 'f-bar';
+  // 武器欄可以用點的（手機沒有數字鍵）
+  bar.addEventListener('click', (e) => {
+    const slot = e.target.closest('[data-i]');
+    if (slot) game.inventory.select(Number(slot.dataset.i));
+    else if (e.target.closest('.f-forgebtn')) panel.toggle();
+  });
   root.appendChild(bar);
 
-  panel = document.createElement('div');
-  panel.className = 'f-panel';
-  panel.hidden = true;
-  panel.innerHTML = `
-    <div class="f-box">
-      <h2>鍛造台（開發中）</h2>
-      <p>這裡之後會放「用鏡頭拍」和「在螢幕上畫」。現在可以先補測試武器。</p>
-      <p><a href="/forge-demo.html" target="_blank" rel="noopener">打開舊的鍛造測試頁</a>（需要金鑰）</p>
-      <button type="button" data-act="refill">補一組測試武器</button>
-      <button type="button" data-act="close">關閉（F）</button>
-    </div>`;
-  panel.addEventListener('click', (e) => {
-    const act = e.target.dataset.act;
-    if (act === 'close') toggleForge();
-    if (act === 'refill') {
-      for (const data of DEV_WEAPONS) game.inventory.add(makeWeapon(data));
-      toggleForge();
-    }
+  startHint = document.createElement('div');
+  startHint.className = 'f-starthint';
+  startHint.innerHTML = '赤手空拳打不贏的！<br>按 <b>F</b> 或點 <b>🔨</b>，拍一樣東西或畫一把武器';
+  root.appendChild(startHint);
+
+  toasts = document.createElement('div');
+  toasts.className = 'f-toasts';
+  root.appendChild(toasts);
+
+  panel = createForgePanel({
+    root,
+    canForge: status.forge,
+    canModel3d: status.model3d,
+    onWeapon: addForgedWeapon,
+    onModel: (weapon, url) => setWeaponModel(weapon, url),
+    onPendingChange: renderBar,
+    onToggle(open) {
+      game.paused = open;
+      game.events.emit(open ? 'forge:open' : 'forge:close', {});
+      renderBar();
+    },
+    toast,
+    devRefill: devMode ? giveDevWeapons : null,
   });
-  root.appendChild(panel);
 }
 
 function renderBar() {
@@ -215,11 +286,18 @@ function renderBar() {
     const slot = document.createElement('div');
     slot.className = `f-slot${w && i === inv.index ? ' f-on' : ''}`;
     if (w) {
+      slot.dataset.i = i;
       slot.innerHTML = `<img alt=""><div class="f-style"></div><div class="f-dur"><div></div></div>`;
       slot.querySelector('img').src = w.imageUrl;
       slot.querySelector('.f-style').textContent = `${STYLE_ICON[w.attackStyle]} ${w.attack}`;
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
       slot.title = `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
+      if (w.modelPending) {
+        const tag = document.createElement('div');
+        tag.className = 'f-pending';
+        tag.textContent = '雕刻中';
+        slot.appendChild(tag);
+      }
     }
     const key = document.createElement('span');
     key.className = 'f-key';
@@ -232,10 +310,11 @@ function renderBar() {
   const cur = inv.current;
   name.textContent = `${cur.name}｜${STYLE_LABEL[cur.attackStyle]}｜攻擊 ${cur.attack}`;
   bar.appendChild(name);
-}
-
-function toggleForge() {
-  panel.hidden = !panel.hidden;
-  game.paused = !panel.hidden;
-  game.events.emit(panel.hidden ? 'forge:close' : 'forge:open', {});
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'f-forgebtn';
+  btn.innerHTML = '🔨<span>鍛造</span>';
+  bar.appendChild(btn);
+  // 身上沒有武器、鍛造台也沒開的時候，提醒玩家去鍛造
+  if (startHint) startHint.hidden = inv.weapons.length > 0 || (panel && panel.isOpen);
 }
