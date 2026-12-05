@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const CAMERA_DISTANCE = 5.2;
 const CAMERA_LOOK_HEIGHT = 1.2;
-const CAMERA_DEFAULT_PITCH = 0.42;
+const CAMERA_DEFAULT_PITCH = 0.17;
 const CAMERA_PITCH_LIMITS = { min: 0.15, max: 1.2 };
 const CAMERA_FOLLOW_RATE = 3;
 const CAMERA_POSITION_RATE = 12;
@@ -21,7 +21,7 @@ const LOCK_RING_COLOR = 0xffbf47;
 const LOCK_RING_HEIGHT = 0.035;
 const LOCK_RING_PADDING = 0.28;
 
-export function createCameraRig(game, player) {
+export function createCameraRig(game, player, blocksGate) {
   const { camera, input, scene } = game;
   const focus = player.position.clone().add(new THREE.Vector3(0, CAMERA_LOOK_HEIGHT, 0));
   const playerCenter = new THREE.Vector3();
@@ -33,6 +33,9 @@ export function createCameraRig(game, player) {
   const up = new THREE.Vector3();
   const cameraOffset = new THREE.Vector3();
   const offset = new THREE.Vector3();
+  const eye = new THREE.Vector3();
+  const ideal = new THREE.Vector3();
+  const sample = new THREE.Vector3();
   let yaw = Math.atan2(-player.facing.x, -player.facing.z);
   let pitch = CAMERA_DEFAULT_PITCH;
   let freePitch = pitch;
@@ -44,6 +47,12 @@ export function createCameraRig(game, player) {
   let lastSide = 0;
   let lastStickMoving = false;
   let lockOrder = [];
+  let clearance = 1;
+
+  function canLock(monster) {
+    return monster.alive && (monster.zone ? monster.zone === player.zone
+      : Math.abs(monster.position.y - player.zone.center.y) < 2);
+  }
 
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.83, 1, 48),
@@ -67,17 +76,23 @@ export function createCameraRig(game, player) {
     if (player.lockTarget === monster) clearLock();
   });
   game.events.on('player:died', clearLock);
+  game.events.on('player:fell', () => {
+    clearLock();
+    focus.copy(player.position);
+    focus.y += CAMERA_LOOK_HEIGHT;
+    clearance = 1;
+  });
 
   function updateControls(dt) {
-    if (player.lockTarget && !player.lockTarget.alive) clearLock();
+    if (player.lockTarget && !canLock(player.lockTarget)) clearLock();
     if (player.alive && input.pressed('Tab')) {
       if (player.lockTarget) {
         const currentIndex = lockOrder.indexOf(player.lockTarget);
-        const next = lockOrder.slice(currentIndex + 1).find((monster) => monster.alive);
+        const next = lockOrder.slice(currentIndex + 1).find(canLock);
         if (next && currentIndex >= 0) player.lockTarget = next;
         else clearLock();
       } else {
-        lockOrder = game.monsters.filter((monster) => monster.alive)
+        lockOrder = game.monsters.filter(canLock)
           .sort((a, b) => a.position.distanceToSquared(player.position) - b.position.distanceToSquared(player.position));
         player.lockTarget = lockOrder[0] ?? null;
       }
@@ -144,11 +159,15 @@ export function createCameraRig(game, player) {
       targetCenter.y += target.height / 2;
       focusGoal.addVectors(playerCenter, targetCenter).multiplyScalar(0.5);
       ring.position.copy(target.position);
-      ring.position.y += LOCK_RING_HEIGHT;
+      const floor = game.world.groundHeight(ring.position.x, ring.position.z);
+      ring.visible = Number.isFinite(floor);
+      ring.position.y = floor + LOCK_RING_HEIGHT;
       ring.scale.setScalar(target.radius + LOCK_RING_PADDING);
     }
     const blend = 1 - Math.exp(-CAMERA_POSITION_RATE * dt);
-    focus.lerp(focusGoal, blend);
+    focus.x = THREE.MathUtils.lerp(focus.x, focusGoal.x, blend);
+    focus.y = THREE.MathUtils.damp(focus.y, focusGoal.y, player.grounded ? 12 : 8, dt);
+    focus.z = THREE.MathUtils.lerp(focus.z, focusGoal.z, blend);
     shoulder = THREE.MathUtils.lerp(shoulder, target ? 1 : 0, blend);
     distance = THREE.MathUtils.damp(distance, CAMERA_DISTANCE, CAMERA_POSITION_RATE, dt);
 
@@ -180,8 +199,28 @@ export function createCameraRig(game, player) {
         cameraOffset.addScaledVector(orbitBack, pullBack);
       }
     }
-    camera.position.copy(focus).add(cameraOffset);
-    camera.lookAt(focus);
+    eye.copy(player.position);
+    eye.y += CAMERA_LOOK_HEIGHT;
+    ideal.copy(focus).add(cameraOffset);
+    // 從實際的主角位置往鏡頭找第一個岩面，拉近立即生效，離開才慢慢拉遠。
+    const steps = Math.ceil(eye.distanceTo(ideal) / 0.16);
+    let clear = 1;
+    for (let i = 1; i <= steps; i += 1) {
+      sample.lerpVectors(eye, ideal, i / steps);
+      const floor = game.world.groundHeight(sample.x, sample.z);
+      if (sample.y < floor + 0.24 || blocksGate(sample.x, sample.y, sample.z, 0.24)) {
+        clear = (i - 1) / steps;
+        break;
+      }
+    }
+    clearance = Math.min(clear, THREE.MathUtils.damp(clearance, clear, 6, dt));
+    camera.position.lerpVectors(eye, ideal, clearance);
+    if (camera.position.distanceToSquared(focus) < 0.3 ** 2) {
+      sample.subVectors(focus, ideal).add(camera.position);
+      camera.lookAt(sample);
+    } else {
+      camera.lookAt(focus);
+    }
     camera.updateMatrixWorld();
   }
 

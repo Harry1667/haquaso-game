@@ -5,8 +5,8 @@ export function initTouchControls(game, root, dragCamera) {
   const media = window.matchMedia('(pointer: coarse)');
   const forced = new URLSearchParams(window.location.search).get('touch') === '1';
   const { stick } = input;
-  if (!stick || typeof input.press !== 'function') {
-    if (forced || media.matches) console.warn('觸控操作需要共用輸入的 stick 和 press 介面。');
+  if (!stick || typeof input.press !== 'function' || typeof input.setHeld !== 'function') {
+    if (forced || media.matches) console.warn('觸控操作需要共用輸入的 stick、press 和 setHeld 介面。');
     return;
   }
 
@@ -18,7 +18,8 @@ export function initTouchControls(game, root, dragCamera) {
     <div class="w-touch-actions" role="group" aria-label="觸控操作">
       <div class="w-touch-secondary">
         <button type="button" class="w-touch-button" data-code="Tab">鎖定</button>
-        <button type="button" class="w-touch-button" data-code="ShiftLeft">閃避</button>
+        <button type="button" class="w-touch-button" data-code="ShiftLeft">翻滾</button>
+        <button type="button" class="w-touch-button w-touch-jump" data-code="Space" aria-label="跳，按住滑翔">跳</button>
       </div>
       <button type="button" class="w-touch-button w-touch-attack" data-code="KeyJ">攻擊</button>
     </div>`;
@@ -26,8 +27,10 @@ export function initTouchControls(game, root, dragCamera) {
 
   const base = controls.querySelector('.w-touch-stick');
   const thumb = controls.querySelector('.w-touch-thumb');
+  const jumpButton = controls.querySelector('.w-touch-jump');
   let stickPointer = null;
   let lookPointer = null;
+  let jumpPointer = null;
   let lastX = 0;
   let lastY = 0;
   let ended = false;
@@ -56,6 +59,15 @@ export function initTouchControls(game, root, dragCamera) {
   function resetPointers() {
     resetStick();
     resetLook();
+    resetJump();
+  }
+
+  function resetJump() {
+    if (jumpPointer === null) return;
+    const id = jumpPointer;
+    jumpPointer = null;
+    input.setHeld('Space', false);
+    if (jumpButton.hasPointerCapture(id)) jumpButton.releasePointerCapture(id);
   }
 
   function syncVisibility() {
@@ -109,6 +121,9 @@ export function initTouchControls(game, root, dragCamera) {
     canvas.addEventListener(type, (event) => {
       if (event.pointerId === lookPointer) resetLook();
     });
+    jumpButton.addEventListener(type, (event) => {
+      if (event.pointerId === jumpPointer) resetJump();
+    });
   }
 
   controls.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -116,6 +131,12 @@ export function initTouchControls(game, root, dragCamera) {
     button.addEventListener('pointerdown', (event) => {
       if (!canInteract() || event.button !== 0) return;
       event.preventDefault();
+      if (button === jumpButton) {
+        if (jumpPointer !== null) return;
+        jumpPointer = event.pointerId;
+        jumpButton.setPointerCapture(jumpPointer);
+        input.setHeld('Space', true);
+      }
       input.press(button.dataset.code);
     });
     button.addEventListener('click', (event) => {
@@ -137,5 +158,6 @@ export function initTouchControls(game, root, dragCamera) {
   }
   game.events.on('game:won', endControls);
   game.events.on('game:lost', endControls);
+  game.events.on('player:died', endControls);
   syncVisibility();
 }

@@ -13,12 +13,16 @@ const TOON_PROPERTIES = [
   'displacementBias', 'alphaMap', 'wireframe', 'wireframeLinewidth', 'fog',
 ];
 
+export function toonMaterial(parameters) {
+  return new THREE.MeshToonMaterial({ gradientMap, ...parameters });
+}
+
 export function applyToonMaterial(object) {
   const materials = new Map();
   function convert(source) {
     if (source.isMeshToonMaterial) return source;
     if (!materials.has(source)) {
-      const toon = new THREE.MeshToonMaterial({ gradientMap });
+      const toon = toonMaterial();
       // 先保留透明、裁切與深度設定，再複製卡通材質支援的顏色和貼圖。
       THREE.Material.prototype.copy.call(toon, source);
       for (const key of TOON_PROPERTIES) {
