@@ -85,7 +85,7 @@ game.input.stick                  // { x, y }，虛擬搖桿，各 -1 到 1；x 
 | Tab | 鎖定怪物 | 甲 |
 | Space | 跳；在空中按住＝滑翔（手上拿滑翔道具時） | 甲 |
 | Shift | 翻滾（閃避） | 甲 |
-| 1 到 6 | 換武器 | 丙 |
+| 1 到 8 | 換武器 | 丙 |
 | F | 開關鍛造台 | 丙 |
 | R | 保留給乙 | 乙 |
 
@@ -111,7 +111,7 @@ player.takeDamage(amount) // 扣血。乙的怪物打到主角時呼叫
 
 `playAction` 要支援的名稱（定義在 `core/rules.js` 的 `PLAYER_ACTIONS`）：
 
-`idle`、`run`、`attack_smash`、`attack_slash`、`attack_shoot`、`attack_magic`、`hit`、`die`、`roll`、`jump`、`fall`、`glide`
+`idle`、`run`、`attack_smash`、`attack_slash`、`attack_shoot`、`attack_magic`、`hit`、`die`、`roll`、`jump`、`fall`、`glide`、`climb`、`fly`
 
 手上武器的擺放約定：武器的握柄在原點，武器本體沿著 +Y 往上延伸。甲要讓 `handSlot` 的原點在手掌心，+Y 是武器指向的方向。
 
@@ -177,7 +177,7 @@ monster.zone      // 這隻怪屬於哪一層（zone 物件）。怪物只在自
 ## game.inventory 與武器（丙提供）
 
 ```js
-inventory.weapons    // 武器陣列，最多 6 把
+inventory.weapons    // 武器陣列，最多 8 把
 inventory.index      // 目前選的是第幾把
 inventory.current    // 目前的武器。身上沒有武器時是「拳頭」，永遠不會是 null
 inventory.add(weapon)   // 加一把，滿了回傳 false
@@ -203,8 +203,29 @@ weapon.modelUrl      // 立體模型的網址，沒有就是空字串
 weapon.is3D          // 立體模型是否已經載入（鍛造後要等二三十秒才會變成 true）
 weapon.object3D      // 拿在手上的模型。先是一片貼圖的平面，立體模型好了會自動換上
 weapon.use           // 'weapon'（武器）| 'glide'（滑翔道具，例如雨傘、降落傘）| 'bounce'（彈跳道具，例如彈簧、彈跳床）
+weapon.mode          // 怎麼拿、怎麼用，見下面「六種用法」
+weapon.makeProp()    // 丙提供。回傳一個新的 Object3D：這樣東西「立在地上」的樣子，底部在原點。放置型最寬 1.8 公尺，攀爬型高 5 公尺（userData.height 是實際高度）
 weapon.item          // 原本的物品名稱，例如「折疊雨傘」。結算畫面用
 ```
+
+## 六種用法（weapon.mode）
+
+玩家畫什麼都可以，但東西在遊戲裡的用法只有這六種。AI 讀圖時選一種，行為和動作都是事先做好的，生成的模型只是外觀。
+
+| `use` | `mode` | 例子 | 放在哪裡（誰負責） | 怎麼運作（甲負責） |
+|---|---|---|---|---|
+| weapon | grip | 劍、錘、杖 | 手握底端（丙） | 攻擊 |
+| weapon | palm | 手裡劍、書、球 | 手掌，東西露在手的外側（丙） | 攻擊 |
+| glide | overhead | 雨傘、降落傘 | 手上，滑翔時舉在頭頂（甲） | 空中按住 Space 滑翔 |
+| glide | back | 翅膀、披風 | `player.backSlot`（丙掛上去） | 同上 |
+| bounce | grip | 彈簧鞋 | 手上（丙） | 拿著時跳躍高度約 5 公尺 |
+| bounce | place | 跳床、彈簧墊 | 平常拿在手上；按攻擊鍵時甲用 `weapon.makeProp()` 放在主角前方 1.2 公尺的地上 | 踩上去被彈高約 6 公尺。一把道具同時只有一個放在場上，再按一次會移到新位置。每彈一次發 `item:used` |
+| bounce | climb | 梯子、繩梯 | 平常拿在手上；面對岩壁 2.5 公尺內按攻擊鍵時，甲用 `weapon.makeProp()` 把它斜靠在岩壁上 | 走到梯子前按住前進就往上爬（播 `climb`），到頂自動站上去。架設時發一次 `item:used` |
+| bounce | back | 火箭、氣球 | `player.backSlot`（丙掛上去） | 按住 Space 往上升（約 4 公尺/秒，最多 2.2 秒，落地後才能再用，播 `fly`），可以水平移動。每次起飛發 `item:used` |
+
+- 放置型、攀爬型的道具被選取時，按攻擊鍵是「使用道具」，不發 `player:attack`。
+- `player.backSlot`：甲提供，掛在主角上背部的節點，+Y 朝上、+Z 朝背後，一單位是一公尺。丙會把背負型道具的模型放在它底下。
+- 主角動作多兩個：`climb`（攀爬，可循環）、`fly`（背著東西上升，可循環）。
 
 ## 規則（core/rules.js）
 

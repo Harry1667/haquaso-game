@@ -252,7 +252,7 @@ export function createForgePanel(opts) {
       let imageUrl;
       let drawFailed = '';
       try {
-        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, use: info.use, ticket: info.ticket, style: 'cel' });
+        const r = await postJson('/api/draw', { image: dataUrl, source: info.source, item: info.item, weapon_kind: info.weapon_kind, element: info.element, design: info.design, attack_style: info.attack_style, use: info.use, mode: info.mode, ticket: info.ticket, style: 'cel' });
         imageUrl = r.image;
       } catch (err) {
         // 畫不出來不影響遊戲：改用攻擊方式的圖示，武器照樣能用
@@ -315,7 +315,7 @@ export function createForgePanel(opts) {
       `<span class="f-chip">${esc(info.weapon_kind)}</span>` +
       `<span class="f-chip">${esc(info.element)}屬性</span>` +
       (info.use === 'glide' ? '<span class="f-chip f-chipstyle">🪂 滑翔道具：跳起來後按住空白鍵</span>'
-        : info.use === 'bounce' ? '<span class="f-chip f-chipstyle">🌀 彈跳道具：拿著它跳得特別高</span>'
+        : info.use === 'bounce' ? `<span class="f-chip f-chipstyle">${{ place: '🛝 放置道具：按攻擊鍵放在地上，踩上去會彈起來', climb: '🪜 攀爬道具：面對岩壁按攻擊鍵架上去，往前走就能爬', back: '🚀 飛行道具：按住空白鍵往上飛' }[info.mode] || '🌀 彈跳道具：拿著它跳得特別高'}</span>`
         : `<span class="f-chip f-chipstyle">${STYLE_ICON[info.attack_style]} ${STYLE_LABEL[info.attack_style]}</span>`) +
       `<span class="f-from">原本是：${esc(info.item)}（${esc(info.source)}）</span>`;
     $('.f-pips').innerHTML = Array.from({ length: 10 }, (_, i) => `<i class="${i < info.attack ? 'f-on' : ''}"></i>`).join('');

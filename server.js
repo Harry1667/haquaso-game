@@ -19,11 +19,13 @@ const VISION_MODEL = process.env.OPENAI_MODEL || 'gpt-6.1-terra';
 const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare';
 const ATTACK_STYLES = ['smash', 'slash', 'shoot', 'magic'];
 const USES = ['weapon', 'glide', 'bounce'];
+// 東西在遊戲裡怎麼拿、怎麼用。每一種在遊戲裡有事先做好的行為和動作，生成的模型只是外觀
+const MODES = { weapon: ['grip', 'palm'], glide: ['overhead', 'back'], bounce: ['place', 'climb', 'back', 'grip'] };
 // 鍛造爐旁邊的關卡需要什麼。前端把代號傳來，這裡換成給 AI 看的話
 const NEED_TEXT = {
   smash: '玩家前面的路被一塊大岩石擋住，需要能敲碎它的鈍器。這樣東西如果說得通，就優先做成 smash 類的武器（錘、棒、槌）。',
   glide: '玩家前面是一道斷崖，需要「能讓人慢慢飄過去的東西」。這樣東西只要說得通能兜風或撐開（雨傘、塑膠袋、外套、毯子、紙、扇子、氣球、帽子等），就把 use 選成 glide。',
-  bounce: '玩家前面是一道很高的岩壁，需要「能把人彈高的東西」。這樣東西只要說得通有彈性或能彈跳（彈簧、橡皮筋、球、床墊、枕頭、海綿、拖鞋、彈性髮圈等），就把 use 選成 bounce。',
+  bounce: '玩家前面是一道 4 公尺高的岩壁，需要「能讓人上去的東西」。這樣東西只要說得通能把人彈高（彈簧、球、床墊、枕頭、海綿、跳床）、能讓人爬上去（梯子、繩子、椅子、長棍、尺、筷子、皮帶）、或能帶人飛起來（火箭、氣球、瓶子當噴射器、風扇、吹風機），就把 use 選成 bounce。',
 };
 
 // 生圖設定。措辭用「冒險遊戲裝備」而不是「把日常物品變成武器」：
@@ -122,13 +124,19 @@ const SYSTEM_PROMPT = `你是一款奇幻冒險遊戲裡的「傳奇鍛造師」
 7. use 是這樣東西在遊戲裡的用途，三選一：
    - weapon：武器。絕大多數的東西都是這個。
    - glide：滑翔道具，能讓人從高處慢慢飄下來。例如降落傘、滑翔翼、風箏、翅膀、披風。
-   - bounce：彈跳道具，能把人彈得很高。例如彈簧、彈跳床、跳跳球、彈簧鞋。
+   - bounce：上升道具，能讓人到高的地方。例如彈簧、彈跳床、梯子、繩索、火箭、氣球。
    沒有特別提示時，只有東西本身明顯就是這類（或玩家畫的就是這類）才選 glide 或 bounce；雨傘、寶特瓶這些照常當武器。
    選 glide 或 bounce 時：weapon_kind 寫道具的種類（例如「滑翔傘」「彈簧靴」），weapon_name、skill_name、skill_desc 也要是道具的感覺，attack 一律給 1，
    attack_style 選 smash，design 的第②點改寫「道具的主體長什麼樣」（例如撐開的大傘面、粗大的金屬彈簧）。
+8. mode 是這樣東西怎麼拿、怎麼用，依 use 從下面選一個：
+   - use 是 weapon：grip（有握柄，握在底端：劍、錘、杖、槍、弓）或 palm（沒有握柄，拿在手掌上：手裡劍、飛鏢、書、球、圓盤、盾）。
+   - use 是 glide：overhead（雙手舉在頭上：雨傘、降落傘、風箏、大布）或 back（背在背上：翅膀、披風、滑翔翼）。
+   - use 是 bounce：place（放在地上踩上去彈起來：跳床、彈簧墊、床墊、氣墊）、climb（靠在牆上爬上去：梯子、繩梯、藤蔓、長桿）、
+     back（背在背上或抓著往上飛：火箭、噴射背包、氣球、竹蜻蜓）、grip（穿在腳上或握在手上：彈簧鞋、彈簧杖）。
+   手繪時以玩家畫的東西為準：畫跳床就是 place，畫梯子就是 climb，畫火箭就是 back。
 
 只輸出 JSON：
-{"use":"weapon|glide|bounce","item":"你看到的東西","source":"實物 或 手繪 或 看不出來","weapon_name":"","weapon_kind":"武器種類","element":"屬性，2到3個字","attack_style":"smash|slash|shoot|magic","attack":數字,"skill_name":"","skill_desc":"","reason":"","design":""}`;
+{"use":"weapon|glide|bounce","mode":"grip|palm|overhead|back|place|climb","item":"你看到的東西","source":"實物 或 手繪 或 看不出來","weapon_name":"","weapon_kind":"武器種類","element":"屬性，2到3個字","attack_style":"smash|slash|shoot|magic","attack":數字,"skill_name":"","skill_desc":"","reason":"","design":""}`;
 
 async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
   // 玩家填的「這是什麼」只當成辨認物品的線索，不能改變評分規則
@@ -169,6 +177,7 @@ async function forgeWeapon(apiKey, imageDataUrl, hint = '', need = '') {
   const use = USES.includes(w.use) ? w.use : 'weapon';
   return {
     use,
+    mode: MODES[use].includes(w.mode) ? w.mode : MODES[use][0],
     item: String(w.item || '不明物體'),
     source: String(w.source || '看不出來'),
     weapon_name: String(w.weapon_name || '無名之物'),
@@ -227,10 +236,14 @@ async function requestFromText(apiKey, prompt) {
 // 畫武器圖的設計規則（使用者定的四條）：
 // 一、原物變成握柄或核心零件  二、戰鬥部位是真正的武器
 // 三、物品的聯想變成屬性特效  四、真實文字和商標換成符文
-function buildPrompt({ source, item, weapon_kind, element, design, style, use }) {
+function buildPrompt({ source, item, weapon_kind, element, design, style, use, mode }) {
   const styleText = IMAGE_STYLES[style] || IMAGE_STYLES.cel;
   // 道具不是武器：主體要畫成撐開的傘面、大彈簧這類看得出用途的樣子
-  const part = use === 'glide' ? '主體是撐開的、能兜住風的奇幻滑翔道具造型（傘面、翼膜或布幔），用布料、皮革、金屬骨架打造。'
+  const part = mode === 'place' ? '主體是放在地上、讓人踩上去彈起來的奇幻彈跳裝置（有彈性的墊面、底下是粗大的金屬彈簧或支架），從斜上方 30 度看，整個裝置完整、穩穩地立著。'
+    : mode === 'climb' ? '主體是可以靠在牆上往上爬的奇幻攀爬工具（梯子、繩梯或有踏點的長桿），又高又窄，筆直直立，從正面看，上下兩端都完整入鏡。'
+    : mode === 'back' && use === 'bounce' ? '主體是可以背在背上、帶人往上飛的奇幻飛行裝置（火箭、噴射筒或一束氣球），筆直直立，噴口或綁繩在正下方。'
+    : mode === 'back' ? '主體是可以背在背上的奇幻滑翔裝置（一對展開的翅膀或翼膜），左右對稱展開，從正面看。'
+    : use === 'glide' ? '主體是撐開的、能兜住風的奇幻滑翔道具造型（傘面、翼膜或布幔），用布料、皮革、金屬骨架打造。'
     : use === 'bounce' ? '主體是看得出彈力的奇幻彈跳道具造型（粗大的金屬彈簧、有彈性的墊面），用金屬和皮革打造。'
     : '戰鬥部位是真正的奇幻裝備造型，用金屬、礦石、水晶打造，戰鬥部位上不要出現原物的造型。';
   if (source === '手繪') {
@@ -460,12 +473,12 @@ async function main() {
         const cleanHint = String(hint || '').replace(/[\r\n「」"'`]/g, ' ').trim().slice(0, 20);
         // 圖片只轉交給 OpenAI，不寫進硬碟；log 只記鑑定結果的文字
         const r = await forgeWeapon(apiKey, image, cleanHint, String(need || ''));
-        console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${cleanHint ? `玩家說：${cleanHint}｜` : ''}${r.item}（${r.source}）→ ${r.use === 'weapon' ? '' : `【${r.use}】`}${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
+        console.log(`[${now()}] 鍛造 ${(r.ms / 1000).toFixed(1)} 秒｜${cleanHint ? `玩家說：${cleanHint}｜` : ''}${r.item}（${r.source}）→ 【${r.use}/${r.mode}】${r.weapon_name}｜${r.weapon_kind}｜${r.element}｜${r.attack_style}｜攻擊 ${r.attack}｜技能 ${r.skill_name}：${r.skill_desc}｜${r.reason}｜設計：${r.design}`);
         // 實物才進快取。做過的就沿用當時的屬性和攻擊方式，才會和存好的武器圖一致
         if (r.source === '實物' && r.weapon_name !== '空氣') {
           const key = cacheKey(r.item, r.weapon_kind);
           const hit = cacheIndex[key];
-          if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style, use: hit.use || 'weapon' });
+          if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style, use: hit.use || 'weapon', mode: hit.mode || r.mode });
           r.ticket = makeTicket(key);
         }
         sendJson(res, 200, r);
@@ -492,11 +505,11 @@ async function main() {
           return;
         }
         const clip = (v, n) => String(v || '').slice(0, n);
-        const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20), use: USES.includes(d.use) ? d.use : 'weapon' };
+        const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20), use: USES.includes(d.use) ? d.use : 'weapon', mode: clip(d.mode, 10) };
         const r = await drawWeapon(apiKey, info, d.image);
         if (key && info.source === '實物') {
           await writeCached(key, 'png', r.image);
-          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, model: false, at: new Date().toISOString() };
+          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, mode: info.mode, model: false, at: new Date().toISOString() };
           await saveCacheIndex();
         }
         console.log(`[${now()}] 畫圖 ${(r.ms / 1000).toFixed(1)} 秒｜${info.source}｜${info.item} → ${info.weapon_kind}｜${info.style || 'cel'}${r.fallback ? '｜重畫被安全系統擋下，改用文字描述畫' : ''}`);

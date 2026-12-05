@@ -13,7 +13,9 @@ const DEV_WEAPONS = [
   { name: '轉運金鏢', kind: '手裡劍', element: '鋼', attackStyle: 'shoot', attack: 5, skillName: '財神旋風', imageUrl: '/assets/weapons/dev-shuriken.png', modelUrl: '/assets/weapons/dev-shuriken.glb' },
   // 兩個測試道具（沒有圖檔，用符號代替）
   { name: '乘風滑翔傘', kind: '滑翔傘', element: '風', attackStyle: 'smash', attack: 1, skillName: '御風而行', use: 'glide', item: '雨傘', durability: 8 },
-  { name: '彈力爆發靴', kind: '彈簧靴', element: '鋼', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', item: '彈簧', durability: 8, modelUrl: '/assets/weapons/dev-spring.glb' }, // 模型是 Ethan 做的
+  { name: '彈力爆發靴', kind: '彈簧靴', element: '鋼', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', mode: 'place', item: '彈簧', durability: 8, modelUrl: '/assets/weapons/dev-spring.glb' }, // 模型是 Ethan 做的
+  { name: '登天竹梯', kind: '梯子', element: '草', attackStyle: 'smash', attack: 1, skillName: '步步高升', use: 'bounce', mode: 'climb', item: '尺', durability: 8 },
+  { name: '衝天小火箭', kind: '火箭', element: '火', attackStyle: 'smash', attack: 1, skillName: '一飛沖天', use: 'bounce', mode: 'back', item: '寶特瓶', durability: 8 },
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
@@ -27,6 +29,7 @@ let toasts;
 let startHint;
 const TOAST_MS = 4500;
 let nextId = 1;
+const backHolder = new THREE.Group(); // 掛在主角背上，背負型的道具放這裡
 const holder = new THREE.Group(); // 掛在主角手上，裡面放目前武器的模型
 const loader = new THREE.TextureLoader();
 const gltfLoader = new GLTFLoader();
@@ -78,7 +81,7 @@ function addForgedWeapon(info, imageUrl) {
   const inv = game.inventory;
   const weapon = makeWeapon({
     name: info.weapon_name, kind: info.weapon_kind, element: info.element, attackStyle: info.attack_style,
-    attack: info.attack, skillName: info.skill_name, imageUrl, use: info.use, item: info.item,
+    attack: info.attack, skillName: info.skill_name, imageUrl, use: info.use, mode: info.mode, item: info.item,
   });
   weapon.skillDesc = info.skill_desc;
   if (inv.weapons.length >= MAX_WEAPONS) {
@@ -89,7 +92,7 @@ function addForgedWeapon(info, imageUrl) {
   inv.add(weapon);
   inv.select(inv.weapons.indexOf(weapon));
   if (weapon.use === 'glide') toast('🪂 滑翔道具：拿在手上，跳起來後按住空白鍵就能飄');
-  else if (weapon.use === 'bounce') toast('🌀 彈跳道具：拿在手上跳，會跳得特別高');
+  else if (weapon.use === 'bounce') toast({ place: '🛝 放置道具：按攻擊鍵放在地上，踩上去會彈起來', climb: '🪜 攀爬道具：面對岩壁按攻擊鍵架上去，往前走就能爬', back: '🚀 飛行道具：拿著它按住空白鍵往上飛' }[weapon.mode] || '🌀 彈跳道具：拿在手上跳，會跳得特別高');
   return weapon;
 }
 
@@ -126,9 +129,11 @@ export function makeWeapon(data) {
     durability,
     maxDurability: durability,
     skillName: data.skillName || '',
-    use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 彈跳道具
+    use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 上升道具
+    // 怎麼拿、怎麼用：grip 握柄｜palm 手掌｜overhead 舉在頭上｜back 背在背上｜place 放在地上｜climb 靠牆攀爬
+    mode: data.mode || (data.use === 'glide' ? 'overhead' : 'grip'),
     item: data.item || '', // 原本是什麼東西
-    imageUrl: data.imageUrl || symbolImage(USE_ICON[data.use] || STYLE_ICON[data.attackStyle]),
+    imageUrl: data.imageUrl || symbolImage((data.use === 'bounce' && MODE_ICON[data.mode]) || USE_ICON[data.use] || STYLE_ICON[data.attackStyle]),
     modelUrl: data.modelUrl || '',
     is3D: false, // 立體模型載入完成後變成 true
     modelPending: false, // 立體模型正在後端製作中
@@ -136,10 +141,12 @@ export function makeWeapon(data) {
   };
   nextId += 1;
   weapon.object3D = buildWeaponObject(weapon);
+  weapon.makeProp = () => makeProp(weapon);
   return weapon;
 }
 
 const USE_ICON = { glide: '🪂', bounce: '🌀' };
+const MODE_ICON = { place: '🛝', climb: '🪜', back: '🚀' };
 // 沒有武器圖時，用一個符號當圖
 function symbolImage(symbol) {
   const c = document.createElement('canvas');
@@ -220,6 +227,26 @@ export async function setWeaponModel(weapon, url, group = weapon.object3D) {
   }
 }
 
+// 放置型、攀爬型的道具要擺在場景裡：複製一份外觀，整理成「底部在原點、立在地上」。
+// 放置型最寬 1.8 公尺；攀爬型高 5 公尺。甲拿到後自己決定放哪裡、轉哪個方向。
+function makeProp(weapon) {
+  const src = weapon.object3D.children[weapon.object3D.children.length - 1];
+  const copy = src.clone(true);
+  copy.position.set(0, 0, 0);
+  copy.rotation.set(0, 0, 0);
+  copy.scale.set(1, 1, 1);
+  const wrap = new THREE.Group();
+  wrap.add(copy);
+  const box = new THREE.Box3().setFromObject(copy);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  copy.position.set(-center.x, -box.min.y, -center.z);
+  const scale = weapon.mode === 'climb' ? 5 / Math.max(size.y, 0.001) : 1.8 / Math.max(size.x, size.z, 0.001);
+  wrap.scale.setScalar(scale);
+  wrap.userData.height = size.y * scale;
+  return wrap;
+}
+
 // 把外部來的模型整理成約定的樣子：握柄在原點、本體往 +Y 延伸、大小固定
 function normalizeModel(model) {
   const box = new THREE.Box3().setFromObject(model);
@@ -297,7 +324,11 @@ function createInventory() {
 function refresh() {
   const { current } = game.inventory;
   holder.clear();
-  if (current.object3D) holder.add(current.object3D);
+  backHolder.clear();
+  // 背負型的道具掛在背上，其他的拿在手上
+  const onBack = current.mode === 'back' && game.player?.backSlot;
+  if (onBack && backHolder.parent !== game.player.backSlot) game.player.backSlot.add(backHolder);
+  if (current.object3D) (onBack ? backHolder : holder).add(current.object3D);
   renderBar();
   game.events.emit('weapon:changed', { weapon: current });
 }
