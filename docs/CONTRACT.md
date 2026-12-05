@@ -38,9 +38,9 @@ export function update(dt) {}        // 每一格呼叫。dt 是秒，最大 0.0
 ## 座標與單位
 
 - 1 單位是 1 公尺。主角身高約 1.7。
-- Y 軸朝上，地面是 Y = 0。
+- Y 軸朝上。地面高度不再固定是 0：場景是一座山，四層平台一層比一層高，用 `game.world.groundHeight(x, z)` 查。
 - 模型的正面朝 +Z。轉向用 `object3D.rotation.y = Math.atan2(方向.x, 方向.z)`。
-- 場地是以原點為中心、半徑 28 的圓。
+- 每一層平台本身是平的（同一層裡高度都一樣），層與層之間用石階、坡道連接。詳見下面「山與關卡」。
 
 ## game 物件
 
@@ -83,7 +83,8 @@ game.input.stick                  // { x, y }，虛擬搖桿，各 -1 到 1；x 
 | Q、E、方向鍵左右、滑鼠右鍵拖曳 | 轉鏡頭 | 甲 |
 | J、滑鼠左鍵 | 攻擊 | 甲 |
 | Tab | 鎖定怪物 | 甲 |
-| Space、Shift | 保留給甲（跳、閃避） | 甲 |
+| Space | 跳；在空中按住＝滑翔（手上拿滑翔道具時） | 甲 |
+| Shift | 翻滾（閃避） | 甲 |
 | 1 到 5 | 換武器 | 丙 |
 | F | 開關鍛造台 | 丙 |
 | R | 保留給乙 | 乙 |
@@ -102,22 +103,52 @@ player.alive        // 是否活著
 player.isAttacking  // 是否正在攻擊動作中
 player.currentAction // 目前的動作名稱
 player.lockTarget   // 鎖定的怪物物件，沒有就是 null
+player.grounded     // 是否站在地上（跳、掉落、滑翔時是 false）
+player.zone         // 目前所在的那一層（game.world.zones 裡的物件），在石階上時是上一次所在的層
 player.playAction(name)   // 播動作，回傳動作長度（秒）
 player.takeDamage(amount) // 扣血。乙的怪物打到主角時呼叫
 ```
 
 `playAction` 要支援的名稱（定義在 `core/rules.js` 的 `PLAYER_ACTIONS`）：
 
-`idle`、`run`、`attack_smash`、`attack_slash`、`attack_shoot`、`attack_magic`、`hit`、`die`
+`idle`、`run`、`attack_smash`、`attack_slash`、`attack_shoot`、`attack_magic`、`hit`、`die`、`roll`、`jump`、`fall`、`glide`
 
 手上武器的擺放約定：武器的握柄在原點，武器本體沿著 +Y 往上延伸。甲要讓 `handSlot` 的原點在手掌心，+Y 是武器指向的方向。
 
-## game.world（甲提供）
+## game.world（甲提供）：山與關卡
 
 ```js
-game.world.radius     // 場地半徑
-game.world.obstacles  // [{ x, z, r }]，樹和石頭。乙的怪物移動時要避開
+game.world.groundHeight(x, z) // 那個位置的地面高度；沒有地面（懸崖外、斷崖中間）回傳 -Infinity
+game.world.obstacles          // [{ x, z, r }]，樹和石頭。乙的怪物移動時要避開
+game.world.zones              // 四層平台，由下到上，見下
+game.world.forges             // 鍛造爐，見下
+game.world.gates              // 擋路的關卡，見下
+game.world.radius             // 舊欄位，保留相容：目前所在那一層的半徑
 ```
+
+**四層平台 `zones`**（每一層是平的圓形或近似圓形平台）：
+
+```js
+zone.id       // 'tier1' | 'tier2' | 'tier3' | 'tier4'
+zone.name     // '山腳草地' | '橘樹林' | '遺跡' | '山頂'
+zone.center   // { x, y, z }，y 就是這一層的地面高度
+zone.radius   // 怪物可以活動的半徑（已經扣掉邊緣，怪物待在裡面不會掉下去）
+zone.spawns   // [{ x, z }]，至少 4 個，怪物的出生點，都在這一層上、離入口 6 公尺以上
+```
+
+**鍛造爐 `forges`**：`{ id, x, y, z, zone, need }`。`need` 是這座爐子旁邊的關卡需要的東西：`'smash' | 'bounce' | 'glide' | null`。丙只在主角離某座爐子 3.5 公尺內才讓鍛造台打開，並把 `need` 當成提示。
+
+**關卡 `gates`**：`{ id, need, position, open }`。全部由甲負責做出來、擋路、打開：
+
+| 位置 | 擋路的東西 | `need` | 怎麼過 |
+|---|---|---|---|
+| 第一層往第二層 | 裂開的大岩石擋住石階 | `smash` | 用敲擊武器打它（收到 `player:attack`、`weapon.attackStyle === 'smash'`、距離夠近），打 3 下碎掉。其他攻擊方式打上去要有「沒用」的回饋 |
+| 第二層往第三層 | 一道 4 公尺高的岩壁，沒有階梯 | `bounce` | 手上拿彈跳道具時跳躍高度變成約 5 公尺 |
+| 第三層往山頂 | 10 公尺寬的斷崖 | `glide` | 手上拿滑翔道具，跳出去後按住 Space 緩降飄過去 |
+
+主角掉出平台或掉進斷崖：甲把他放回掉下去之前最後站的地方，扣 10 點血。
+
+網址帶 `?tier=2`（或 3、4）時，甲讓主角直接從那一層的入口開始，前面的關卡視為已打開。測試用。
 
 ## game.monsters（乙提供）
 
@@ -136,7 +167,10 @@ monster.maxHp
 monster.weak      // 弱點的攻擊方式，傷害 2 倍
 monster.resist    // 抵抗的攻擊方式，傷害 0.5 倍
 monster.alive
+monster.zone      // 這隻怪屬於哪一層（zone 物件）。怪物只在自己那一層活動，position.y 等於 zone.center.y
 ```
+
+怪物分層出現：收到 `zone:entered` 才生出那一層的怪，不要一開始全部放在場上。第一層骷髏兵、第二層飛蟲、第三層幽靈、山頂是魔王（`type: 'boss'`）。
 
 死掉的怪留在陣列裡，`alive` 是 `false`。
 
@@ -148,6 +182,7 @@ inventory.index      // 目前選的是第幾把
 inventory.current    // 目前的武器。身上沒有武器時是「拳頭」，永遠不會是 null
 inventory.add(weapon)   // 加一把，滿了回傳 false
 inventory.select(i)     // 換成第 i 把
+inventory.forged     // 這一場鍛造過的全部武器和道具（包含已經用壞的），結算的「神兵圖鑑」用
 inventory.use(weapon)   // 扣一點耐久，歸零就壞掉。丙自己會在 player:attack 時呼叫，別人不用呼叫
 ```
 
@@ -167,6 +202,8 @@ weapon.imageUrl      // 武器圖（透明背景的 PNG）
 weapon.modelUrl      // 立體模型的網址，沒有就是空字串
 weapon.is3D          // 立體模型是否已經載入（鍛造後要等二三十秒才會變成 true）
 weapon.object3D      // 拿在手上的模型。先是一片貼圖的平面，立體模型好了會自動換上
+weapon.use           // 'weapon'（武器）| 'glide'（滑翔道具，例如雨傘、降落傘）| 'bounce'（彈跳道具，例如彈簧、彈跳床）
+weapon.item          // 原本的物品名稱，例如「折疊雨傘」。結算畫面用
 ```
 
 ## 規則（core/rules.js）
@@ -179,6 +216,7 @@ const { damage, multiplier } = calcDamage(weapon, monster);
 - 傷害 = 武器攻擊力 × 倍率。打中弱點 2 倍，被抵抗 0.5 倍，其他 1 倍。
 - `smash`、`slash` 是近戰，`shoot`、`magic` 是遠程。
 - 一把武器預設能用 6 下。
+- 道具（`use` 不是 `'weapon'`）也能拿來打，但攻擊力固定是 1。
 
 ## 事件
 
@@ -196,7 +234,11 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `player:died` | 甲 | `{}` | 主角血量歸零 |
 | `monster:hit` | 乙 | `{ monster, damage, multiplier, weapon }` | 怪物被打中 |
 | `monster:died` | 乙 | `{ monster }` | 怪物死掉 |
-| `game:won` | 乙 | `{}` | 全部怪物打倒 |
+| `game:won` | 乙 | `{}` | 魔王被打倒 |
+| `zone:entered` | 甲 | `{ zone }` | 主角第一次踏上某一層（每層只發一次；開場時第一層也會發） |
+| `gate:opened` | 甲 | `{ gate }` | 關卡被打開（岩石碎掉）或被通過 |
+| `item:used` | 甲 | `{ weapon }` | 主角用了一次道具（用滑翔道具飄了一次、用彈跳道具跳了一次）。丙收到後扣耐久 |
+| `player:fell` | 甲 | `{}` | 主角掉下去被放回原處 |
 | `game:lost` | 乙 | `{}` | 主角死掉後 |
 | `weapon:added` | 丙 | `{ weapon }` | 身上多了一把武器 |
 | `weapon:changed` | 丙 | `{ weapon }` | 手上的武器換了 |
