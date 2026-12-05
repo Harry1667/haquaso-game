@@ -132,6 +132,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   const checkpoint = { position: mountain.entries[startIndex].clone(), zone: game.world.zones[startIndex] };
   let reviveReady = true;
   let fallGrace = 0;
+  let fallingAnnounced = false; // 這次墜落已經叫過了
   let respawnLock = 0;
   let invulnerable = 0;
   const entered = new Set();
@@ -667,7 +668,15 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       stepPhysics(dx, dz, dt);
       turnTowardDesired(dt);
 
+      // 確定會掉到底（腳下沒有能站的地方）而且已經往下掉了一段：大叫一聲，每次墜落只叫一次
+      if (p.grounded) fallingAnnounced = false;
+      else if (!fallingAnnounced && !glide && verticalSpeed < 0 && p.position.y < lastGrounded.y - 1.2
+        && game.world.groundHeight(p.position.x, p.position.z) < Math.max(-5.35, lastGrounded.y - 9) + 0.5) {
+        fallingAnnounced = true;
+        game.events.emit('player:falling', {});
+      }
       if (!p.grounded && p.position.y < Math.max(-5.35, lastGrounded.y - 9)) {
+        fallingAnnounced = false;
         respawn();
         return null;
       }

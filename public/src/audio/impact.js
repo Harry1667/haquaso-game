@@ -4,6 +4,9 @@ const SOUNDS = {
   punch: { url: '/src/audio/assets/impact-punch.mp3', gap: 0.06 }, // 一般命中
   crit: { url: '/src/audio/assets/impact-crit.mp3', gap: 0.06 }, // 打中弱點、擊殺
   burst: { url: '/src/audio/assets/impact-burst.mp3', gap: 0.1 }, // 擊殺
+  crack: { url: '/src/audio/assets/impact-crack.mp3', gap: 0.06 }, // 打中弱點：中頻的敲裂聲，筆電喇叭也聽得到
+  shatter: { url: '/src/audio/assets/impact-shatter.mp3', gap: 0.1 }, // 擊殺：碎裂散落
+  scream: { url: '/src/audio/assets/player-fall-scream.mp3', gap: 1.5 }, // 主角掉下山的大叫
 };
 
 export function createImpactPlayer({ isAudible, getTime, playBuffer }) {

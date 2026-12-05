@@ -18,6 +18,13 @@
 - 開工前先 `git fetch origin && git merge origin/main`，手上有還沒提交的處決分鏡改動就丟掉（`git checkout -- <檔案>`），其他改動先提交再合併。
 
 
+### 06:40 追加（隊長 Harry 決定）
+- **`b-combat` 上 04:18 之後的三個提交不合進 main**（彈簧音效 `5e5e0df`、`66ce302`、暫停時音訊淡出 `6907b9c`）。要繼續做請先 `git fetch origin && git reset --hard origin/main` 之前跟隊長確認，或直接從 origin/main 開新分支。
+- 鍛造武器預設耐久 20 → 45，特殊道具大致加倍（`core/rules.js`）。
+- 主角掉下山會大叫：`world/index.js` 發 `player:falling`（已寫進 CONTRACT），`audio/impact.js` 播 `player-fall-scream.mp3`。
+- 進入某一層時，下一層的怪會先生成（`combat/index.js` 的 zone:entered），不在同一層的怪只待機。
+- 命中再疊中頻敲裂聲、擊殺疊碎裂聲；鍛造完成的粒子加倍、閃光與衝擊波加強（`forge/panel.js`）。
+
 ### 打擊感加重（06:10 追加，隊長 Harry 要求）
 - 畫面（`combat/index.js` 的 playHitFx、screenFlash）：一般命中也有 0.035 秒停頓、光環、白色火花與命中閃光；弱點命中停頓 0.07 → 0.11 秒，粒子、震動、光環都放大。
 - 聲音（新檔 `audio/impact.js` 加三個 `assets/impact-*.mp3`）：一般命中疊重拳、弱點疊暴擊、擊殺疊爆裂。合併時這幾段請保留。

@@ -76,3 +76,5 @@
 ## 打擊加重層（12/6 隊長加）
 
 `impact-punch.mp3`、`impact-crit.mp3`、`impact-burst.mp3`：用 earshot（https://github.com/Leonxlnx/earshot）在本機產生，目錄名稱分別是 `hit/punch`、`hit/crit`、`explosion/small`，seed 7、單聲道。該工具說明寫明產生的聲音可自由使用。
+
+`impact-crack.mp3`（hit/wood）、`impact-shatter.mp3`（break/rock）、`player-fall-scream.mp3`（scream/person，用 ffmpeg 降低音高並縮短）：同樣用 earshot 產生，seed 7 與 3。

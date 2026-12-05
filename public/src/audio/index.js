@@ -1232,7 +1232,7 @@ export async function init(g) {
       weaponImpact(weapon, kind);
     });
     // 加重層：一般命中一記重拳，打中弱點換成更沉的暴擊（被擋住不加，才分得出來）
-    if (kind === 'weak') impactPlayer.play('crit', { gain: 0.34 });
+    if (kind === 'weak') { impactPlayer.play('crit', { gain: 0.34 }); impactPlayer.play('crack', { gain: 0.3, playbackRate: 1.25 }); }
     else if (kind === 'normal') impactPlayer.play('punch', { gain: 0.22 });
     // 怪物層有自己的去重，不因同格另一種怪已被命中而消失；弱點識別和武器先占聲部。
     monsterPlayer.play(monster);
@@ -1245,6 +1245,7 @@ export async function init(g) {
     if (finisherAudio.playing) return;
     // 擊殺：爆裂聲加一記降了音高的暴擊，配合畫面定格
     impactPlayer.play('burst', { gain: 0.42 });
+    impactPlayer.play('shatter', { gain: 0.34, delay: 0.03 });
     impactPlayer.play('crit', { gain: 0.3, playbackRate: 0.78, delay: 0.015 });
     cue('death', () => {
       thud(125, 0.07, 0.2);
@@ -1290,6 +1291,7 @@ export async function init(g) {
     notes([62, 69], 0.15, 0.045);
   }, 0.3));
   game.events.on('gate:hit', () => interaction('gate-hit', 0.12));
+  game.events.on('player:falling', () => { impactPlayer.play('scream', { gain: 0.5 }); });
   game.events.on('player:fell', () => {
     resetMotion();
     utilityAudio.reset();

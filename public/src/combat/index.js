@@ -111,6 +111,10 @@ export async function init(g) {
       console.error(`[combat] ${zone.id} 生怪失敗：`, error);
       showTip('怪物載入失敗，請重新整理頁面。', 10);
     });
+    // 順便把下一層的怪先放好，爬上去時怪已經在那裡，不會踏上平台才突然冒出來。
+    // 不在同一層的怪只會待在出生點，不會攻擊。
+    const next = game.world.zones[game.world.zones.indexOf(zone) + 1];
+    if (next) spawnZone(next).catch((error) => console.error(`[combat] ${next.id} 提早生怪失敗：`, error));
   });
   initStatus({
     showText,
