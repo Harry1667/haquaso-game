@@ -54,7 +54,7 @@ export async function loadHero() {
 
   const mixer = new THREE.AnimationMixer(model);
   const actions = new Map();
-  for (const name of [...PLAYER_ACTIONS, ...Object.keys(OPTIONAL_CLIPS)]) {
+  for (const name of new Set([...PLAYER_ACTIONS, ...Object.keys(OPTIONAL_CLIPS)])) {
     let source = THREE.AnimationClip.findByName(animations, name);
     if ((!source || source.duration <= 0) && OPTIONAL_CLIPS[name]) {
       source = THREE.AnimationClip.findByName(animations, OPTIONAL_CLIPS[name]);

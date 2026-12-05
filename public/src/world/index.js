@@ -9,7 +9,9 @@ import { initTouchControls } from './touch.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
-const TURN_SPEED = Math.PI / 0.12;
+// 空中只能小幅修正方向，不能急轉彎。
+const AIR_CONTROL = 0.3;
+const TURN_SPEED = Math.PI / 0.1;
 const PLAYER_RADIUS = 0.5;
 const GRAVITY = 24;
 const JUMP_HEIGHT = 1.3;
@@ -74,9 +76,9 @@ export async function init(g) {
 export function update(dt) {
   cameraRig.updateControls(dt);
   props.update(dt);
-  const moving = player.update(dt);
+  const move = player.update(dt);
   mountain.update(dt, player);
-  cameraRig.update(dt, moving);
+  cameraRig.update(dt, move);
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {
@@ -100,6 +102,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   const wallRay = new THREE.Raycaster();
   const glideDirection = new THREE.Vector3();
   const exhaust = new THREE.Vector3();
+  const cameraMove = { forward: 0, side: 0 };
   const lastGrounded = object3D.position.clone();
   const entered = new Set();
   const originalColors = new Map([...bodyMaterials].map((mat) => [mat, [mat.color.clone(), mat.emissive.clone()]]));
@@ -411,7 +414,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         advanceAnimation(dt);
         poseEquipment(0, 0);
         updateFuel(false);
-        return false;
+        return null;
       }
 
       const { input } = game;
@@ -425,11 +428,23 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       const side = keySide + stickX;
       const strength = Math.min(1, Math.hypot(forward, side));
       const moving = strength > 0;
-      const yaw = cameraRig.getMoveYaw(keyForward, keySide, stickX !== 0 || stickY !== 0);
+      let lockPull = 0;
       if (moving) {
-        const fx = -Math.sin(yaw);
-        const fz = -Math.cos(yaw);
-        direction.set(fx * forward - fz * side, 0, fz * forward + fx * side).normalize();
+        // 每一格都以當下的鏡頭方向算前後左右；鎖定敵人時改成對著目標前進後退、左右橫移。
+        let fx = -Math.sin(cameraRig.yaw);
+        let fz = -Math.cos(cameraRig.yaw);
+        if (p.lockTarget) {
+          aim.subVectors(p.lockTarget.position, p.position).setY(0);
+          const gap = aim.length();
+          if (gap > 0.3) {
+            aim.divideScalar(gap);
+            fx = aim.x;
+            fz = aim.z;
+            // 橫移是沿著切線走，每一格會稍微遠離目標；補一點向內的量，繞圈時距離才不變。
+            lockPull = Math.abs(side) * MOVE_SPEED * dt / (2 * gap);
+          }
+        }
+        direction.set(fx * (forward + lockPull) - fz * side, 0, fz * (forward + lockPull) + fx * side).normalize();
       }
 
       rollCooldown = Math.max(0, rollCooldown - dt);
@@ -441,7 +456,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       if (climb) {
         stepClimb(Math.abs(forward) > 0.15 ? forward : 0, dt);
         updateFuel(hasRocket);
-        return true;
+        return null;
       }
 
       const jumpPressed = input.pressed('Space');
@@ -479,14 +494,21 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         game.events.emit('item:used', { weapon });
       }
       const moveSpeed = flying ? FLIGHT_SPEED : MOVE_SPEED;
-      velocityChange.copy(direction).multiplyScalar(moveSpeed * strength).sub(velocity);
-      velocity.add(velocityChange.clampLength(0, MOVE_ACCELERATION * dt)).clampLength(0, moveSpeed);
+      const airborne = !p.grounded && !flying;
+      // 空中沒有輸入時保留起跳的水平速度；有輸入時只用三成的加速度修正。
+      if (!airborne || moving) {
+        const acceleration = MOVE_ACCELERATION * (airborne ? AIR_CONTROL : 1);
+        velocityChange.copy(direction).multiplyScalar(moveSpeed * strength).sub(velocity);
+        velocity.add(velocityChange.clampLength(0, acceleration * dt));
+      }
+      velocity.clampLength(0, moveSpeed);
 
       if (!roll && !attack) {
         if (p.lockTarget && !glide && !flying) faceToward(p.lockTarget.position);
         else if (moving) desiredFacing.copy(direction);
 
-        if (!glide && !flying && !jump && weapon && (input.pressed('KeyJ') || input.mouse.clicked)) {
+        const attackPressed = input.pressed('KeyJ') || (input.mouse.clicked && !cameraRig.swallowClick);
+        if (!glide && !flying && !jump && weapon && attackPressed) {
           if (canPlace(weapon)) {
             props.place(weapon, p);
           } else {
@@ -544,7 +566,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
 
       if (!p.grounded && p.position.y < Math.max(-5.35, lastGrounded.y - 9)) {
         respawn();
-        return false;
+        return null;
       }
       updateZone();
 
@@ -576,7 +598,12 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         }
       }
       updateFuel(hasRocket);
-      return moving || flying || glide || Boolean(roll);
+      // 回傳以鏡頭為準的移動輸入，給鏡頭的輔助轉向用；鎖定、翻滾、滑翔、飛行時不輔助。
+      if (!moving || !p.grounded || roll || p.lockTarget) return null;
+      const length = Math.max(1, Math.hypot(forward, side));
+      cameraMove.forward = forward / length;
+      cameraMove.side = side / length;
+      return cameraMove;
     },
   };
   p.playAction('idle');
@@ -625,7 +652,7 @@ function buildHud() {
   root.innerHTML = `
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
-    <div class="w-keys">WASD 移動　Space 跳／滑翔　Shift 翻滾　Q / E 轉鏡頭　Tab 鎖定　J 或點擊 攻擊　1–8 換武器　F 鍛造</div>
+    <div class="w-keys">WASD 移動　滑鼠 轉鏡頭（點畫面鎖定游標，Esc 放開）　Q / E 轉鏡頭　C 鏡頭回正　Space 跳／滑翔　Shift 翻滾　Tab 鎖定　J 或左鍵 攻擊　1–8 換武器　F 鍛造</div>
     <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
     <div class="w-hint" role="status" hidden></div>`;
   hpFill = root.querySelector('.w-hp-fill');

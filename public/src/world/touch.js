@@ -104,7 +104,9 @@ export function initTouchControls(game, root, dragCamera) {
   });
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (!canInteract() || event.pointerType !== 'touch' || lookPointer !== null) return;
+    // 右半邊的空白處拖曳才轉鏡頭；左半邊留給搖桿，按鈕蓋在畫布上面不會進到這裡。
+    if (!canInteract() || event.pointerType !== 'touch' || lookPointer !== null
+      || event.clientX < window.innerWidth / 2) return;
     canvas.setPointerCapture(event.pointerId);
     lookPointer = event.pointerId;
     lastX = event.clientX;

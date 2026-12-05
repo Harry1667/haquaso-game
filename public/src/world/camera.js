@@ -3,16 +3,27 @@ import * as THREE from 'three';
 const CAMERA_DISTANCE = 5.2;
 const CAMERA_LOOK_HEIGHT = 1.2;
 const CAMERA_DEFAULT_PITCH = 0.17;
-const CAMERA_PITCH_LIMITS = { min: 0.15, max: 1.2 };
-const CAMERA_FOLLOW_RATE = 3;
+const CAMERA_PITCH_LIMITS = { min: -0.1, max: 1.2 };
+// 輔助轉向：玩家一段時間沒動鏡頭、主角又持續往前跑時，鏡頭才很慢地往移動方向靠。
+const CAMERA_ASSIST_DELAY = 1.5;
+const CAMERA_ASSIST_RUN_TIME = 0.4;
+const CAMERA_ASSIST_RAMP = 0.6;
+const CAMERA_ASSIST_RATE = 0.3;
+const CAMERA_ASSIST_MIN_FORWARD = 0.3;
+const CAMERA_RECENTER_RATE = 14;
+const CAMERA_RECENTER_KEY = 'KeyC';
 const CAMERA_POSITION_RATE = 12;
 const CAMERA_HEIGHT_RATE = 9;
 const CAMERA_CLEARANCE = 0.24;
-const CAMERA_MANUAL_HOLD = 0.9;
 const CAMERA_KEY_SPEED = 2.2;
 const CAMERA_DRAG_SPEED = { yaw: 0.005, pitch: 0.004 };
+// 鎖定指標後，滑鼠每移動一個像素轉多少弧度。
+const CAMERA_MOUSE_SPEED = { yaw: 0.0026, pitch: 0.0022 };
+const POINTER_LOCK_MAX_FAILURES = 3;
+const POINTER_LOCK_PAUSE_RELEASE = 500;
 const LOCK_CAMERA_PITCH = 0.38;
 const LOCK_CAMERA_RATE = 8;
+const LOCK_RELEASE_LOOK_RATE = 4;
 const LOCK_SHOULDER_OFFSET = 1.2;
 const LOCK_SHOULDER_HEIGHT = 0.55;
 const LOCK_CLOSE_YAW = THREE.MathUtils.degToRad(56);
@@ -40,6 +51,7 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
   const sample = new THREE.Vector3();
   const rayOrigin = new THREE.Vector3();
   const sight = new THREE.Vector3();
+  const lookOffset = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
   const obstructions = [];
   const gateSolids = boulder.children.filter((part) => part.isMesh);
@@ -48,13 +60,78 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
   let freePitch = pitch;
   let distance = CAMERA_DISTANCE;
   let shoulder = 0;
-  let manualHold = 0;
-  let moveYaw = yaw;
-  let lastForward = 0;
-  let lastSide = 0;
-  let lastStickMoving = false;
+  let idleTime = CAMERA_ASSIST_DELAY;
+  let recenterYaw = null;
+  let forwardRunTime = 0;
   let lockOrder = [];
   let clearance = 1;
+  const canvas = game.renderer.domElement;
+  const coarsePointer = window.matchMedia('(pointer: coarse)');
+  let lookX = 0;
+  let lookY = 0;
+  let swallowClick = false;
+  let lockFailures = 0;
+  let ended = false;
+  let pausedSince = 0;
+
+  function pointerLocked() {
+    return document.pointerLockElement === canvas;
+  }
+
+  function releasePointer() {
+    lookX = lookY = 0;
+    if (pointerLocked()) document.exitPointerLock();
+  }
+
+  function canLockPointer() {
+    return !ended && !game.paused && player.alive && lockFailures < POINTER_LOCK_MAX_FAILURES
+      && typeof canvas.requestPointerLock === 'function' && !coarsePointer.matches;
+  }
+
+  async function lockPointer() {
+    try {
+      await canvas.requestPointerLock();
+    } catch (error) {
+      // 失敗次數由 pointerlockerror 統計。這裡只留下原因，方便查為什麼鎖不住。
+      console.warn('鎖定滑鼠指標失敗：', error);
+    }
+  }
+
+  // 點在畫布上才會到這裡；介面按鈕蓋在畫布上面，點它們不會鎖定指標。
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || pointerLocked() || !canLockPointer()) return;
+    // 為了鎖定而點的這一下不算攻擊。
+    swallowClick = true;
+    lockPointer();
+  });
+  document.addEventListener('pointerlockchange', () => {
+    lookX = lookY = 0;
+    if (pointerLocked()) lockFailures = 0;
+  });
+  document.addEventListener('pointerlockerror', () => {
+    lockFailures += 1;
+    if (lockFailures === POINTER_LOCK_MAX_FAILURES) {
+      console.warn('這個環境無法鎖定滑鼠指標，改用右鍵拖曳或 Q／E 轉鏡頭。');
+    }
+  });
+  document.addEventListener('mousemove', (event) => {
+    if (!pointerLocked() || game.paused) return;
+    lookX += event.movementX || 0;
+    lookY += event.movementY || 0;
+  });
+  // 需要游標的介面打開時放開指標。打擊停頓也會短暫暫停，所以暫停要持續一段時間才算。
+  game.events.on('forge:open', releasePointer);
+  for (const name of ['game:won', 'game:lost', 'player:died']) {
+    game.events.on(name, () => {
+      ended = true;
+      releasePointer();
+    });
+  }
+  window.setInterval(() => {
+    if (!game.paused || !pointerLocked()) pausedSince = 0;
+    else if (!pausedSince) pausedSince = performance.now();
+    else if (performance.now() - pausedSince >= POINTER_LOCK_PAUSE_RELEASE) releasePointer();
+  }, 125);
 
   function canLock(monster) {
     return monster.alive && (monster.zone ? monster.zone === player.zone
@@ -71,12 +148,28 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
   scene.add(ring);
 
   function clearLock() {
+    const wasLocked = player.lockTarget !== null;
     player.lockTarget = null;
     lockOrder = [];
-    lastForward = 0;
-    lastSide = 0;
-    lastStickMoving = false;
     ring.visible = false;
+    if (!wasLocked) return;
+    // 解除鎖定後鏡頭留在原地：把當下的位置換算成一般視角的角度和距離，
+    // 視線再從「兩者之間」平順移回主角身上，也不馬上啟動輔助轉向。
+    eye.copy(player.position);
+    eye.y += CAMERA_LOOK_HEIGHT;
+    offset.subVectors(ideal, eye);
+    const length = offset.length();
+    if (length > 0.5) {
+      yaw = Math.atan2(offset.x, offset.z);
+      pitch = THREE.MathUtils.clamp(Math.asin(offset.y / length), CAMERA_PITCH_LIMITS.min, CAMERA_PITCH_LIMITS.max);
+      distance = length;
+      shoulder = 0;
+      lookOffset.subVectors(focus, eye);
+      focus.copy(eye);
+    }
+    freePitch = pitch;
+    idleTime = 0;
+    recenterYaw = null;
   }
 
   game.events.on('monster:died', ({ monster }) => {
@@ -105,30 +198,47 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
       }
     }
 
+    const mouseX = lookX;
+    const mouseY = lookY;
+    lookX = lookY = 0;
+    idleTime += dt;
     if (player.lockTarget) return;
+    if (input.pressed(CAMERA_RECENTER_KEY)) {
+      // 回正：快速轉到主角背後，俯仰角回到預設。
+      recenterYaw = Math.atan2(-player.facing.x, -player.facing.z);
+      freePitch = CAMERA_DEFAULT_PITCH;
+      idleTime = 0;
+    }
     const turn = Number(input.held('KeyE') || input.held('ArrowRight')) - Number(input.held('KeyQ') || input.held('ArrowLeft'));
-    if (turn || input.mouse.right) manualHold = CAMERA_MANUAL_HOLD;
-    else manualHold = Math.max(0, manualHold - dt);
-    yaw -= turn * CAMERA_KEY_SPEED * dt;
-    if (input.mouse.right) drag(input.mouse.dx, input.mouse.dy);
+    if (turn) {
+      yaw -= turn * CAMERA_KEY_SPEED * dt;
+      manualInput();
+    }
+    if (pointerLocked()) rotate(mouseX, mouseY, CAMERA_MOUSE_SPEED);
+    else if (input.mouse.right) rotate(input.mouse.dx, input.mouse.dy, CAMERA_DRAG_SPEED);
   }
 
-  function drag(dx, dy) {
-    if (player.lockTarget) return;
-    manualHold = CAMERA_MANUAL_HOLD;
-    yaw -= dx * CAMERA_DRAG_SPEED.yaw;
-    freePitch = THREE.MathUtils.clamp(freePitch + dy * CAMERA_DRAG_SPEED.pitch,
+  // 玩家一動鏡頭，輔助轉向和回正都立刻停止。
+  function manualInput() {
+    idleTime = 0;
+    recenterYaw = null;
+  }
+
+  function rotate(dx, dy, speed) {
+    if (player.lockTarget || (!dx && !dy)) return;
+    manualInput();
+    yaw -= dx * speed.yaw;
+    freePitch = THREE.MathUtils.clamp(freePitch + dy * speed.pitch,
       CAMERA_PITCH_LIMITS.min, CAMERA_PITCH_LIMITS.max);
   }
 
-  function getMoveYaw(forward, side, stickMoving) {
-    // 以輸入開始時的鏡頭為準，避免按住側移或後退時被自動轉鏡頭帶著繞圈。
-    const inputChanged = forward !== lastForward || side !== lastSide || stickMoving !== lastStickMoving;
-    if (player.lockTarget || manualHold > 0 || inputChanged) moveYaw = yaw;
-    lastForward = forward;
-    lastSide = side;
-    lastStickMoving = stickMoving;
-    return moveYaw;
+  // 觸控拖曳用。
+  function drag(dx, dy) {
+    rotate(dx, dy, CAMERA_DRAG_SPEED);
+  }
+
+  function shortestAngle(delta) {
+    return Math.atan2(Math.sin(delta), Math.cos(delta));
   }
 
   function distanceToFrame(center, radius, tanX, tanY) {
@@ -138,21 +248,31 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
     return offset.dot(back) + Math.max(horizontal, vertical, camera.near + radius);
   }
 
-  function update(dt, moving) {
+  // move 是這一格的移動輸入（以鏡頭為準）：forward 往前為正、side 往右為正；沒有在跑就是 null。
+  function update(dt, move = null) {
     const target = player.lockTarget;
-    if (target || (moving && manualHold === 0)) {
-      let rearYaw = Math.atan2(-player.facing.x, -player.facing.z);
-      if (target) {
-        offset.subVectors(player.position, target.position).setY(0);
-        const gap = offset.length();
-        if (gap > 0) rearYaw = Math.atan2(offset.x, offset.z);
-        // 貼身時逐漸繞到右側，讓兩個模型的輪廓拉開。
-        const close = 1 - THREE.MathUtils.smoothstep(gap, LOCK_CLOSE_DISTANCE.full, LOCK_CLOSE_DISTANCE.start);
-        rearYaw += LOCK_CLOSE_YAW * close;
-      }
-      const delta = rearYaw - yaw;
-      const rate = target ? LOCK_CAMERA_RATE : CAMERA_FOLLOW_RATE;
-      yaw += THREE.MathUtils.damp(0, Math.atan2(Math.sin(delta), Math.cos(delta)), rate, dt);
+    swallowClick = false;
+    const runningForward = !target && move !== null && move.forward > CAMERA_ASSIST_MIN_FORWARD;
+    forwardRunTime = runningForward ? forwardRunTime + dt : 0;
+    if (target) {
+      let rearYaw = yaw;
+      offset.subVectors(player.position, target.position).setY(0);
+      const gap = offset.length();
+      if (gap > 0) rearYaw = Math.atan2(offset.x, offset.z);
+      // 貼身時逐漸繞到右側，讓兩個模型的輪廓拉開。
+      const close = 1 - THREE.MathUtils.smoothstep(gap, LOCK_CLOSE_DISTANCE.full, LOCK_CLOSE_DISTANCE.start);
+      rearYaw += LOCK_CLOSE_YAW * close;
+      yaw += THREE.MathUtils.damp(0, shortestAngle(rearYaw - yaw), LOCK_CAMERA_RATE, dt);
+    } else if (recenterYaw !== null) {
+      const delta = shortestAngle(recenterYaw - yaw);
+      yaw += THREE.MathUtils.damp(0, delta, CAMERA_RECENTER_RATE, dt);
+      idleTime = 0;
+      if (Math.abs(delta) < 0.01) recenterYaw = null;
+    } else if (runningForward && idleTime > CAMERA_ASSIST_DELAY && forwardRunTime > CAMERA_ASSIST_RUN_TIME) {
+      // 只在持續往前跑時輔助；往鏡頭跑或純橫向跑都不轉，方向才不會和按鍵對不上。
+      const ramp = Math.min(1, (idleTime - CAMERA_ASSIST_DELAY) / CAMERA_ASSIST_RAMP,
+        (forwardRunTime - CAMERA_ASSIST_RUN_TIME) / CAMERA_ASSIST_RAMP);
+      yaw -= THREE.MathUtils.damp(0, Math.atan2(move.side, move.forward), CAMERA_ASSIST_RATE * ramp, dt);
     }
     pitch = THREE.MathUtils.damp(pitch, target ? LOCK_CAMERA_PITCH : freePitch, CAMERA_POSITION_RATE, dt);
 
@@ -231,12 +351,19 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
       sample.subVectors(focus, ideal).add(camera.position);
       camera.lookAt(sample);
     } else {
-      camera.lookAt(focus);
+      camera.lookAt(sample.copy(focus).add(lookOffset));
     }
+    lookOffset.multiplyScalar(Math.exp(-LOCK_RELEASE_LOOK_RATE * dt));
     camera.updateMatrixWorld();
     fadeCanopies(eye, camera.position, dt);
   }
 
-  update(0, false);
-  return { drag, getMoveYaw, updateControls, update };
+  update(0);
+  return {
+    drag, updateControls, update,
+    get yaw() { return yaw; },
+    // 這一格的滑鼠點擊是不是用來鎖定指標的（是的話不算攻擊）。
+    get swallowClick() { return swallowClick; },
+    recenterKey: CAMERA_RECENTER_KEY,
+  };
 }

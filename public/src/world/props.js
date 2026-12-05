@@ -3,6 +3,9 @@ import * as THREE from 'three';
 const PAD_RADIUS = 0.85;
 const PAD_SURFACE = 0.4;
 const PAD_REBOUND_TIME = 0.32;
+const FLAT_PROP_MIN_HEIGHT = 2.5;
+const FLAT_PROP_THIN_RATIO = 0.4;
+const FLAT_PROP_LIFT = 0.02;
 const LADDER_REACH = 5;
 const LADDER_WALL_DISTANCE = 2.5;
 const LADDER_STEP = 0.1;
@@ -84,6 +87,18 @@ export function createProps(game, rockMass, showHint) {
       object.scale.y = ladder.length / (model.userData.height ?? LADDER_REACH);
     } else {
       object.rotation.y = player.object3D.rotation.y;
+      // 圖片或扁平的模型（例如螺旋彈簧）是直立的，比踩踏面高很多；把它平放在地上當墊子。
+      const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+      const thin = Math.min(size.x, size.z);
+      if (size.y > PAD_SURFACE * FLAT_PROP_MIN_HEIGHT && thin < size.y * FLAT_PROP_THIN_RATIO) {
+        if (size.z <= size.x) {
+          model.rotation.x = -Math.PI / 2;
+          model.position.set(0, thin / 2 + FLAT_PROP_LIFT, size.y / 2);
+        } else {
+          model.rotation.z = Math.PI / 2;
+          model.position.set(size.y / 2, thin / 2 + FLAT_PROP_LIFT, 0);
+        }
+      }
     }
     remove(weapon);
     placed.set(weapon, { object, weapon, ladder, rebound: 0 });

@@ -13,7 +13,7 @@ export const DEFAULT_DURABILITY = 6; // 一把武器能用幾下
 export const MAX_WEAPONS = 8; // 身上最多帶幾把
 
 // 主角可以播的動作名稱。甲負責讓這些名稱都播得出來。
-export const PLAYER_ACTIONS = ['idle', 'run', 'attack_smash', 'attack_slash', 'attack_shoot', 'attack_magic', 'hit', 'die', 'roll', 'jump', 'fall', 'glide'];
+export const PLAYER_ACTIONS = ['idle', 'run', 'attack_smash', 'attack_slash', 'attack_shoot', 'attack_magic', 'hit', 'die', 'roll', 'jump', 'fall', 'glide', 'climb', 'fly'];
 
 // 算傷害：武器的攻擊力乘上弱點或抵抗的倍率
 export function calcDamage(weapon, monster) {
