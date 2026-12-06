@@ -391,7 +391,8 @@ export function createForgePanel(opts) {
       $('.f-wimg').src = imageUrl;
       $('.f-wimg').hidden = false;
       $('.f-forging').hidden = true;
-      if (!drawFailed) celebrate($('.f-weaponbox'), info.element);
+      // 鍛造儀式（cutscene/）在世界裡演出現身時，面板是隱形的，就不要再在面板上炸一次
+      if (!drawFailed && !document.body.classList.contains('c-ritual')) celebrate($('.f-weaponbox'), info.element);
 
       const weapon = opts.onWeapon(info, imageUrl);
       // 背景請 AI 看武器圖判斷怎麼拿（尖端朝哪、握在哪、弓弦在哪一側）；失敗就照預設的拿法

@@ -21,7 +21,11 @@ export function addHeroMotion(model, mixer, actions) {
   const spine = bone('spine');
   const chest = bone('chest');
   const head = bone('head');
-  const state = { lean: 0, twist: 0, roll: 0, time: 0 };
+  // 右上臂（鍛造儀式的「伸手抓住、高舉過頭」用）。舊模型沒有這根骨頭也不要壞
+  const upperArm = model.getObjectByName('upperarmr');
+  // grab：0 到 1，鍛造過場在收下武器時寫入（model.userData.heroPose.grab），平常是 0
+  const state = { lean: 0, twist: 0, roll: 0, time: 0, grab: 0 };
+  model.userData.heroPose = state;
   const tmpA = new THREE.Quaternion();
   const tmpB = new THREE.Quaternion();
   const rotation = new THREE.Quaternion();
@@ -54,7 +58,7 @@ export function addHeroMotion(model, mixer, actions) {
 
   // 動畫沒控制到的骨頭不會被重設，疊上去的旋轉會一幀一幀累積、人會一直轉。
   // 所以每次更新前，先把三根骨頭還原成「還沒疊加」的旋轉；有被動畫控制的骨頭會被動畫蓋掉，不受影響。
-  const joints = [spine, chest, head];
+  const joints = [spine, chest, head, ...(upperArm?.isBone ? [upperArm] : [])];
   const clean = joints.map((joint) => joint.quaternion.clone());
   const update = mixer.update.bind(mixer);
   mixer.update = (dt) => {
@@ -99,5 +103,13 @@ export function addHeroMotion(model, mixer, actions) {
     twist(chest, state.lean * 0.6, state.twist * 0.65, state.roll * 0.6);
     // 頭反向補償：抬頭看前面，不跟著身體往前栽
     twist(head, -state.lean * 0.55, -state.twist * 0.5, -state.roll * 0.5);
+    // 收下武器：右臂往前上方舉過頭、略往外張，胸口微微後仰、抬頭看手。
+    // 上臂也在每幀還原的名單裡，所以 grab 回到 0 就完全恢復，不會累積
+    const grab = clamp01(state.grab);
+    if (grab > 0.001) {
+      twist(chest, -0.14 * grab, 0, 0);
+      twist(head, -0.22 * grab, 0, 0);
+      if (upperArm?.isBone) twist(upperArm, -2.65 * grab, 0, -0.32 * grab);
+    }
   };
 }
