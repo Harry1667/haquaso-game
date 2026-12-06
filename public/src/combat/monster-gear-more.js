@@ -4,6 +4,28 @@
 // 座標和第一層一樣，都是模型原始大小（rawHeight 那一組單位）在站姿下的位置。
 import * as THREE from 'three';
 
+const TAPER = new THREE.CylinderGeometry(0.7, 1, 1, 8); // 上細下粗，一段接一段會變成連續的彎角
+const HORN_TIP = new THREE.ConeGeometry(1, 1, 8);
+const THIN_RING = new THREE.TorusGeometry(1, 0.04, 6, 40);
+const unit = (x, y, z) => new THREE.Vector3(x, y, z);
+const up = unit(0, 1, 0);
+const face = (dir) => new THREE.Quaternion().setFromUnitVectors(up, dir.clone().normalize());
+
+// 一整根逐段變細的彎角。segments: [[方向, 長度], …]；每段半徑縮成 0.7 倍，最後接一個尖。
+export function horn(part, bone, color, start, segments, radius, tip) {
+  const at = start.clone();
+  let r = radius;
+  let last = segments[0][0];
+  for (const [dir, length] of segments) {
+    const d = dir.clone().normalize();
+    part(bone, TAPER, color, at.clone().addScaledVector(d, length / 2), face(d), [r, length, r]);
+    at.addScaledVector(d, length);
+    r *= 0.7;
+    last = d;
+  }
+  part(bone, HORN_TIP, color, at.clone().addScaledVector(last, tip / 2), face(last), [r, tip, r]);
+}
+
 export function addMoreDetails(type, { part, star, S }) {
   const { CONE, BOX, CYL, SPHERE, DOME, TORUS, GEM, v, quatOf, none } = S;
   // 兩點之間的一根細棒（骨架、鎖鏈、腿）
@@ -40,10 +62,12 @@ const MORE = {
       part('spine', CONE, BONE, v(0, 0.58 + i * 0.1, -0.4 - (i % 2) * 0.02), quatOf(v(0, 0.35, -1)), [0.055 - i * 0.004, 0.2 - i * 0.012, 0.055 - i * 0.004]);
     }
     // 背後破旗：一塊布掛在胸後，中間一顆發光魔星
-    part('chest', BOX, 0x5b1d28, v(0, 0.72, -0.5), none, [0.34, 0.62, 0.02]);
-    part('chest', BOX, BRASS, v(0, 1.04, -0.5), none, [0.36, 0.03, 0.04]);
-    for (let i = 0; i < 4; i += 1) part('chest', CONE, 0x5b1d28, v(-0.12 + i * 0.08, 0.38, -0.5), quatOf(v(0, -1, 0)), [0.045, 0.14, 0.02]);
-    star('chest', v(0, 0.74, -0.52), 0.1, GLOW, Math.PI);
+    part('chest', BOX, 0x5b1d28, v(0, 0.72, -0.42), none, [0.34, 0.62, 0.02]);
+    part('chest', BOX, BRASS, v(0, 1.04, -0.42), none, [0.36, 0.03, 0.04]);
+    for (let i = 0; i < 4; i += 1) part('chest', CONE, 0x5b1d28, v(-0.12 + i * 0.08, 0.38, -0.42), quatOf(v(0, -1, 0)), [0.045, 0.14, 0.02]);
+    star('chest', v(0, 0.74, -0.44), 0.1, GLOW, Math.PI);
+    // 旗子掛在兩肩上的肩帶，旗子才不會懸在空中
+    for (const sx of [-1, 1]) rod('chest', [sx * 0.17, 1.04, -0.42], [sx * 0.2, 1.22, -0.3], BRASS, 0.025);
     // 頭盔：鼻護、兩側頰甲、盔緣一圈鉚釘、額頭發光紋
     part('head', BOX, IRON_LIGHT, v(0, 1.62, 0.33), none, [0.07, 0.32, 0.05]);
     for (const sx of [-1, 1]) {
@@ -134,52 +158,98 @@ const MORE = {
     for (let i = 0; i < 3; i += 1) star('Body1', v((i - 1) * 0.3, 1.38 - Math.abs(i - 1) * 0.04, 0.48), 0.07, GLOW);
   },
 
-  // ── 幽靈：尾巴上的鬼火、手腕垂下的鎖鏈、指尖利爪、額頭符文、頭後鬼火鬃、腰上的符咒 ──
-  ghost({ part, star, rod, v, quatOf, none, CONE, BOX, SPHERE, TORUS, GEM }) {
+  // ── 幽靈（亡魂神官）：細光環加慢轉的符文、彎角、發光瞳孔、骨白肩甲、尾端鬼火、手腕鎖鏈（左骷髏墜、右提燈）、指尖利爪、胸前魂晶 ──
+  ghost({ part, star, rod, v, quatOf, none, CONE, BOX, SPHERE, TORUS, GEM, DOME, CYL }) {
     const SPIRIT = 0x9a6cff;
     const CYAN = 0x6ff0ff;
-    const BONE = 0xe8e0f4;
+    const BONE = 0xe6def5;
     const IRON = 0x4a4560;
-    // 身體尾端：沿著尾巴往下一串越來越小的鬼火，旁邊飄著幾顆光球
-    const tail = [['Body2', 0, 1.0, -0.28, 0.17], ['Body3', -0.2, 0.74, -0.36, 0.14], ['Body4', 0.07, 0.46, -0.38, 0.11], ['Body4', 0.1, 0.25, -0.4, 0.08]];
-    for (const [bone, x, y, z, r] of tail) {
-      part(bone, SPHERE, CYAN, v(x, y, z + 0.18), none, [r, r, r], true);
-      part(bone, CONE, SPIRIT, v(x, y + r * 1.8, z + 0.18), none, [r * 0.55, r * 2.4, r * 0.55], true);
+    const BRASS = 0xd19a3c;
+    // 頭上的光環：一圈細環，上面一圈慢慢轉的符文刻度（繞頭頂中心轉）
+    const tilt = quatOf(v(0, 1, 0.22)).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), Math.PI / 2));
+    part('Head', THIN_RING, CYAN, v(0, 3.18, 0.1), tilt, [0.52, 0.52, 0.52], true);
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      const r = 0.52;
+      part('@spin:0.7:0.1', BOX, i % 2 ? SPIRIT : CYAN, v(Math.cos(a) * r, 3.18 + Math.sin(a) * r * 0.22, 0.1 + Math.sin(a) * r), quatOf(v(Math.cos(a), 0.1, Math.sin(a))), [0.045, 0.14, 0.03], true);
     }
-    for (const [x, y, z, r] of [[0.5, 0.95, -0.15, 0.07], [-0.52, 0.78, -0.2, 0.06], [0.38, 0.4, -0.35, 0.05], [-0.34, 0.3, -0.3, 0.05]]) {
-      part('Body3', SPHERE, CYAN, v(x, y, z), none, [r, r, r], true);
+    // 兩根彎角：一整根逐段變細，比原來的錐子細緻
+    for (const sx of [-1, 1]) {
+      horn(part, 'Head', BONE, v(sx * 0.3, 2.65, 0.0), [[v(sx * 0.45, 1, -0.1), 0.26], [v(sx * 0.7, 0.95, -0.15), 0.22], [v(sx * 0.6, 1, -0.1), 0.2]], 0.1, 0.26);
+      part('Head', CYL, BRASS, v(sx * 0.33, 2.7, -0.01), quatOf(v(sx * 0.5, 1, -0.1)), [0.12, 0.04, 0.12]);
+      // 眉骨上的小刺
+      part('Head', CONE, BONE, v(sx * 0.36, 2.5, 0.52), quatOf(v(sx * 0.5, 1, 0.8)), [0.04, 0.2, 0.04]);
     }
-    // 鎖鏈：從手腕往下垂，一環直一環橫，尾端一個小骷髏墜子
+    // 發光瞳孔：嵌在兩隻大眼睛前面，像在盯著人
+    for (const sx of [-1, 1]) {
+      part('Head', SPHERE, CYAN, v(sx * 0.33, 2.2, 0.62), none, [0.1, 0.13, 0.04], true);
+      part('Head', SPHERE, 0x15121a, v(sx * 0.33, 2.2, 0.655), none, [0.035, 0.07, 0.02]);
+    }
+    // 額頭符文
+    star('Head', v(0, 2.6, 0.52), 0.09, CYAN);
+    // 頭後鬼火鬃：一排往後上方飄的火舌
+    for (let i = 0; i < 5; i += 1) {
+      const a = (i - 2) * 0.36;
+      part('Head', CONE, i % 2 ? CYAN : SPIRIT, v(Math.sin(a) * 0.42, 2.4 + Math.cos(a) * 0.28, -0.45), quatOf(v(Math.sin(a) * 0.9, 0.7, -1)), [0.08, 0.5 - Math.abs(a) * 0.2, 0.08], true);
+    }
+    // 骨白肩甲：圓頂加一圈青色細邊，肩上三根小火舌
     for (const s of ['L', 'R']) {
       const sx = s === 'L' ? 1 : -1;
-      for (let i = 0; i < 6; i += 1) {
+      part(`UpperArm${s}`, DOME, BONE, v(sx * 0.46, 1.74, -0.12), quatOf(v(sx * 0.6, 1, 0)), [0.26, 0.17, 0.26]);
+      part(`UpperArm${s}`, THIN_RING, CYAN, v(sx * 0.46, 1.74, -0.12), quatOf(v(sx * 0.6, 1, 0)).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), Math.PI / 2)), [0.27, 0.27, 0.27], true);
+      for (let i = -1; i <= 1; i += 1) {
+        part(`UpperArm${s}`, CONE, i ? SPIRIT : CYAN, v(sx * (0.5 + i * 0.07), 1.98 - Math.abs(i) * 0.05, -0.12 + i * 0.09), none, [0.05, 0.26 - Math.abs(i) * 0.06, 0.05], true);
+      }
+    }
+    // 胸前魂晶：骨環扣著一顆發光的魂晶
+    part('Torso', TORUS, BONE, v(0, 1.22, 0.33), none, [0.12, 0.12, 0.12]);
+    part('Torso', GEM, CYAN, v(0, 1.22, 0.34), none, [0.07, 0.11, 0.055], true);
+    // 繞身體的晶片：八片發光的細長晶片，高低交錯，加一圈細環，一起慢慢轉（繞身體中心轉）
+    part('@spin:-0.45:-0.25', THIN_RING, SPIRIT, v(0, 1.1, -0.25), quatOf(v(0, 1, 0)).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), Math.PI / 2)), [1.08, 1.08, 1.08], true);
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2;
+      const r = 1.08;
+      const y = 1.1 + (i % 2 ? 0.18 : -0.12);
+      const pos = v(Math.cos(a) * r, y, -0.25 + Math.sin(a) * r);
+      part('@spin:-0.45:-0.25', GEM, i % 2 ? SPIRIT : CYAN, pos, none, [0.085, i % 2 ? 0.32 : 0.24, 0.085], true);
+      part('@spin:-0.45:-0.25', SPHERE, 0xffffff, pos, none, [0.03, 0.03, 0.03], true);
+    }
+    // 尾端：一串越來越小的鬼火加幾顆飄著的光點
+    for (const [bone, x, y, z, r] of [['Body2', 0, 1.0, -0.1, 0.16], ['Body3', -0.2, 0.74, -0.18, 0.13], ['Body4', 0.07, 0.46, -0.2, 0.1], ['Body4', 0.1, 0.25, -0.22, 0.07]]) {
+      part(bone, SPHERE, CYAN, v(x, y, z), none, [r, r, r], true);
+      part(bone, CONE, SPIRIT, v(x, y + r * 1.8, z), none, [r * 0.55, r * 2.4, r * 0.55], true);
+    }
+    for (const [x, y, z, r] of [[0.5, 0.95, -0.15, 0.06], [-0.52, 0.78, -0.2, 0.05], [0.38, 0.4, -0.35, 0.045], [-0.34, 0.3, -0.3, 0.045]]) {
+      part('Body3', SPHERE, CYAN, v(x, y, z), none, [r, r, r], true);
+    }
+    // 手腕：骨環加一條鎖鏈。左手垂著小骷髏墜，右手提著一盞鬼火燈籠
+    for (const s of ['L', 'R']) {
+      const sx = s === 'L' ? 1 : -1;
+      part(`LowerArm${s}`, TORUS, BONE, v(sx * 1.1, 0.98, -0.07), quatOf(v(sx, -0.5, 0)), [0.17, 0.17, 0.17]);
+      for (let i = 0; i < 5; i += 1) {
         part(`LowerArm${s}`, TORUS, i % 2 ? IRON : BONE, v(sx * 1.12, 0.86 - i * 0.1, -0.07), i % 2 ? quatOf(v(1, 0, 0)) : none, [0.045, 0.07, 0.045]);
       }
-      part(`LowerArm${s}`, SPHERE, BONE, v(sx * 1.12, 0.23, -0.07), none, [0.08, 0.08, 0.08]);
-      part(`LowerArm${s}`, BOX, 0x241f33, v(sx * 1.09, 0.25, 0.0), none, [0.025, 0.025, 0.02]);
-      part(`LowerArm${s}`, BOX, 0x241f33, v(sx * 1.15, 0.25, 0.0), none, [0.025, 0.025, 0.02]);
     }
-    // 指尖利爪：四根手指各接一根尖爪，朝手指前進的方向
+    part('LowerArmL', SPHERE, BONE, v(1.12, 0.31, -0.07), none, [0.09, 0.09, 0.09]);
+    part('LowerArmL', BOX, 0x241f33, v(1.09, 0.33, 0.0), none, [0.028, 0.028, 0.02]);
+    part('LowerArmL', BOX, 0x241f33, v(1.15, 0.33, 0.0), none, [0.028, 0.028, 0.02]);
+    // 右手的燈籠：頂蓋、四根黃銅柱、發光的鬼火、底座
+    const lx = -1.12;
+    part('LowerArmR', CONE, BRASS, v(lx, 0.46, -0.07), none, [0.11, 0.1, 0.11]);
+    part('LowerArmR', CYL, BRASS, v(lx, 0.38, -0.07), none, [0.1, 0.025, 0.1]);
+    part('LowerArmR', CYL, BRASS, v(lx, 0.18, -0.07), none, [0.1, 0.025, 0.1]);
+    part('LowerArmR', SPHERE, CYAN, v(lx, 0.28, -0.07), none, [0.075, 0.1, 0.075], true);
+    part('LowerArmR', CONE, SPIRIT, v(lx, 0.36, -0.07), none, [0.04, 0.12, 0.04], true);
+    for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      part('LowerArmR', BOX, BRASS, v(lx + dx * 0.085, 0.28, -0.07 + dz * 0.085), none, [0.016, 0.2, 0.016]);
+    }
+    // 指尖利爪：每根手指接一根亮白的尖爪
     for (const [name, x, y, z, dx, dy, dz] of [['Middle3', 1.16, 0.73, 1.09, 0, -0.45, 1], ['Index3', 1.03, 0.96, 1.03, -0.3, -0.2, 1], ['Pinky3', 1.3, 0.61, 0.88, 0.3, -0.6, 1], ['Thumb3', 0.86, 1.18, 0.65, -0.7, 0.2, 0.6]]) {
       for (const s of ['L', 'R']) {
         const sx = s === 'L' ? 1 : -1;
-        part(`${name}${s}`, CONE, BONE, v(sx * x + sx * dx * 0.07, y + dy * 0.07, z + dz * 0.1), quatOf(v(sx * dx, dy, dz)), [0.03, 0.22, 0.03]);
+        part(`${name}${s}`, CONE, 0xfff6ff, v(sx * x + sx * dx * 0.07, y + dy * 0.07, z + dz * 0.1), quatOf(v(sx * dx, dy, dz)), [0.035, 0.26, 0.035]);
       }
     }
-    // 額頭符文與頭後的鬼火鬃
-    star('Head', v(0, 2.62, 0.5), 0.1, CYAN);
-    for (let i = 0; i < 5; i += 1) {
-      const a = (i - 2) * 0.36;
-      part('Head', CONE, i % 2 ? CYAN : SPIRIT, v(Math.sin(a) * 0.4, 2.4 + Math.cos(a) * 0.3, -0.45), quatOf(v(Math.sin(a) * 0.9, 0.7, -1)), [0.08, 0.52 - Math.abs(a) * 0.2, 0.08], true);
-    }
-    // 胸前垂下的符咒：兩張符紙加金屬扣
-    for (const sx of [-1, 1]) {
-      part('Torso', BOX, 0xfff4d8, v(sx * 0.2, 0.98, 0.36), none, [0.17, 0.36, 0.02], true);
-      part('Torso', BOX, SPIRIT, v(sx * 0.2, 0.98, 0.375), none, [0.04, 0.24, 0.01], true);
-      part('Torso', BOX, SPIRIT, v(sx * 0.2, 1.03, 0.375), none, [0.11, 0.035, 0.01], true);
-      part('Torso', SPHERE, 0xd19a3c, v(sx * 0.2, 1.18, 0.36), none, [0.035, 0.035, 0.035]);
-    }
-    part('Torso', GEM, SPIRIT, v(0, 0.78, 0.34), none, [0.07, 0.1, 0.05], true);
   },
 
   // ── 綠團子：兩側晶簇、眉脊、背脊尖刺、底部一圈刺裙、滴落的黏液、身上長出的小眼球 ──

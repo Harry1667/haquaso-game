@@ -4,7 +4,7 @@
 // 同一種怪物的配件幾何只算一次（快取），每隻怪物只建自己的材質，被打中閃色時才不會整群一起閃。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { addMoreDetails } from './monster-gear-more.js';
+import { addMoreDetails, horn } from './monster-gear-more.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const CONE = new THREE.ConeGeometry(1, 1, 7);
@@ -27,15 +27,17 @@ const RECIPES = {
     const BONE = 0xded6bc;
     const BRASS = 0xa07c38;
     const GLOW = 0x7dffb0;
-    // 頭盔兩側的彎角（分兩段，越到尖端越細）和頭頂的脊刺
+    // 頭盔兩側的彎角：一整根逐段變細的彎角，根部插進盔裡，不會有縫
     for (const sx of [-1, 1]) {
-      part('head', CONE, BONE, v(sx * 0.62, 2.15, 0), quatOf(v(sx * 1.0, 0.55, 0)), [0.13, 0.5, 0.13]);
-      part('head', CONE, BONE, v(sx * 0.98, 2.43, 0), quatOf(v(sx * 0.35, 1.0, 0)), [0.09, 0.42, 0.09]);
-      part('head', CYL, BRASS, v(sx * 0.5, 2.07, 0), quatOf(v(sx * 1.0, 0.55, 0)), [0.15, 0.06, 0.15]);
+      horn(part, 'head', BONE, v(sx * 0.5, 2.12, 0), [[v(sx * 1, 0.3, 0), 0.3], [v(sx * 0.8, 0.7, 0), 0.28], [v(sx * 0.4, 1, 0), 0.26]], 0.13, 0.32);
+      part('head', CYL, BRASS, v(sx * 0.56, 2.15, 0), quatOf(v(sx * 1.0, 0.3, 0)), [0.16, 0.06, 0.16]);
     }
-    for (let i = 0; i < 6; i += 1) {
-      const z = 0.45 - i * 0.2;
-      part('head', CONE, i % 2 ? RUST : IRON, v(0, 2.62 - Math.abs(i - 1.5) * 0.04, z), quatOf(v(0, 1, -0.18)), [0.08, 0.3 - i * 0.015, 0.08]);
+    // 頭頂的脊刺：沿著頭盔圓頂排，底部插進盔面，高度中間高兩端低
+    const domeY = (z) => 2.2 + 0.28 * (1 - (z / 0.62) ** 2);
+    for (let i = 0; i < 7; i += 1) {
+      const z = 0.5 - i * 0.167;
+      const h = 0.16 + 0.22 * (1 - Math.abs(z) / 0.6);
+      part('head', CONE, i % 2 ? RUST : IRON, v(0, domeY(z) + h * 0.35 - 0.08, z), quatOf(v(0, 1, -0.2 - z * 0.5)), [0.08, h, 0.08]);
     }
     // 面頰的發光裂紋
     part('head', BOX, GLOW, v(-0.2, 1.52, 0.31), none, [0.04, 0.2, 0.02], true);
@@ -106,30 +108,8 @@ const RECIPES = {
     star('Torso', v(0, 2.0, -0.73), 0.2, GLOW, Math.PI);
   },
 
-  // ── 幽靈：頭上的角與光環、胸前魔星、手腕鎖鏈環、肩上的鬼火、環繞身體的符文圈 ──
-  ghost({ part, star }) {
-    const SPIRIT = 0x9a6cff;
-    const CYAN = 0x6ff0ff;
-    const BONE = 0xe8e0f4;
-    for (const sx of [-1, 1]) {
-      part('Head', CONE, SPIRIT, v(sx * 0.38, 2.75, 0.05), quatOf(v(sx * 0.7, 1, 0)), [0.1, 0.55, 0.1], true);
-      part('Head', CONE, CYAN, v(sx * 0.62, 3.1, 0.05), quatOf(v(sx * 0.35, 1, 0)), [0.06, 0.4, 0.06], true);
-    }
-    part('Head', TORUS, CYAN, v(0, 3.15, 0.05), quatOf(v(0, 1, 0)).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), Math.PI / 2)), [0.5, 0.5, 0.5], true);
-    star('Torso', v(0, 1.5, 0.28), 0.22, CYAN);
-    for (const s of ['L', 'R']) {
-      const sx = s === 'L' ? 1 : -1;
-      part(`LowerArm${s}`, TORUS, SPIRIT, v(sx * 1.1, 0.98, -0.07), quatOf(v(sx, -0.5, 0)), [0.2, 0.2, 0.2], true);
-      part(`Shoulder${s}`, CONE, CYAN, v(sx * 0.36, 1.78, -0.12), none, [0.12, 0.42, 0.12], true);
-      part(`Shoulder${s}`, CONE, SPIRIT, v(sx * 0.5, 1.7, -0.12), quatOf(v(sx, 1, 0)), [0.08, 0.3, 0.08], true);
-      part(`UpperArm${s}`, SPHERE, BONE, v(sx * 0.42, 1.6, 0.05), none, [0.09, 0.09, 0.09]);
-    }
-    // 繞著身體的符文圈（一圈小方塊，像飄浮的符文碑）
-    for (let i = 0; i < 10; i += 1) {
-      const a = (i / 10) * Math.PI * 2;
-      part('Torso', BOX, i % 2 ? SPIRIT : CYAN, v(Math.cos(a) * 1.0, 1.0 + (i % 3) * 0.08, -0.25 + Math.sin(a) * 1.0), quatOf(v(Math.cos(a), 0.2, Math.sin(a))), [0.1, 0.22, 0.05], true);
-    }
-  },
+  // ── 幽靈：全部在 monster-gear-more.js（要做會旋轉的符文圈，需要特別處理）──
+  ghost() {},
 
   // ── 綠團子：背上的毒晶、頭頂尖刺、牙齒、發光膿包 ──
   blob({ part, star }) {
@@ -190,12 +170,14 @@ function buildPlan(type, rest) {
   rest.updateMatrixWorld(true);
   const bones = new Map();
   rest.traverse((o) => { if (o.isBone) bones.set(o.name, o); });
+  const identity = { matrixWorld: new THREE.Matrix4() }; // '@spin' 組直接用模型座標
   const groups = new Map();
   const matrix = new THREE.Matrix4();
   const inverse = new THREE.Matrix4();
   const one = new THREE.Vector3(1, 1, 1);
   function part(boneName, geometry, color, position, quaternion, scale, glow = false) {
-    const bone = bones.get(boneName);
+    const spinning = boneName.startsWith('@spin:');
+    const bone = spinning ? identity : bones.get(boneName);
     if (!bone) throw new Error(`怪物 ${type} 缺少骨頭：${boneName}`);
     const key = `${boneName}|${glow}`;
     if (!groups.has(key)) groups.set(key, { boneName, glow, geometries: [] });
@@ -203,6 +185,7 @@ function buildPlan(type, rest) {
     piece.deleteAttribute('uv');
     piece.applyMatrix4(matrix.compose(position, quaternion, new THREE.Vector3(...scale)));
     piece.applyMatrix4(inverse.copy(bone.matrixWorld).invert());
+    if (spinning) piece.translate(0, 0, -Number(boneName.split(':')[2])); // 先移到旋轉中心
     const tint = new THREE.Color(color);
     const count = piece.attributes.position.count;
     piece.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [tint.r, tint.g, tint.b]).flat(), 3));
@@ -226,9 +209,15 @@ export function addMonsterGear(type, rest, model) {
   materials.push(solid);
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   for (const { boneName, glow: isGlow, geometry } of plans.get(type)) {
-    const bone = model.getObjectByName(boneName);
+    const spin = boneName.startsWith('@spin:') ? boneName.split(':').slice(1).map(Number) : null; // [速度, 中心 z]
+    const bone = spin ? model : model.getObjectByName(boneName);
     if (!bone) continue;
     const mesh = new THREE.Mesh(geometry, isGlow ? glow : solid);
+    if (spin) {
+      // 符文圈繞身體慢慢轉；用繪製前的回呼更新角度，不需要另外掛更新迴圈
+      mesh.position.z = spin[1];
+      mesh.onBeforeRender = () => { mesh.rotation.y = (performance.now() / 1000) * spin[0]; };
+    }
     mesh.name = `配件-${type}-${boneName}${isGlow ? '-發光' : ''}`;
     mesh.castShadow = !isGlow;
     mesh.frustumCulled = false;
