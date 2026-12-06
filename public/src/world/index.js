@@ -132,6 +132,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
   const checkpoint = { position: mountain.entries[startIndex].clone(), zone: game.world.zones[startIndex] };
   let reviveReady = true;
   let fallGrace = 0;
+  let fallingAnnounced = false; // 這次墜落已經叫過了
   let respawnLock = 0;
   let invulnerable = 0;
   const entered = new Set();
@@ -466,17 +467,18 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     takeDamage(amount) {
       if (!p.alive || (roll && roll.elapsed < ROLL_INVULNERABLE)) return;
       if (invulnerable > 0 && amount > 0) return;
-      if (reviveReady && amount > 0 && p.hp - amount <= 0) {
-        // 致命傷：每個紀錄點有一次機會，改成回到紀錄點並回復一部分血，不發 player:died。
+      if (amount > 0 && p.hp - amount <= 0) {
+        // 致命傷：在這一層的紀錄點復活、血量回滿，不發 player:died（隊長 12/6 決定：不限次數，展示時不讓人卡關）。
         reviveReady = false;
         invulnerable = REVIVE_INVULNERABLE;
-        p.hp = Math.ceil(p.maxHp * REVIVE_HP_RATIO);
+        p.hp = p.maxHp;
         placeAt(checkpoint.position, checkpoint.zone);
         fallGrace = FALL_GRACE;
         p.lockTarget = null;
         flashTime = 0.15;
         flash(true);
-        showToast(`鍛造精靈把你拉回紀錄點「${checkpoint.zone.name}」（每一層只救一次）`, 4);
+        showToast(`你倒下了！鍛造精靈讓你在「${checkpoint.zone.name}」復活，血量回滿`, 4);
+        game.events.emit('player:revived', { zone: checkpoint.zone });
         game.events.emit('player:hurt', { amount, hp: p.hp });
         p.playAction('hit');
         return;
@@ -667,7 +669,15 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
       stepPhysics(dx, dz, dt);
       turnTowardDesired(dt);
 
+      // 確定會掉到底（腳下沒有能站的地方）而且已經往下掉了一段：大叫一聲，每次墜落只叫一次
+      if (p.grounded) fallingAnnounced = false;
+      else if (!fallingAnnounced && !glide && verticalSpeed < 0 && p.position.y < lastGrounded.y - 1.2
+        && game.world.groundHeight(p.position.x, p.position.z) < Math.max(-5.35, lastGrounded.y - 9) + 0.5) {
+        fallingAnnounced = true;
+        game.events.emit('player:falling', {});
+      }
       if (!p.grounded && p.position.y < Math.max(-5.35, lastGrounded.y - 9)) {
+        fallingAnnounced = false;
         respawn();
         return null;
       }

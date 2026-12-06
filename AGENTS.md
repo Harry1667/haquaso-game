@@ -8,6 +8,39 @@
 
 然後照任務單的順序，從第一項開始做。
 
+## 隊長的決定（2026-12-06 04:20，跟下面的任務單衝突時以這裡為準）
+
+- **處決分鏡（finisher）已經拿掉，這是 Harry 的決定。** 擊殺畫面回到原本那一套（定格、速度線、斬擊線、「擊破！」大字），在 main 的 `df17fbb`。
+  - `public/src/combat/killcam.js` 以 main 的版本為準。合併有衝突時，這個檔一律用 main 的。
+  - `finisher.js`、`finisher-profiles.js`、`boss-finisher.js`、`boss-melee-finisher.js`、`boss-ranged-finisher.js` 留在 repo 但不再被載入。不要再改它們，也不要把它們接回 killcam。
+  - 專門驗處決分鏡的檢查腳本會失敗，這是預期的。可以略過或刪掉，不要為了讓它通過把分鏡接回來。
+- **Esc 暫停已經做好**（`public/src/core/pause.js`），不要另外再做一套。`game.paused` 照舊讀寫即可：它現在是「別的模組設的值，或玩家按了暫停」。玩家暫停時 `game.userPaused` 是 true，並會發出 `game:paused`、`game:resumed` 事件。
+- 開工前先 `git fetch origin && git merge origin/main`，手上有還沒提交的處決分鏡改動就丟掉（`git checkout -- <檔案>`），其他改動先提交再合併。
+
+
+### 06:35 追加（隊長 Harry 決定）
+- **復活不限次數**：致命傷一律在這一層的紀錄點復活、血量回滿，發 `player:revived`（已寫進 CONTRACT）；平常不會再發 `player:died`，失敗結算畫面等於停用。
+- **鍛造面板要在一個畫面看完**：`forge/forge.css` 最後一段壓縮了間距，畫布高度跟著視窗縮；結果卡片在寬螢幕改成左圖右文兩欄。
+- **第一層的關卡提示不再把道具硬做成鈍器**：`server.js` 的 `NEED_TEXT.smash` 加了例外，梯子、彈簧、降落傘這類東西照樣做成道具。
+- Ethan 的遺跡、橋、山頂場地（a-world 到 `ccfff25`）已合併。
+
+### 06:40 追加（隊長 Harry 決定）
+- **`b-combat` 上 04:18 之後的三個提交不合進 main**（彈簧音效 `5e5e0df`、`66ce302`、暫停時音訊淡出 `6907b9c`）。要繼續做請從最新的 origin/main 開新分支，不要把這三個提交再帶回來；舊分支留著不用刪。
+- 鍛造武器預設耐久 20 → 45，特殊道具大致加倍（`core/rules.js`）。
+- 掉下山的大叫聲試過、效果不好，已拿掉，隊長決定不做。`world/index.js` 仍會發 `player:falling`（已寫進 CONTRACT），目前沒有人接。
+- 進入某一層時，下一層的怪會先生成（`combat/index.js` 的 zone:entered），不在同一層的怪只待機。
+- 命中再疊中頻敲裂聲、擊殺疊碎裂聲；鍛造完成的粒子加倍、閃光與衝擊波加強（`forge/panel.js`）。
+
+### 打擊感加重（06:10 追加，隊長 Harry 要求）
+- 畫面（`combat/index.js` 的 playHitFx、screenFlash）：一般命中也有 0.035 秒停頓、光環、白色火花與命中閃光；弱點命中停頓 0.07 → 0.11 秒，粒子、震動、光環都放大。
+- 聲音（新檔 `audio/impact.js` 加三個 `assets/impact-*.mp3`）：一般命中疊重拳、弱點疊暴擊、擊殺疊爆裂。合併時這幾段請保留。
+
+### 配樂（05:30 追加，隊長 Harry 決定）
+- 戰鬥曲不用了（太激昂、切換突兀）：`audio/music-manifest.js` 只留 explore 與 boss；遇到小怪照播探索曲（`audio/index.js` 的 playTrack 把 combat 對應到 explore）。不要把戰鬥曲加回去。
+- 探索曲改用 `assets/music-explore-slow.mp3`（原曲放慢成 0.85 倍、音高不變，ffmpeg atempo）。
+- 換曲淡入淡出 0.25 → 2 秒；配樂預設音量 100 → 60（玩家調過滑桿的照他存的值）。
+- 因此 `audio-check`、`music-check`、`music-loop-check`、`music-tracks-check`、`utility-world-check` 五支檢查會卡在舊數字（0.25 秒、0.45、三首曲目），是預期的；有空請把檢查裡的期望值改成新的，不要把程式改回去。
+
 ## 這個專案是什麼
 
 一款網頁上的第三人稱 3D 動作遊戲。玩家用鏡頭拍一樣現實物品，或在螢幕上畫一把武器，AI 把它鍛造成遊戲裡的武器。怪物各有弱點，玩家要造出對的武器才打得贏。

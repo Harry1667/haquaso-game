@@ -1,10 +1,10 @@
 // 三種情境的錄製配樂。載入／解碼只準備資料，只有目前情境的 play 呼叫能啟動聲音。
 export const MUSIC_TRACK_URLS = Object.freeze({
-  explore: '/src/audio/assets/music-explore.mp3',
+  explore: '/src/audio/assets/music-explore-slow.mp3', // 原曲放慢成 0.85 倍、音高不變（原檔 music-explore.mp3 留著）
   combat: '/src/audio/assets/music-combat.mp3',
   boss: '/src/audio/assets/music-boss.mp3',
 });
-export const MUSIC_CROSSFADE_SECONDS = 0.25;
+export const MUSIC_CROSSFADE_SECONDS = 2; // 原本 0.25 秒，換曲太突然
 
 // playBuffer 由 audio/index 提供：接既有 musicBus、duck 與 limiter，並登記在全域 voices。
 // 回傳 { stop(fadeSeconds), get ended() }；stop(0) 必須立即回收，供快速連續切曲保持最多兩個 loop。

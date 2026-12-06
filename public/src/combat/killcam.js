@@ -1,98 +1,32 @@
-// 乙：一般與魔王擊殺共用完整分鏡及展示時間。
-// 兩種演出共用死亡、倒地與崩解進度，展示強度不影響勝利判定。
+// 乙：擊殺特效。擊殺的瞬間：
+//   1. 定格：畫面閃白、轉黑白高對比、從怪物噴出速度線、兩道斬擊線劃過、上下黑邊、「擊破！」大字砸下來
+//   2. 慢動作特寫：定格結束後鏡頭推近怪物，死亡動作慢慢播
+//   3. 倒地：碰到地面時塵土飛起、地面衝擊波、鏡頭震一下
+//   4. 化成光點：身體越來越亮，變成光點往上飄，最後「啵」一聲消失
+// 最後一隻怪會停更久，字變成「全部擊破！」。
 import * as THREE from 'three';
-import { burst, ring, shake, hitstop, elementColor, skillFx, acquireCinematicPause } from './fx.js';
-import { createFinisher, NORMAL_FINISHER_DURATION, BOSS_FINISHER_DURATION } from './finisher.js';
+import { burst, ring, shake, hitstop, elementColor } from './fx.js';
 
-const FREEZE = 0.09; // 一般擊殺只短暫停頓，避免打斷連續操作
+const FREEZE = 0.2; // 定格秒數（原本 0.38，擊殺後停太久會覺得特效拖）
 const FREEZE_LAST = 0.7; // 最後一隻的定格秒數
 const SLOWMO_SPEED = 0.35; // 死亡動作慢動作的速度
 const SLOWMO_TIME = 1.0; // 慢動作持續多久（遊戲秒數）
+const CAM_TIME = 1.5; // 鏡頭推近持續多久
+const CAM_BLEND = 0.5; // 特寫鏡頭和原本鏡頭混合的比例（0～1）。只有打倒魔王才會動鏡頭
+const CAM_SIDE = 4.2; // 特寫鏡頭在怪物側邊多遠
+const CAM_BACK = 2.2; // 往主角那一側退多少，讓主角和怪物都入鏡
+const CAM_UP = 1.3; // 比怪物身體中間高多少
 const LYING_TIME = 0.45; // 倒地後躺多久才開始發光
 const DISSOLVE_TIME = 1.1; // 化成光點花多久
 const DUST_COLOR = 0xcbb08a;
 
 let game;
 let root;
-let bossFinisher = null;
-let bossTarget = null;
-let bossWeapon = null;
-let bossAudioStarted = false;
-let normalFinisher = null;
-let normalTarget = null;
-let normalRelease = null;
-let normalFrame = null;
-const localFinishers = [];
-const overlays = new Map();
-let subscriptions = [];
-let terminated = false;
-
-function clearNormalPresentation() {
-  const active = normalFinisher;
-  if (normalFrame != null) cancelAnimationFrame(normalFrame);
-  normalFrame = null;
-  normalFinisher?.dispose(); normalFinisher = null;
-  const caption = normalTarget?.kill?.caption;
-  if (caption) { caption.remove(); overlays.delete(caption); normalTarget.kill.caption = null; }
-  normalTarget = null;
-  const release = normalRelease; normalRelease = null;
-  release?.();
-  if (active) game.events?.emit('combat:finisher:end', {});
-}
-
-function updateCaption(k, time) {
-  if (!k?.caption) return;
-  const fade = Math.max(0, Math.min(1, (time - 1.5) / 0.22));
-  k.caption.style.opacity = String(fade);
-  k.caption.style.transform = `translateY(${k.reducedMotion ? 0 : (1 - fade) * 8}px)`;
-}
-
-function startNormalClock() {
-  const active = normalFinisher;
-  let last = performance.now();
-  const started = last;
-  function frame(now) {
-    normalFrame = null;
-    if (normalFinisher !== active) return;
-    if (document.hidden || terminated || now - started > (NORMAL_FINISHER_DURATION + 1.2) * 1000) { clearNormalPresentation(); return; }
-    const dt = Math.max(0, (now - last) / 1000); last = now;
-    const done = active.update(dt);
-    updateCaption(normalTarget?.kill, active.time);
-    if (done) { clearNormalPresentation(); return; }
-    normalFrame = requestAnimationFrame(frame);
-  }
-  normalFrame = requestAnimationFrame(frame);
-}
-
-function clearPresentation() {
-  clearNormalPresentation();
-  if (bossAudioStarted) game.events?.emit('combat:finisher:end', { boss: true });
-  bossAudioStarted = false; bossWeapon = null;
-  bossFinisher?.dispose(); bossFinisher = null; bossTarget = null;
-  for (const entry of localFinishers) entry.fx?.dispose();
-  localFinishers.length = 0;
-  for (const [element, timer] of overlays) { clearTimeout(timer); element.remove(); }
-  overlays.clear();
-}
+let cam = null; // { m, t }：正在特寫的怪物
 
 export function initKillcam(g, rootEl) {
-  clearPresentation();
-  for (const unsubscribe of subscriptions) unsubscribe();
-  subscriptions = [];
   game = g;
   root = rootEl;
-  terminated = false;
-  for (const event of ['game:won', 'game:lost', 'player:died']) {
-    const off = game.events?.on(event, () => { terminated = true; clearPresentation(); });
-    if (typeof off === 'function') subscriptions.push(off);
-  }
-  const off = game.events?.on('forge:open', clearPresentation);
-  if (typeof off === 'function') subscriptions.push(off);
-  if (document.addEventListener) {
-    const onVisibility = () => { if (document.hidden) clearPresentation(); };
-    document.addEventListener('visibilitychange', onVisibility);
-    subscriptions.push(() => document.removeEventListener('visibilitychange', onVisibility));
-  }
 }
 
 // 怪物身體中間
@@ -111,37 +45,28 @@ function overlay(className, seconds, setup) {
   el.className = className;
   if (setup) setup(el);
   root.appendChild(el);
-  const timer = setTimeout(() => { el.remove(); overlays.delete(el); }, seconds * 1000);
-  overlays.set(el, timer);
+  setTimeout(() => el.remove(), seconds * 1000);
   return el;
 }
 
 const hex = (c) => `#${c.getHexString()}`;
 
-// 擊殺的瞬間呼叫。isLast 由戰鬥模組傳入，目前只有魔王是最終擊殺。
+// 擊殺的瞬間呼叫。weapon：最後一擊的武器；isLast：是不是最後一隻
 export function playKill(m, weapon, isLast) {
-  if (m.kill || terminated) return;
-  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const cinematic = Boolean(isLast);
-  // 魔王優先；同格多殺沿第一場普通分鏡，不排一串打斷操作的電影。
-  if (cinematic) clearNormalPresentation();
-  const releaseLease = !cinematic && !reducedMotion && !bossFinisher && !normalFinisher
-    && typeof requestAnimationFrame === 'function' ? acquireCinematicPause() : null;
-  const freeze = cinematic ? FREEZE_LAST : FREEZE;
+  const freeze = isLast ? FREEZE_LAST : FREEZE;
   const color = elementColor(weapon?.element);
   const center = centerOf(m);
   const s = toScreen(center);
 
   // ---------- 1. 定格 ----------
-  if (!releaseLease && !normalFinisher) hitstop(freeze);
-  if (!reducedMotion) shake(cinematic ? 0.7 : 0.18);
-  // 一般擊殺只保留短促火花與局部光圈；完整粒子爆發留給魔王。
-  burst(center, color, { count: reducedMotion ? 8 : cinematic ? 70 : 18, speed: reducedMotion ? 1.5 : cinematic ? 10 : 4, up: 1 });
-  if (!reducedMotion) burst(center, 0xffffff, { count: cinematic ? 30 : 6, speed: cinematic ? 7 : 3, up: 1 });
-  ring(center, color, { from: 0.2, to: reducedMotion ? 0.8 : cinematic ? 3.5 : 1.2, lifeTime: 0.35, flat: false, opacity: reducedMotion ? 0.35 : 0.75 });
-  if (cinematic) skillFx(m.position, weapon?.element || '光', { kind: 'finish', scale: 1.2 });
+  hitstop(freeze);
+  shake(0.7);
+  // 定格的時候粒子也會停在半空中，看起來像時間凍結
+  burst(center, color, { count: 70, speed: 10, up: 1 });
+  burst(center, 0xffffff, { count: 30, speed: 7, up: 1 });
+  ring(center, color, { from: 0.2, to: 3.5, lifeTime: 0.5, flat: false });
 
-  const total = freeze + (cinematic ? BOSS_FINISHER_DURATION : 0.6);
+  const total = freeze + CAM_TIME; // 黑邊和大字要撐到慢動作結束
   const vars = (el) => {
     el.style.setProperty('--x', `${s.x}px`);
     el.style.setProperty('--y', `${s.y}px`);
@@ -149,36 +74,32 @@ export function playKill(m, weapon, isLast) {
     el.style.setProperty('--freeze', `${freeze}s`);
     el.style.setProperty('--total', `${total}s`);
   };
-  let caption = null;
-  if (cinematic || releaseLease) {
-    caption = document.createElement('div');
-    caption.className = 'c-finisher-caption';
-    caption.style.cssText = 'position:absolute;left:8%;right:8%;bottom:11vh;pointer-events:none;text-align:center;opacity:0;z-index:18;color:#f5f7ff;text-shadow:0 2px 8px #03050b;font-weight:800;font-size:clamp(18px,3vw,30px);';
-    caption.style.opacity = '0';
-    caption.innerHTML = '<div class="c-finisher-title"></div><div class="c-finisher-subtitle"></div>';
-    caption.querySelector('.c-finisher-title').textContent = cinematic ? '全部擊破！' : '擊破！';
-    const subtitle = caption.querySelector('.c-finisher-subtitle');
-    subtitle.style.cssText = 'font-size:clamp(11px,1.5vw,15px);font-weight:500;margin-top:5px;opacity:.8;';
+  overlay('c-kill-freeze', freeze + 0.4, vars); // 黑白高對比
+  overlay('c-kill-flash', 0.4, vars); // 第一瞬間的負片＋閃白
+  overlay('c-kill-lines', freeze + 0.4, vars); // 速度線
+  // 兩道交叉的斬擊線，角度帶一點隨機
+  const a = -20 - Math.random() * 15;
+  overlay('c-kill-slash', freeze + 0.5, (el) => {
+    vars(el);
+    el.style.setProperty('--a', `${a}deg`);
+  });
+  overlay('c-kill-slash c-kill-slash2', freeze + 0.5, (el) => {
+    vars(el);
+    el.style.setProperty('--a', `${a + 70 + Math.random() * 20}deg`);
+  });
+  overlay('c-kill-bars', total + 0.5, vars); // 電影黑邊
+  overlay(`c-kill-text${isLast ? ' c-kill-last' : ''}`, total + 0.3, (el) => {
+    vars(el);
+    el.innerHTML = '<div class="c-kill-big"></div><div class="c-kill-sub"></div>';
+    el.querySelector('.c-kill-big').textContent = isLast ? '全部擊破！' : '擊破！';
     const by = weapon && weapon.name && weapon.id !== 'fist' ? `以「${weapon.name}」終結 ` : '';
-    subtitle.textContent = `${by}${m.name}`;
-    root.appendChild(caption);
-    overlays.set(caption, null);
-  } else if (!normalFinisher && !bossFinisher) {
-    overlay(`c-kill-pop${reducedMotion ? ' c-kill-reduced' : ''}`, 0.65, (el) => {
-      vars(el);
-      el.style.setProperty('--x', `${Math.max(48, Math.min(innerWidth - 48, s.x))}px`);
-      el.style.setProperty('--y', `${Math.max(72, Math.min(innerHeight - 24, s.y))}px`);
-      el.textContent = '擊破！';
-    });
-  }
+    el.querySelector('.c-kill-sub').textContent = `${by}${m.name}`;
+  });
 
   // ---------- 2. 慢動作，交給 updateKill 處理 ----------
   m.kill = {
     t: 0,
     color,
-    cinematic,
-    reducedMotion,
-    caption,
     impacted: false,
     impactAt: 0,
     dissolveAt: 0,
@@ -194,45 +115,36 @@ export function playKill(m, weapon, isLast) {
       mat.emissiveIntensity = b.intensity;
     }
   }
-  // 同時只持有一個完整舞台；次要死者仍保留世界中的爆發與既有死亡流程。
-  if (cinematic) { bossFinisher?.dispose(); bossFinisher = null; bossTarget = null; }
-  if (!cinematic && normalFinisher) {
-    const count = normalFinisher.stage.userData.kills = (normalFinisher.stage.userData.kills || 1) + 1;
-    const title = normalTarget?.kill?.caption?.querySelector('.c-finisher-title');
-    if (title) title.textContent = `連續擊破 ×${count}`;
-    return;
-  }
-  if (!cinematic && bossFinisher) return;
-  const fx = createFinisher({ game, root, monster: m, weapon, color, boss: cinematic,
-    full: cinematic || Boolean(releaseLease), reducedMotion });
-  if (cinematic) {
-    bossFinisher = fx; bossTarget = m;
-    bossWeapon = weapon; bossAudioStarted = false;
-  } else if (releaseLease && fx) {
-    normalFinisher = fx; normalTarget = m; normalRelease = releaseLease;
-    fx.stage.userData.kills = 1;
-    game.events.emit('combat:finisher:start', { monster: m, weapon, duration: NORMAL_FINISHER_DURATION });
-    startNormalClock();
-  } else if (fx) {
-    if (localFinishers.length >= 4) localFinishers.shift().fx.dispose();
-    localFinishers.push({ m, fx });
-  }
+  // 特寫鏡頭的位置：怪物側邊、偏主角那一側、高一點。選離原本鏡頭比較近的那一側，轉場比較順。
+  const p = game.player.position;
+  const toM = new THREE.Vector3(m.position.x - p.x, 0, m.position.z - p.z);
+  if (toM.lengthSq() < 0.0001) toM.set(0, 0, -1);
+  toM.normalize();
+  const side = new THREE.Vector3(-toM.z, 0, toM.x);
+  const camNow = game.camera.position;
+  if ((camNow.x - m.position.x) * side.x + (camNow.z - m.position.z) * side.z < 0) side.negate();
+  const shot = center.clone()
+    .addScaledVector(side, CAM_SIDE)
+    .addScaledVector(toM, -CAM_BACK)
+    .add(new THREE.Vector3(0, CAM_UP, 0));
+  const shotGround = game.world.groundHeight(shot.x, shot.z);
+  if (Number.isFinite(shotGround)) shot.y = Math.max(shot.y, shotGround + 1.3);
+  // 看的點：怪物和主角中間偏怪物
+  const aim = center.clone().lerp(new THREE.Vector3(p.x, center.y, p.z), 0.3);
+  // 一般的怪不動鏡頭：每殺一隻視角就被拉到側邊再彈回來，玩家會暈，也會打斷操作
+  cam = isLast ? { m, t: 0, shot, aim } : null;
 }
 
 const dissolveWhite = new THREE.Color(0xffffff);
 const dissolveSpot = new THREE.Vector3();
 const DISSOLVE_PARTICLES = { count: 4, speed: 0.6, up: 1.2, grav: -2.5, lifeTime: 1.2 };
 const DISSOLVE_SPARK = { count: 1, speed: 0.3, up: 1.5, grav: -2, lifeTime: 1 };
-const DISSOLVE_SMALL = { count: 1, speed: 0.25, up: 0.5, grav: -0.5, lifeTime: 0.6 };
 
 // 每格更新屍體。回傳 true 表示已經完全消失。
 export function updateKill(m, dt) {
   const k = m.kill;
   if (!k) return true;
   k.t += dt;
-  // 收尾字幕沿死亡的遊戲時計淡入；停頓或鍛造暫停不會提早蓋住近景。
-  if (m !== normalTarget) updateCaption(k, bossTarget === m && bossFinisher
-    ? bossFinisher.time * NORMAL_FINISHER_DURATION / bossFinisher.duration : k.t);
   // 慢動作結束，死亡動作恢復正常速度
   if (k.t >= SLOWMO_TIME && !k.speedRestored) {
     k.speedRestored = true;
@@ -250,15 +162,12 @@ export function updateKill(m, dt) {
     k.impacted = true;
     k.impactAt = k.t;
     const ground = new THREE.Vector3(m.position.x, m.position.y + 0.1, m.position.z);
-    burst(ground, DUST_COLOR, { count: k.reducedMotion ? 5 : k.cinematic ? 45 : 12, speed: k.reducedMotion ? 1 : k.cinematic ? 5 : 2, up: 0.6, grav: 4, lifeTime: 0.6 });
-    if (k.cinematic && !k.reducedMotion) {
-      skillFx(m.position, '光', { kind: 'burst', scale: 1.4 });
-      burst(ground, 0xffffff, { count: 15, speed: 3, up: 0.3, grav: 2, lifeTime: 0.5 });
-      ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
-      shake(0.45);
-      hitstop(0.05);
-    }
-    ring(new THREE.Vector3(m.position.x, m.position.y + 0.08, m.position.z), k.color, { from: 0.2, to: k.reducedMotion ? 0.7 : k.cinematic ? 2.6 : 1.1, lifeTime: 0.5, opacity: k.reducedMotion ? 0.3 : 0.6 });
+    burst(ground, DUST_COLOR, { count: 45, speed: 5, up: 0.6, grav: 4, lifeTime: 0.9 });
+    burst(ground, 0xffffff, { count: 15, speed: 3, up: 0.3, grav: 2, lifeTime: 0.5 });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.4, to: 4, lifeTime: 0.5 });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.08, m.position.z), k.color, { from: 0.2, to: 2.6, lifeTime: 0.6 });
+    shake(0.45);
+    hitstop(0.05);
   }
 
   // ---------- 4. 化成光點 ----------
@@ -278,59 +187,60 @@ export function updateKill(m, dt) {
     for (const mat of m.model.materials) {
       if (mat.emissive) {
         mat.emissive.copy(k.color).lerp(dissolveWhite, 0.4);
-        mat.emissiveIntensity = p * (k.reducedMotion ? 0.6 : k.cinematic ? 3 : 1.2);
+        mat.emissiveIntensity = p * 3;
       }
       mat.opacity = mat.userData.startOpacity * (1 - p * p);
     }
-    // 原模型可能和舞台快照共用幾何；完整Boss演出結束前不回報gone，也不重複噴消散粒子。
-    if (p >= 1 && bossTarget === m && bossFinisher && !bossFinisher.disposed) return false;
     // 從身體各處冒出光點往上飄（重力是負的）
     k.lastEmit += dt;
-    if (k.lastEmit > (k.reducedMotion ? 0.14 : k.cinematic ? 0.03 : 0.09)) {
+    if (k.lastEmit > 0.03) {
       k.lastEmit = 0;
       const spot = dissolveSpot.set(
         m.position.x + (Math.random() - 0.5) * m.size * 0.8,
         m.position.y + Math.random() * m.size * 0.5,
         m.position.z + (Math.random() - 0.5) * m.size * 0.8,
       );
-      burst(spot, k.color, k.cinematic && !k.reducedMotion ? DISSOLVE_PARTICLES : DISSOLVE_SMALL);
-      if (k.cinematic && !k.reducedMotion) burst(spot, 0xffffff, DISSOLVE_SPARK);
+      burst(spot, k.color, DISSOLVE_PARTICLES);
+      burst(spot, 0xffffff, DISSOLVE_SPARK);
     }
     if (p >= 1) {
       const c = new THREE.Vector3(m.position.x, m.position.y + 0.5, m.position.z);
-      burst(c, k.color, { count: k.reducedMotion ? 4 : k.cinematic ? 40 : 10, speed: k.reducedMotion ? 0.5 : k.cinematic ? 4 : 1.5, up: k.cinematic && !k.reducedMotion ? 3 : 0.7, grav: -1, lifeTime: 0.6 });
-      ring(c, k.color, { from: 0.3, to: k.reducedMotion ? 0.7 : k.cinematic ? 2.4 : 1, lifeTime: 0.4, flat: false, opacity: k.reducedMotion ? 0.3 : 0.7 });
-      if (k.caption) { k.caption.remove(); overlays.delete(k.caption); }
+      burst(c, k.color, { count: 40, speed: 4, up: 3, grav: -1, lifeTime: 1 });
+      ring(c, k.color, { from: 0.3, to: 2.4, lifeTime: 0.4, flat: false });
       m.kill = null;
-      if (bossTarget === m) { bossFinisher?.dispose(); bossFinisher = null; bossTarget = null; }
-      for (let i = localFinishers.length - 1; i >= 0; i -= 1) {
-        if (localFinishers[i].m === m) { localFinishers[i].fx.dispose(); localFinishers.splice(i, 1); }
-      }
       return true;
     }
   }
   return false;
 }
 
-// world 每格先擺一般鏡頭，再由演出疊加；全程只使用遊戲 dt，暫停時不偷偷追時間。
+const look = new THREE.Vector3();
+const forward = new THREE.Vector3();
+
+// 鏡頭特寫：甲每格會重新擺鏡頭，這裡在那之後把鏡頭移到怪物側邊、對準怪物
 export function updateKillCamera(dt) {
-  // combat當幀可能在投射物／狀態傷害中擊殺Boss並開啟hitstop，之後仍走到這裡。
-  // 不能只看正值dt：真正解除凍結後才一起啟動聲段與推進舞台；普通演出另由RAF管理。
-  if (!game.paused) {
-    if (bossFinisher && !bossAudioStarted && !bossTarget?.kill?.reducedMotion && dt > 0) {
-      bossAudioStarted = true;
-      game.events.emit('combat:finisher:start', { boss: true, monster: bossTarget, weapon: bossWeapon, duration: bossFinisher.duration });
-    }
-    if (bossFinisher?.update(dt)) {
-      if (bossAudioStarted) game.events.emit('combat:finisher:end', { boss: true });
-      bossAudioStarted = false; bossWeapon = null; bossFinisher = null; bossTarget = null;
-    }
+  if (!cam) return;
+  cam.t += dt;
+  if (cam.t >= CAM_TIME) {
+    cam = null;
+    return;
   }
-  for (let i = localFinishers.length - 1; i >= 0; i -= 1) {
-    if (localFinishers[i].fx.update(dt)) localFinishers.splice(i, 1);
-  }
+  // 進場 0.2 秒、出場 0.45 秒，中間維持
+  const t = cam.t;
+  const k = Math.min(1, t / 0.2, (CAM_TIME - t) / 0.45);
+  const e = k * k * (3 - 2 * k) * CAM_BLEND;
+  const camera = game.camera;
+  // 原本鏡頭看的點：鏡頭前方，距離抓到主角那麼遠
+  camera.getWorldDirection(forward);
+  const dist = camera.position.distanceTo(game.player.position);
+  look.copy(camera.position).addScaledVector(forward, dist);
+  camera.position.lerp(cam.shot, e);
+  look.lerp(cam.aim, e);
+  camera.lookAt(look);
 }
 
+// 處決分鏡（finisher）已拿掉，回到上面這套擊殺特效。
+// combat/index.js 用這個判斷「魔王的演出播完沒」；現在沒有獨立的分鏡，屍體化成光點就算播完。
 export function isFinalPresentationActive() {
-  return Boolean(bossFinisher && !bossFinisher.disposed);
+  return false;
 }

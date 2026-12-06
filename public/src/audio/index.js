@@ -6,12 +6,14 @@ import { createVictoryPlayer } from './victory.js';
 import { createDamagePlayer } from './damage.js';
 import { createWeaponPlayer, weaponMaterial, weaponProfile } from './weapon.js';
 import { createMonsterPlayer } from './monster.js';
+import { createImpactPlayer } from './impact.js';
 import { createUtilityAudio } from './utility-audio.js';
 import { createFinisherAudio } from './finisher-audio.js';
 import { initUiAudio } from './ui-audio.js';
 
 const STORAGE_KEY = 'handy-arsenal-muted';
 const VOLUME_KEYS = { music: 'handy-arsenal-music-volume', effects: 'handy-arsenal-effects-volume' };
+const DEFAULT_VOLUME = { music: 60, effects: 100 }; // 玩家沒調過時的音量；配樂退到音效後面
 const MAX_VOICES = 24;
 const MASTER_LEVEL = 0.60;
 const MUSIC_RECORDING_TRIM = 0.55;
@@ -27,7 +29,7 @@ let button;
 let muteButton;
 let panel;
 let panelStatus;
-let musicVolume = 100;
+let musicVolume = 60;
 let effectsVolume = 100;
 let lastMusicLevel;
 let lastEffectsLevel;
@@ -40,6 +42,7 @@ let defeatPlayer;
 let damagePlayer;
 let weaponPlayer;
 let monsterPlayer;
+let impactPlayer;
 let utilityAudio;
 let finisherAudio;
 let lastLockTarget = null;
@@ -85,7 +88,7 @@ function refreshButton() {
 function readVolume(kind) {
   try {
     const saved = localStorage.getItem(VOLUME_KEYS[kind]);
-    if (saved == null || String(saved).trim() === '') return 100;
+    if (saved == null || String(saved).trim() === '') return DEFAULT_VOLUME[kind];
     const value = Number(saved);
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
   } catch (error) {
@@ -354,6 +357,7 @@ async function unlock(event) {
     void damagePlayer.prepare(context);
     void weaponPlayer.prepare(context);
     void monsterPlayer.prepare(context);
+    void impactPlayer.prepare(context);
     void musicTracks.prepare(context);
     setVolume();
     updateStart(0);
@@ -394,7 +398,7 @@ function playMusicBuffer(buffer, { fadeIn = 0.25 } = {}) {
   const at = context.currentTime;
   source.buffer = buffer; source.loop = true;
   envelope.gain.setValueAtTime(0, at);
-  envelope.gain.linearRampToValueAtTime(MUSIC_RECORDING_TRIM, at + Math.max(0.01, Math.min(0.5, fadeIn)));
+  envelope.gain.linearRampToValueAtTime(MUSIC_RECORDING_TRIM, at + Math.max(0.01, Math.min(3, fadeIn)));
   source.connect(envelope); envelope.connect(musicBus);
   let cleaned = false, stopAt = Infinity;
   const voice = { source, envelope, music: true, category: 'music-track',
@@ -405,7 +409,7 @@ function playMusicBuffer(buffer, { fadeIn = 0.25 } = {}) {
     stop(seconds = 0) {
       if (cleaned) return;
       const now = context.currentTime;
-      const fade = Number.isFinite(seconds) ? Math.max(0, Math.min(0.5, seconds)) : 0;
+      const fade = Number.isFinite(seconds) ? Math.max(0, Math.min(3, seconds)) : 0;
       if (now + fade >= stopAt) return;
       stopAt = now + fade;
       if (fade === 0) { source.stop(now); voice.cleanup(); return; }
@@ -1073,7 +1077,7 @@ export async function init(g) {
   });
   musicDirector = createMusicDirector({ game, sound,
     stopMusic: () => stopVoices(true, false, undefined, 'music-track'),
-    playTrack: (mode) => musicTracks.play(mode),
+    playTrack: (mode) => musicTracks.play(mode === 'combat' ? 'explore' : mode), // 小怪戰不換曲
   });
   void musicTracks.preload();
   victoryPlayer = createVictoryPlayer({
@@ -1111,6 +1115,12 @@ export async function init(g) {
     playBuffer: (buffer, options) => playSampleBuffer(buffer, { ...options, category: 'monster', priority: 0 }),
     fallback: monsterFallback,
   });
+  impactPlayer = createImpactPlayer({
+    isAudible: () => context?.state === 'running' && !muted && !document.hidden
+      && effectsVolume > 0 && !ended && game.player?.alive !== false,
+    getTime: () => context.currentTime,
+    playBuffer: (buffer, options) => playSampleBuffer(buffer, { ...options, category: 'impact', priority: 2 }),
+  });
   utilityAudio = createUtilityAudio({ game, sound,
     isAudible: () => context?.state === 'running' && !muted && !document.hidden && !ended
       && effectsVolume > 0 && !game.paused && game.player?.alive !== false,
@@ -1129,6 +1139,7 @@ export async function init(g) {
   game.events.on('combat:finisher:start', (event) => finisherAudio.start(event));
   game.events.on('combat:finisher:end', () => finisherAudio.end());
   void monsterPlayer.preload();
+  void impactPlayer.preload();
   void weaponPlayer.preload();
   void victoryPlayer.preload();
   void defeatPlayer.preload();
@@ -1220,6 +1231,9 @@ export async function init(g) {
       }
       weaponImpact(weapon, kind);
     });
+    // 加重層：一般命中一記重拳，打中弱點換成更沉的暴擊（被擋住不加，才分得出來）
+    if (kind === 'weak') { impactPlayer.play('crit', { gain: 0.34 }); impactPlayer.play('crack', { gain: 0.3, playbackRate: 1.25 }); }
+    else if (kind === 'normal') impactPlayer.play('punch', { gain: 0.22 });
     // 怪物層有自己的去重，不因同格另一種怪已被命中而消失；弱點識別和武器先占聲部。
     monsterPlayer.play(monster);
   });
@@ -1229,6 +1243,10 @@ export async function init(g) {
       return;
     }
     if (finisherAudio.playing) return;
+    // 擊殺：爆裂聲加一記降了音高的暴擊，配合畫面定格
+    impactPlayer.play('burst', { gain: 0.42 });
+    impactPlayer.play('shatter', { gain: 0.34, delay: 0.03 });
+    impactPlayer.play('crit', { gain: 0.3, playbackRate: 0.78, delay: 0.015 });
     cue('death', () => {
       thud(125, 0.07, 0.2);
       grain(1700, 0.23, 0.055, { filterEnd: 380, delay: 0.02 });

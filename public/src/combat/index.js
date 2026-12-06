@@ -17,29 +17,29 @@ import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statu
 // windup：攻擊前搖秒數（播攻擊動作後多久才判定打到），玩家可以趁這段時間走開
 const MONSTER_DEFS = [
   {
-    type: 'skeleton', name: '骷髏兵', hp: 50, weak: 'smash', resist: 'slash', hover: 0,
+    type: 'skeleton', name: '骷髏兵', hp: 40, weak: 'smash', resist: 'slash', hover: 0,
     hint: '骨頭怕被敲碎，刀劍砍不太動',
     speed: 2.0, attackRange: 1.6, windup: 0.45, damage: 8, cooldown: 1.3, impactAt: 0.45,
   },
   {
-    type: 'flyer', name: '吵死人飛蟲', hp: 50, weak: 'shoot', resist: 'smash', hover: 2.0,
+    type: 'flyer', name: '吵死人飛蟲', hp: 40, weak: 'shoot', resist: 'smash', hover: 2.0,
     hint: '飛得很高，敲不太到，要用射的',
     speed: 2.4, attackRange: 1.7, windup: 0.5, damage: 7, cooldown: 1.6, impactAt: 0.5,
   },
   {
-    type: 'ghost', name: '期末考幽靈', hp: 50, weak: 'magic', resist: 'shoot', hover: 0.4,
+    type: 'ghost', name: '期末考幽靈', hp: 40, weak: 'magic', resist: 'shoot', hover: 0.4,
     hint: '沒有實體，射什麼都會穿過去，要用魔法',
     speed: 1.5, attackRange: 1.9, windup: 0.55, damage: 10, cooldown: 1.8, impactAt: 0.45,
   },
   {
     // 怕斬擊的怪：讓「劍」有非它不可的場合
-    type: 'blob', name: '黏答答綠團子', hp: 50, weak: 'slash', resist: 'smash', hover: 0,
+    type: 'blob', name: '黏答答綠團子', hp: 40, weak: 'slash', resist: 'smash', hover: 0,
     hint: '軟軟的很有彈性，敲下去會彈回來，要用砍的',
     speed: 1.8, attackRange: 1.5, windup: 0.5, damage: 8, cooldown: 1.5, impactAt: 0.45,
   },
 ];
 
-// 血量的算法：用對武器（攻擊 5 左右、打中弱點兩倍）大約五下打死一隻，一把耐久 20 的武器剛好打四隻。
+// 血量的算法：用對武器（攻擊 5～6、打中弱點兩倍，一下 10～12）四下打死一隻，一把耐久 20 的武器可以打五隻。
 // 第一層是給人熟悉操作的：怪的攻擊力打對折，血量不打折。
 const ZONE_EASE = { tier1: { hp: 1, damage: 0.5 } };
 function easedDef(def, zoneId) {
@@ -74,7 +74,8 @@ const FLASH_TIME = 0.14; // 被打中閃色多久
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
 const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
 const KNOCKBACK_NORMAL = 2.5;
-const HITSTOP_WEAK = 0.07; // 打中弱點時畫面停頓幾秒
+const HITSTOP_WEAK = 0.11; // 打中弱點時畫面停頓幾秒（原本 0.07，加重打擊感）
+const HITSTOP_NORMAL = 0.035; // 一般命中也頓一下，才有打到東西的重量
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
@@ -110,6 +111,10 @@ export async function init(g) {
       console.error(`[combat] ${zone.id} 生怪失敗：`, error);
       showTip('怪物載入失敗，請重新整理頁面。', 10);
     });
+    // 順便把下一層的怪先放好，爬上去時怪已經在那裡，不會踏上平台才突然冒出來。
+    // 不在同一層的怪只會待在出生點，不會攻擊。
+    const next = game.world.zones[game.world.zones.indexOf(zone) + 1];
+    if (next) spawnZone(next).catch((error) => console.error(`[combat] ${next.id} 提早生怪失敗：`, error));
   });
   initStatus({
     showText,
@@ -783,12 +788,15 @@ function playHitFx(m, weapon, multiplier, at, dir) {
   const color = elementColor(element);
   if (multiplier > 1) {
     skillFx(at, element, { kind: 'weak', direction: dir });
-    elementBurst(at, element, { count: 50, speed: 8, up: 2 });
-    burst(at, 0xffe27a, { count: 20, speed: 5, up: 1 });
-    ring(at, 0xffd23f, { from: 0.3, to: 2.6, lifeTime: 0.35, flat: false });
-    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 3.2, lifeTime: 0.45 });
+    elementBurst(at, element, { count: 70, speed: 10, up: 2.4 });
+    burst(at, 0xffe27a, { count: 34, speed: 7, up: 1.4 });
+    burst(at, 0xffffff, { count: 14, speed: 13, up: 0.6, dir, spread: 0.45, grav: 4, lifeTime: 0.28 }); // 順著揮擊方向噴出去的白色火花
+    ring(at, 0xffffff, { from: 0.15, to: 1.6, lifeTime: 0.16, flat: false });
+    ring(at, 0xffd23f, { from: 0.3, to: 3.4, lifeTime: 0.4, flat: false });
+    ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 4.2, lifeTime: 0.5 });
+    screenFlash(at, 0xffd23f, true);
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
-    shake(0.55, dir);
+    shake(0.8, dir);
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
@@ -798,11 +806,30 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
     shake(0.12, back);
   } else {
-    elementBurst(at, element, { count: 24, speed: 5 });
+    elementBurst(at, element, { count: 36, speed: 6.5, up: 1.6 });
+    burst(at, 0xffffff, { count: 10, speed: 9, up: 0.5, dir, spread: 0.5, grav: 6, lifeTime: 0.22 });
+    ring(at, color, { from: 0.2, to: 1.7, lifeTime: 0.22, flat: false, opacity: 0.8 });
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
     if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
-    shake(0.25, dir);
+    screenFlash(at, color, false);
+    shake(0.4, dir);
+    hitstop(HITSTOP_NORMAL);
   }
+}
+
+// 命中的那一格，以打中的位置為中心在畫面上閃一下光（弱點比較大、比較亮）
+function screenFlash(at, color, strong) {
+  const hud = document.getElementById('hud-combat');
+  if (!hud) return;
+  tmp.copy(at).project(game.camera);
+  if (tmp.z >= 1) return;
+  const el = document.createElement('div');
+  el.className = strong ? 'c-hit-flash c-hit-flash-strong' : 'c-hit-flash';
+  el.style.setProperty('--x', `${(tmp.x * 0.5 + 0.5) * 100}%`);
+  el.style.setProperty('--y', `${(-tmp.y * 0.5 + 0.5) * 100}%`);
+  el.style.setProperty('--c', `#${new THREE.Color(color).getHexString()}`);
+  hud.appendChild(el);
+  setTimeout(() => el.remove(), 320);
 }
 
 // ---------- 畫面上的資訊 ----------

@@ -9,7 +9,7 @@ export const MELEE_STYLES = ['smash', 'slash'];
 
 export const WEAK_MULTIPLIER = 2; // 打中弱點
 export const RESIST_MULTIPLIER = 0.5; // 被抵抗
-export const DEFAULT_DURABILITY = 20; // 一把武器能打中幾下（揮空不算）
+export const DEFAULT_DURABILITY = 45; // 原本 20，展示時太容易壞 // 一把武器能打中幾下（揮空不算）
 export const MAX_WEAPONS = 8; // 身上最多帶幾把
 
 // 主角可以播的動作名稱。甲負責讓這些名稱都播得出來。
@@ -29,7 +29,7 @@ export function calcDamage(weapon, monster) {
 export const EFFECT_ICON = { explode: '💣', burn: '🔥', pull: '⚫', dud: '🗑️', trap: '🍌', heal: '🍱', guard: '🛡️' };
 export const EFFECT_LABEL = { explode: '爆裂彈', burn: '燃燒瓶', pull: '黑洞', dud: '垃圾', trap: '陷阱', heal: '補給品', guard: '盾牌' };
 // 每一種能用幾次（盾牌是能擋幾下）
-export const EFFECT_DURABILITY = { explode: 4, burn: 4, pull: 3, dud: 6, trap: 3, heal: 2, guard: 8 };
+export const EFFECT_DURABILITY = { explode: 8, burn: 8, pull: 6, dud: 6, trap: 6, heal: 3, guard: 16 }; // 12/6 大致加倍
 // 一句話的用法，鍛造完成時告訴玩家
 export const EFFECT_TIP = {
   explode: '💣 爆裂彈：按攻擊鍵丟出去，落地爆炸，附近的怪一起受傷',

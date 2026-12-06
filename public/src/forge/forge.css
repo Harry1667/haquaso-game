@@ -128,3 +128,50 @@
 .f-stagger .f-pips i { animation: f-pip .3s ease-out both; }
 @keyframes f-line { from { opacity: 0; transform: translateY(10px); } }
 @keyframes f-pip { from { opacity: 0; transform: scale(2.2); } }
+
+/* ---------- 12/6：整個面板要在一個畫面看完，不用捲動 ---------- */
+.f-box { padding: 12px 18px; }
+.f-head { margin-bottom: 8px; }
+.f-head .f-sub { padding: 7px 12px; }
+.f-tabs { margin-bottom: 8px; }
+.f-tabs button { padding: 7px 12px; }
+.f-kinds { margin-bottom: 6px; }
+.f-kind { padding: 4px 9px; }
+/* 畫布和鏡頭畫面：高度跟著視窗縮，其他東西固定大約 360px（含測試模式多的一排按鈕） */
+.f-drawwrap, .f-camwrap { max-height: max(120px, min(46vh, calc(96vh - 368px))); }
+.f-tools { margin-top: 6px; }
+.f-row { margin-top: 8px; }
+.f-main { padding: 10px 16px; }
+/* 「這是什麼？」說明和輸入框排成同一行 */
+.f-what { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; white-space: nowrap; }
+.f-what input { flex: 1; min-width: 0; margin-top: 0; padding: 7px 10px; }
+.f-note { margin-top: 6px; font-size: 12px; line-height: 1.45; }
+@media (max-width: 520px) { .f-what { flex-wrap: wrap; white-space: normal; } .f-what input { flex-basis: 100%; } }
+
+/* 結果卡片：寬螢幕改成左右兩欄（左邊圖、右邊文字），上面有鍛造橫幅時也放得下 */
+@media (min-width: 760px) {
+  .f-box:has([data-view="card"]:not([hidden])) { width: min(880px, 94vw); }
+  [data-view="card"] { display: grid; grid-template-columns: 44% 1fr; column-gap: 20px; align-items: start; }
+  [data-view="card"] > * { grid-column: 2; }
+  [data-view="card"] > .f-transform { grid-column: 1; grid-row: 1 / span 7; align-self: center; }
+  [data-view="card"] > .f-row { grid-column: 1 / -1; }
+  [data-view="card"] .f-seen { margin-top: 0; font-size: 14px; }
+  [data-view="card"] .f-wname { font-size: 24px; margin: 4px 0; }
+  [data-view="card"] .f-attack { margin: 5px 0; }
+  [data-view="card"] .f-skill { margin: 4px 0; font-size: 14px; }
+  [data-view="card"] .f-reason { padding: 6px 12px; font-size: 14px; line-height: 1.45; }
+  [data-view="card"] .f-status { margin-top: 5px; min-height: 0; }
+}
+
+/* 鍛造面板開著時，提示移到面板左邊的空位，不蓋住面板上的按鈕 */
+body:has(.f-panel:not([hidden])) .f-toasts { left: 14px; top: 14px; transform: none; align-items: flex-start; width: calc((100vw - min(560px, 94vw)) / 2 - 28px); }
+body:has(.f-panel:not([hidden])) .f-toast { max-width: 100%; box-sizing: border-box; border-radius: 14px; font-size: 14px; line-height: 1.45; }
+@media (min-width: 760px) {
+  body:has(.f-panel:not([hidden]) [data-view="card"]:not([hidden])) .f-toasts { width: calc((100vw - min(880px, 94vw)) / 2 - 28px); }
+}
+/* 視窗太窄、面板旁邊沒有空位時：提示留在上方，但 1 秒後就淡掉 */
+@media (max-width: 899px) {
+  body:has(.f-panel:not([hidden])) .f-toasts { left: 50%; top: 6px; transform: translateX(-50%); align-items: center; width: auto; pointer-events: none; }
+  body:has(.f-panel:not([hidden])) .f-toast { animation: f-in .3s ease-out, f-toast-quick .35s ease-in 1s forwards; }
+}
+@keyframes f-toast-quick { to { opacity: 0; visibility: hidden; } }

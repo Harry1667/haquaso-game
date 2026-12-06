@@ -48,7 +48,7 @@ function celebrate(box, element) {
   const g = c.getContext('2d');
   const tints = [...(BURST_COLORS.find(([re]) => re.test(String(element || '')))?.[1] || ['#d9e5f5', '#ffffff']), '#ffd23f', '#ffffff'];
   const sparks = [];
-  for (let i = 0; i < 170; i += 1) {
+  for (let i = 0; i < 340; i += 1) {
     const a = Math.random() * Math.PI * 2;
     const v = 260 + Math.random() * 760;
     sparks.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 160, life: 0.7 + Math.random() * 0.9, age: 0, size: 2 + Math.random() * 5, color: tints[i % tints.length], star: i % 6 === 0 });
@@ -61,12 +61,12 @@ function celebrate(box, element) {
     const t = (nowMs - started) / 1000;
     g.clearRect(0, 0, c.width, c.height);
     // 白光：一開始整個畫面閃一下
-    if (t < 0.25) {
-      g.fillStyle = `rgba(255,255,255,${0.55 * (1 - t / 0.25)})`;
+    if (t < 0.35) {
+      g.fillStyle = `rgba(255,255,255,${0.8 * (1 - t / 0.35)})`;
       g.fillRect(0, 0, c.width, c.height);
     }
     // 兩道衝擊波
-    for (const delay of [0, 0.12]) {
+    for (const delay of [0, 0.12, 0.26, 0.42]) {
       const k = (t - delay) / 0.6;
       if (k <= 0 || k >= 1) continue;
       g.strokeStyle = tints[0];
@@ -210,9 +210,9 @@ export function createForgePanel(opts) {
           <div class="f-row"><button type="button" class="f-main" data-act="drawforge">🔨 拿這張畫去鍛造</button></div>
         </div>
         <label class="f-what">這是什麼？<span>（可不填，AI 認錯時再填）</span>
-          <input type="text" maxlength="20" placeholder="例如：苦無、保溫瓶" autocomplete="off">
+          <input type="text" maxlength="20" placeholder="例如：梯子、保溫瓶" autocomplete="off">
         </label>
-        <p class="f-note">越大、越硬、越特別的東西越強；用畫的要畫得用心，上色、加裝飾會加分。<br>照片只用來生成武器，不會保存。</p>
+        <p class="f-note">越大、越硬、越特別的東西越強；畫得用心、上色會加分。照片只用來生成武器，不會保存。</p>
         <div class="f-row f-dev" hidden><button type="button" class="f-sub" data-act="refill">補一組測試武器</button></div>
       </div>
 
