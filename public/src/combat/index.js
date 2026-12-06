@@ -11,6 +11,8 @@ import { initKillcam, playKill, updateKill, updateKillCamera, isFinalPresentatio
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 import { initEffects, updateEffects, useEffect, impactEffect, landEffect, guardDamage, THROWN_EFFECTS } from './effects.js';
+import { initCombo, comboHit, updateCombo } from './combo.js';
+import { initLaunch, startLaunch, updateLaunch, updateChunks } from './launch.js';
 import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statusTimeScale, isRooted, isFeared, takeBlind } from './status.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
@@ -72,14 +74,22 @@ const MONSTER_HIT_HALF_ANGLE = (75 * Math.PI) / 180; // 怪物攻擊判定的左
 const HURT_TIME = 0.45; // 被打中後硬直多久
 const FLASH_TIME = 0.14; // 被打中閃色多久
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
-const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
-const KNOCKBACK_NORMAL = 2.5;
+const KNOCKBACK_DECAY = 9; // 擊退速度每秒衰減的倍率；後退距離大約是 初速 / 這個數
+const KNOCKBACK_MIN = 0.3; // 每被打一下至少退這麼遠（公尺）
+const KNOCKBACK_MAX = 0.6; // 傷害 12 以上退到這麼遠
+const LEAN_TIME = 0.28; // 受擊後仰再回正花多久
+const LEAN_NORMAL = 0.3; // 後仰角度（弧度）
+const LEAN_WEAK = 0.45;
+const LEAN_BOSS = 0.05; // 魔王只微微一晃，不位移
 const HITSTOP_WEAK = 0.11; // 打中弱點時畫面停頓幾秒（原本 0.07，加重打擊感）
 const HITSTOP_NORMAL = 0.035; // 一般命中也頓一下，才有打到東西的重量
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
 const LOSE_DELAY = 1.8;
+const CLEAR_SLOW_SCALE = 0.25; // 清場慢動作：戰鬥這一塊的時間流速
+const CLEAR_SLOW_TIME = 0.55; // 慢多久（真實秒數，只在遊戲沒暫停時倒數）
+const CLEAR_SLOW_LIMIT = 4000; // 保險：從觸發起算超過這麼多毫秒（例如中途開了鍛造台），一律恢復
 
 let game;
 let root;
@@ -91,6 +101,8 @@ let pendingWin = null;
 const stats = { startAt: 0, broken: 0, killed: 0, weakHits: 0, resistStreak: 0 };
 const spawnedZones = new Set();
 let startTier = 1;
+let slowLeft = 0; // 清場慢動作還剩幾秒
+let slowDeadline = 0;
 const tmp = new THREE.Vector3();
 
 export async function init(g) {
@@ -101,6 +113,8 @@ export async function init(g) {
   monsterAttackFx = createMonsterAttackFx(game);
   utilityVfx = createUtilityVfx(game);
   initKillcam(game, root);
+  initLaunch(game);
+  initCombo(game, root);
   initProjectiles(game, hitMonster, landEffect);
   game.monsters = [];
   startTier = Number(game.player.zone.id.slice(4));
@@ -137,10 +151,23 @@ export async function init(g) {
     stats.broken += 1;
   });
   stats.startAt = game.time;
+  game.combatTimeScale = 1;
+  // 復活、開鍛造台：慢動作直接結束，不留到之後
+  for (const event of ['player:revived', 'player:died', 'forge:open']) game.events.on(event, () => { slowLeft = 0; game.combatTimeScale = 1; });
   showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
 }
 
 export function update(dt) {
+  updateCombo(dt);
+  // 清場慢動作：只放慢乙這一塊（怪物、粒子、碎塊、飛行物），主角與鏡頭照常，所以不會卡住別的模組。
+  // 每一格都重新算流速：倒數完、超過保險時間、主角死亡或勝負已定，都立刻回到 1。
+  const realDt = dt;
+  if (slowLeft > 0) {
+    slowLeft -= realDt;
+    if (slowLeft <= 0 || performance.now() > slowDeadline || !game.player.alive || outcome) slowLeft = 0;
+  }
+  game.combatTimeScale = slowLeft > 0 ? CLEAR_SLOW_SCALE : 1;
+  dt = realDt * game.combatTimeScale;
   utilityVfx.update(dt);
   updateStatusClock(dt);
   for (const m of game.monsters) {
@@ -151,16 +178,17 @@ export function update(dt) {
     m.model.mixer.update(own);
     updateFlash(m, dt);
     updateKnockback(m, dt);
-    if (m.alive) updateMonster(m, own);
+    if (m.alive) { updateLean(m, dt); updateMonster(m, own); }
     else updateCorpse(m, dt);
   }
   separateMonsters();
   monsterAttackFx.update(dt);
   updateProjectiles(dt);
   updateEffects(dt); // 火、黑洞、陷阱
+  updateChunks(dt); // 小怪炸開的碎塊
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
-  updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
+  updateFx(dt, realDt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
   // 屍體與完整魔王分鏡都完成才結算；分鏡長度由 killcam 管理，這裡不另設秒數。
   if (pendingWin && !isFinalPresentationActive() && game.monsters.filter((m) => m.type === 'boss').every((m) => m.gone)) {
     const { seconds } = pendingWin;
@@ -630,12 +658,47 @@ function reactToHit(m, multiplier, weapon) {
   setState(m, 'hurt', HURT_TIME);
 }
 
+// 受擊後退加後仰：沿攻擊方向退 0.3～0.6 公尺（依傷害），身體往後倒一下再回正。
+// 位移走 updateKnockback，裡面每格都 keepInBounds，不會被推出平台或推進障礙物。
+function flinch(m, dir, damage, weak) {
+  const boss = m.type === 'boss';
+  if (!boss) {
+    const k = Math.min(1, damage / 12);
+    const dist = Math.max(weak ? 0.5 : 0, KNOCKBACK_MIN + (KNOCKBACK_MAX - KNOCKBACK_MIN) * k);
+    m.knock = { x: dir.x * dist * KNOCKBACK_DECAY, z: dir.z * dist * KNOCKBACK_DECAY };
+  }
+  // 攻擊方向換算到怪物自己的座標（object3D 有 yaw），身體才會往「被打的反方向」倒
+  const yaw = m.object3D.rotation.y;
+  m.lean = {
+    t: 0,
+    x: dir.x * Math.sin(yaw) + dir.z * Math.cos(yaw),
+    z: -(dir.x * Math.cos(yaw) - dir.z * Math.sin(yaw)),
+    amp: boss ? LEAN_BOSS : weak ? LEAN_WEAK : LEAN_NORMAL,
+  };
+}
+
+function updateLean(m, dt) {
+  const l = m.lean;
+  if (!l) return;
+  l.t += dt;
+  const k = Math.min(1, l.t / LEAN_TIME);
+  // 很快倒過去（前三成），再慢慢回正
+  const a = l.amp * (k < 0.3 ? k / 0.3 : 1 - (k - 0.3) / 0.7);
+  m.body.rotation.x = l.x * a;
+  m.body.rotation.z = l.z * a;
+  if (k >= 1) {
+    m.body.rotation.x = 0;
+    m.body.rotation.z = 0;
+    m.lean = null;
+  }
+}
+
 // 被打退：有初速，慢慢減速停下來
 function updateKnockback(m, dt) {
   if (!m.knock) return;
   m.position.x += m.knock.x * dt;
   m.position.z += m.knock.z * dt;
-  const decay = Math.max(0, 1 - 9 * dt);
+  const decay = Math.max(0, 1 - KNOCKBACK_DECAY * dt);
   m.knock.x *= decay;
   m.knock.z *= decay;
   keepInBounds(m);
@@ -662,7 +725,7 @@ function updateFlash(m, dt) {
   if (!on) m.flash = null;
 }
 
-function killMonster(m, weapon) {
+function killMonster(m, weapon, dir, multiplier = 1) {
   m.alive = false; // 血量歸零立刻設成 false
   monsterAttackFx.clear(m);
   m.state = 'dead';
@@ -672,12 +735,48 @@ function killMonster(m, weapon) {
   if (isLast) clearBossAttack(m);
   stats.killed += 1;
   playKill(m, weapon, isLast); // 定格、慢動作特寫、倒地、化成光點（killcam.js）
+  shake(0.9, dir); // 擊殺震最大
+  if (m.type !== 'boss') {
+    // 小怪不走「倒地、化成光點」，改成被轟飛再炸開（launch.js）。定格與「擊破！」大字照舊。
+    m.kill = null;
+    m.knock = null;
+    m.lean = null;
+    // 「擊破！」大字移到畫面上方、縮小，中央留給飛出去與炸開的怪
+    const texts = root.querySelectorAll('.c-kill-text');
+    if (texts.length) texts[texts.length - 1].classList.add('c-kill-fly');
+    m.model.setSpeed(1);
+    const p = game.player.position;
+    const away = dir ? tmp.set(dir.x, 0, dir.z) : tmp.set(m.position.x - p.x, 0, m.position.z - p.z);
+    if (away.lengthSq() < 0.0001) away.set(game.player.facing?.x || 0, 0, game.player.facing?.z || 1);
+    away.normalize();
+    // 這一層最後一隻小怪：轟得更遠、炸得更大，戰鬥放慢一下
+    const cleared = !game.monsters.some((x) => x.alive && x.type !== 'boss' && x.zone === m.zone);
+    startLaunch(m, away, cleared ? 1.5 : multiplier > 1 ? 1.25 : 1);
+    if (cleared) {
+      slowLeft = CLEAR_SLOW_TIME;
+      slowDeadline = performance.now() + CLEAR_SLOW_LIMIT;
+      const c = new THREE.Vector3(m.position.x, m.position.y + m.height - m.size * 0.5, m.position.z);
+      burst(c, 0xffe27a, { count: 90, speed: 13, up: 2.5, grav: 6, lifeTime: 0.9 });
+      burst(c, 0xffffff, { count: 50, speed: 16, up: 1, dir: away, spread: 0.7, grav: 3, lifeTime: 0.5 });
+      ring(c, 0xffe27a, { from: 0.4, to: 6.5, lifeTime: 0.55, flat: false });
+      ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.6, to: 7, lifeTime: 0.6 });
+      game.events.emit('combat:cleared', { zone: m.zone });
+    }
+  }
   game.events.emit('monster:died', { monster: m });
   if (isLast) decideOutcome('won');
 }
 
 // 屍體：擊殺特效播完就消失
 function updateCorpse(m, dt) {
+  if (m.launch) {
+    if (!updateLaunch(m, dt)) return;
+    // 炸開了：本體連同掛在骨頭上的配件一起從場景拿掉
+    m.object3D.visible = false;
+    m.object3D.removeFromParent();
+    m.gone = true;
+    return;
+  }
   if (updateKill(m, dt)) {
     m.object3D.visible = false;
     if (m.type === 'boss') {
@@ -742,13 +841,14 @@ function hitMonster(m, weapon, point, dir, fromEffect = false) {
   const { damage, multiplier, notes } = beforeHit(m, weapon, calcDamage(weapon, target));
   m.hp = Math.max(0, m.hp - damage);
   if (m.type === 'boss' && m.hp > 0) syncBossWeakness(m);
-  playHitFx(m, weapon, multiplier, at, flat);
+  playHitFx(m, weapon, multiplier, at, flat, damage);
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
+  comboHit();
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   for (const note of notes) showText(m, note, 'c-status');
   if (m.hp <= 0) {
-    killMonster(m, weapon);
+    killMonster(m, weapon, flat, multiplier);
     return;
   }
   reactToHit(m, multiplier, weapon);
@@ -783,7 +883,7 @@ function escapeHtml(text) {
 }
 
 // 三種命中要一眼分得出來：弱點（大、亮、停頓、打退）、普通、被擋住（灰、彈開、怪物不痛不癢）
-function playHitFx(m, weapon, multiplier, at, dir) {
+function playHitFx(m, weapon, multiplier, at, dir, damage = 0) {
   const element = weapon.id === 'fist' ? '' : weapon.element;
   const color = elementColor(element);
   if (multiplier > 1) {
@@ -795,8 +895,8 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     ring(at, 0xffd23f, { from: 0.3, to: 3.4, lifeTime: 0.4, flat: false });
     ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 4.2, lifeTime: 0.5 });
     screenFlash(at, 0xffd23f, true);
-    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
-    shake(0.8, dir);
+    flinch(m, dir, damage, true);
+    shake(Math.min(0.9, 0.78 + damage * 0.01), dir); // 震動跟傷害成比例
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
@@ -804,15 +904,15 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     burst(at, RESIST_SPARK_COLOR, { count: 16, speed: 6, up: 1, dir: back, spread: 0.6, grav: 14, lifeTime: 0.45 });
     if (element && element !== '無') elementBurst(at, element, { count: 8, speed: 3, dir: back, lifeTime: 0.3 });
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
-    shake(0.12, back);
+    shake(0.2, back);
   } else {
     elementBurst(at, element, { count: 36, speed: 6.5, up: 1.6 });
     burst(at, 0xffffff, { count: 10, speed: 9, up: 0.5, dir, spread: 0.5, grav: 6, lifeTime: 0.22 });
     ring(at, color, { from: 0.2, to: 1.7, lifeTime: 0.22, flat: false, opacity: 0.8 });
-    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
+    flinch(m, dir, damage, false);
     if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
     screenFlash(at, color, false);
-    shake(0.4, dir);
+    shake(Math.min(0.7, 0.45 + damage * 0.025), dir); // 一般命中也要明顯感覺得到，傷害越高越大
     hitstop(HITSTOP_NORMAL);
   }
 }
