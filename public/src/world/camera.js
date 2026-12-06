@@ -136,10 +136,13 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
     });
   }
   window.setInterval(() => {
-    if (!game.paused || !pointerLocked()) pausedSince = 0;
+    if (!game.paused || !pointerLocked() || keepPointer) pausedSince = 0;
     else if (!pausedSince) pausedSince = performance.now();
     else if (performance.now() - pausedSince >= POINTER_LOCK_PAUSE_RELEASE) releasePointer();
   }, 125);
+
+  // 翻滾教學停住遊戲的那幾秒設成 true：暫停再久也不放開指標。
+  let keepPointer = false;
 
   function canLock(monster) {
     return monster.alive && (monster.zone ? monster.zone === player.zone
@@ -195,6 +198,11 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
     if (player.lockTarget && !canLock(player.lockTarget)) clearLock();
     if (player.alive && input.pressed('Tab')) {
       if (player.lockTarget) {
+        // 自動鎖定的目標不在清單裡：先依距離排一次，Tab 才能從牠換到下一隻。
+        if (!lockOrder.includes(player.lockTarget)) {
+          lockOrder = game.monsters.filter(canLock)
+            .sort((a, b) => a.position.distanceToSquared(player.position) - b.position.distanceToSquared(player.position));
+        }
         const currentIndex = lockOrder.indexOf(player.lockTarget);
         const next = lockOrder.slice(currentIndex + 1).find(canLock);
         if (next && currentIndex >= 0) player.lockTarget = next;
@@ -373,8 +381,10 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
 
   update(0);
   return {
-    drag, updateControls, update,
+    drag, updateControls, update, clearLock,
     get yaw() { return yaw; },
+    get keepPointer() { return keepPointer; },
+    set keepPointer(value) { keepPointer = Boolean(value); },
     // 這一格的滑鼠點擊是不是用來鎖定指標的（是的話不算攻擊）。
     get swallowClick() { return swallowClick; },
     // 玩家有沒有自己轉過視角。

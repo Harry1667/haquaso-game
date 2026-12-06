@@ -8,6 +8,11 @@ import { canPlace, createProps } from './props.js';
 import { initTouchControls } from './touch.js';
 import { createHudTips } from './hud-tips.js';
 import { findBlocking, slideAlong } from './slide.js';
+import { createAutoLock } from './auto-lock.js';
+import { initWheelSelect } from './wheel-select.js';
+import { createGuideBeacon } from './guide-beacon.js';
+import { createGuideIcons } from './guide-icons.js';
+import { createRollLesson } from './roll-lesson.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -43,11 +48,13 @@ const CHECKPOINT_RANGE = 3.5;
 const REVIVE_HP_RATIO = 0.5;
 const REVIVE_INVULNERABLE = 2;
 const SAFE_RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
+// 道具用法：鍵帽＋一兩個字，不寫句子。[攻]、[跳]、[前] 會換成鍵帽（鍵盤是 J／Space／W，觸控是按鈕上的字）。
 const ITEM_HINTS = {
-  place: '按攻擊鍵把道具放在地上，再踩上去',
-  climb: '面對岩壁按攻擊鍵架梯子，再按住前進攀爬',
-  back: '按住空白鍵往上飛，燃料用完繼續按住會慢慢飄下來',
+  place: '[攻] 放　→ 踩上去',
+  climb: '[攻] 架梯　[前] 爬',
+  back: '按住 [跳] 飛',
 };
+const HINT_KEYS = { keyboard: { 攻: 'J', 跳: 'Space', 前: 'W' }, touch: { 攻: '攻擊', 跳: '跳', 前: '↑' } };
 
 let game;
 let player;
@@ -60,6 +67,10 @@ let fuelBar;
 let zoneLabel;
 let hint;
 let tips;
+let autoLock;
+let guide;
+let needIcons;
+let rollLesson;
 let hintTime = 0;
 let toast;
 let toastTime = 0;
@@ -76,11 +87,20 @@ export async function init(g) {
   game.player = player;
   game.scene.add(player.object3D);
   cameraRig = createCameraRig(game, player, mountain);
+  autoLock = createAutoLock(game, player, cameraRig);
+  initWheelSelect(game);
   buildHud();
+  // 要在 buildHud 之後：它會把箭頭放進 #hud-world（buildHud 會整個重寫容器）。
+  guide = createGuideBeacon(game, player, mountain.entries, document.getElementById('hud-world'));
+  // 對外只多一個唯讀欄位：目前的引導目標（CONTRACT 有寫）。
+  Object.defineProperty(game.world, 'guideTarget', { get: () => guide.target, configurable: true });
+  needIcons = createGuideIcons(game, player, document.getElementById('hud-world'));
+  rollLesson = createRollLesson(game, player, cameraRig, document.getElementById('hud-world'));
+  // 測試用：game.world.rollLesson.reset() 可以再教一次；.active 是現在是不是停在教學。
+  game.world.rollLesson = rollLesson;
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
-    if (message) showItemHint(weapon.mode === 'back' && hint.parentElement.classList.contains('w-touch-enabled')
-      ? '按住跳躍鈕往上飛，落地後可以再用' : message);
+    if (message) showItemHint(message);
     else if (hint.classList.contains('w-hint-item')) {
       hintTime = 0;
       hint.hidden = true;
@@ -91,11 +111,15 @@ export async function init(g) {
 
 export function update(dt) {
   cameraRig.updateControls(dt);
+  autoLock.update();
   props.update(dt);
   const move = player.update(dt);
   mountain.update(dt, player);
   cameraRig.update(dt, move);
   tips.update(dt);
+  guide.update(dt);
+  needIcons.update();
+  rollLesson.update();
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {
@@ -184,7 +208,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     if (checkpoint.zone === zone) return;
     checkpoint.zone = zone;
     checkpoint.position.copy(mountain.entries[game.world.zones.indexOf(zone)]);
-    showToast(`已記錄紀錄點：${zone.name}`);
+    showToast('紀錄點 ✓');
   }
 
   function updateCheckpoint() {
@@ -477,7 +501,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         p.lockTarget = null;
         flashTime = 0.15;
         flash(true);
-        showToast(`你倒下了！鍛造精靈讓你在「${checkpoint.zone.name}」復活，血量回滿`, 4);
+        showToast('復活 ♥ 血量回滿', 3);
         game.events.emit('player:revived', { zone: checkpoint.zone });
         game.events.emit('player:hurt', { amount, hp: p.hp });
         p.playAction('hit');
@@ -746,7 +770,8 @@ function findAttackTarget(player, attackStyle) {
 }
 
 function showHint(message, ambient = false) {
-  if (ambient && hintTime > 0 && hint.classList.contains('w-hint-item')) return;
+  // 走近岩壁、斷崖的文字提示不再顯示：改由機關上方的圖示說明（world/guide-icons.js）。
+  if (ambient) return;
   hint.classList.remove('w-hint-item');
   revealHint(message);
 }
@@ -757,7 +782,20 @@ function showItemHint(message) {
 }
 
 function revealHint(message) {
-  hint.textContent = message;
+  // 訊息裡的 [攻]、[跳]、[前] 畫成鍵帽；其他文字照原樣（沒有鍵帽的訊息 textContent 不變，檢查腳本照舊比對得到）。
+  const keys = HINT_KEYS[document.getElementById('hud-world').classList.contains('w-touch-enabled') ? 'touch' : 'keyboard'];
+  hint.textContent = '';
+  for (const part of message.split(/(\[[攻跳前]\])/)) {
+    const key = /^\[[攻跳前]\]$/.test(part) && keys[part[1]];
+    if (!key) {
+      hint.append(part);
+      continue;
+    }
+    const cap = document.createElement('kbd');
+    cap.className = 'w-key';
+    cap.textContent = key;
+    hint.append(cap);
+  }
   hint.hidden = false;
   hintTime = 2;
 }
@@ -774,8 +812,10 @@ function buildHud() {
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
     <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
-    <div class="w-hint" role="status" hidden></div>
-    <div class="w-toast" role="status" hidden></div>`;
+    <div class="w-notes">
+      <div class="w-hint" role="status" hidden></div>
+      <div class="w-toast" role="status" hidden></div>
+    </div>`;
   hpFill = root.querySelector('.w-hp-fill');
   zoneLabel = root.querySelector('.w-zone');
   zoneLabel.textContent = player.zone.name;

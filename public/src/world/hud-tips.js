@@ -1,26 +1,34 @@
-// 甲：畫面左上的按鍵說明，以及第一次進遊戲時的鏡頭操作提示。
+// 甲：畫面左下角的按鍵說明（鍵帽圖示），以及第一次進遊戲時的鏡頭操作提示。
 // 兩者都只在遊戲真的在跑（world.update 有被呼叫）時才計時，開場動畫和暫停不算。
 
 const KEYS_DIM_AFTER = 12;
 const LOOK_TIP_AFTER = 8;
-const LOOK_TIP_TEXT = {
-  mouse: '點一下畫面，用滑鼠轉視角（Esc 暫停）',
-  touch: '在畫面右半邊拖曳可以轉視角',
+// 鏡頭提示：一個小圖（滑鼠／手指）加三四個字。
+const LOOK_TIP_HTML = {
+  mouse: '<span class="w-ico-mouse"></span>點一下　轉視角',
+  touch: '<span class="w-ico-finger"></span>右邊拖曳　轉視角',
 };
+// 按鍵說明：鍵帽＋一個字，排成兩欄收在左下角。
+const KEY_ROWS = [
+  ['WASD', '走'], ['<span class="w-ico-mouse"></span>', '轉'],
+  ['Space', '跳'], ['Shift', '滾'],
+  ['J', '打'], ['Tab', '鎖'],
+  ['1–8', '換'], ['<span class="w-ico-mouse w-ico-wheel"></span>', '換'],
+  ['F', '鍛'], ['H', '收'],
+];
 
 export function createHudTips(game, root, cameraRig) {
   const keys = document.createElement('div');
   keys.className = 'w-keys';
-  keys.innerHTML = `
-    <span class="w-keys-line">WASD 移動　滑鼠 轉鏡頭　C 回正　Space 跳／滑翔</span>
-    <span class="w-keys-line">J 攻擊　Shift 翻滾　Tab 鎖定　1–8 武器　F 鍛造</span>
-    <span class="w-keys-line">Esc 暫停　H 收起說明</span>
-    <span class="w-keys-more">H 按鍵說明</span>`;
+  keys.innerHTML = `${KEY_ROWS.map(([key, label]) =>
+    `<span class="w-keys-line"><kbd class="w-key">${key}</kbd><b>${label}</b></span>`).join('')}
+    <span class="w-keys-more"><kbd class="w-key">H</kbd><b>鍵</b></span>`;
   const lookTip = document.createElement('div');
   lookTip.className = 'w-look-tip';
   lookTip.setAttribute('role', 'status');
   lookTip.hidden = true;
-  root.append(keys, lookTip);
+  root.append(keys);
+  (root.querySelector('.w-notes') ?? root).append(lookTip);
 
   let playTime = 0;
   let keysShownAt = 0;
@@ -67,7 +75,7 @@ export function createHudTips(game, root, cameraRig) {
         return;
       }
       if (tipSuppressed || playTime < LOOK_TIP_AFTER) return;
-      lookTip.textContent = isTouch() ? LOOK_TIP_TEXT.touch : LOOK_TIP_TEXT.mouse;
+      lookTip.innerHTML = isTouch() ? LOOK_TIP_HTML.touch : LOOK_TIP_HTML.mouse;
       lookTip.hidden = false;
     },
   };

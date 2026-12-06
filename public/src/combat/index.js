@@ -154,7 +154,7 @@ export async function init(g) {
   game.combatTimeScale = 1;
   // 復活、開鍛造台：慢動作直接結束，不留到之後
   for (const event of ['player:revived', 'player:died', 'forge:open']) game.events.on(event, () => { slowLeft = 0; game.combatTimeScale = 1; });
-  showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
+  showTip('看名牌<b>「怕什麼」</b>', 4);
 }
 
 export function update(dt) {
@@ -874,7 +874,7 @@ function trackStreak(m, multiplier) {
   stats.resistStreak += 1;
   if (stats.resistStreak >= RESIST_STREAK_TIP) {
     stats.resistStreak = 0;
-    showTip(`換一種武器試試，或按 <b>F</b> 鍛造一把新的<br><small>${escapeHtml(m.name)} 怕 ${styleText(m.weak)}</small>`, 4);
+    showTip(`換武器，或 <b>F</b> 鍛造<br><small>${escapeHtml(m.name)} 怕 ${styleText(m.weak)}</small>`, 3);
   }
 }
 
