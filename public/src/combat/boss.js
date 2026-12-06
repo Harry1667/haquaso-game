@@ -188,6 +188,73 @@ export function createBossAppearance() {
   mesh(new THREE.TorusGeometry(0.22, 0.045, 4, 8), steel, staff, [0, 0.77, 0]);
   mesh(new THREE.OctahedronGeometry(0.17), lava, staff, [0, 0.77, 0]);
 
+  // 第二層細節：全部掛在各自的岩塊底下，擊殺崩落時會跟著那一塊一起散開。
+  const spike = (parent, material, position, scale, rotation = [0, 0, 0]) => {
+    const part = mesh(shard, material, parent, position, scale);
+    part.rotation.set(...rotation);
+    return part;
+  };
+  for (const [index, arm] of [leftArm, rightArm].entries()) {
+    const side = index === 0 ? -1 : 1;
+    const shoulder = arm.children[0];
+    const fist = arm.children[2];
+    // 肩甲：一排向外翹的岩刺，根部一圈熔岩鉚釘
+    for (let i = -1; i <= 1; i += 1) {
+      spike(shoulder, iron, [side * 0.1 + i * 0.02, 0.5 - Math.abs(i) * 0.08, i * 0.3], [0.14, 0.5 - Math.abs(i) * 0.1, 0.14], [i * 0.25, 0, -side * 0.45]);
+      mesh(rock, lava, shoulder, [side * 0.45, 0.28 - Math.abs(i) * 0.05, i * 0.34], [0.07, 0.07, 0.07]);
+    }
+    // 岩拳：四根朝前的鋼刺，像戴了指虎
+    for (let i = 0; i < 4; i += 1) {
+      spike(fist, steel, [-0.45 + i * 0.3, 0.12, 0.7], [0.1, 0.32, 0.1], [Math.PI / 2, 0, 0]);
+    }
+    // 前臂：兩圈鐵箍
+    const forearm = arm.children[1];
+    for (const y of [-0.12, 0.18]) mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.08, 10), black, forearm, [0, y, 0]);
+  }
+  // 背後的兩根煙囪（冒出餘燼的熔爐排氣管）與一排背刺
+  const pipe = new THREE.CylinderGeometry(0.17, 0.22, 0.95, 8);
+  const rim = new THREE.TorusGeometry(0.18, 0.045, 5, 10);
+  for (const side of [-1, 1]) {
+    mesh(pipe, iron, chest, [side * 0.62, 0.8, -0.8]);
+    const top = mesh(rim, lava, chest, [side * 0.62, 1.28, -0.8]);
+    top.rotation.x = Math.PI / 2;
+    mesh(rock, black, chest, [side * 0.62, 1.2, -0.8], [0.14, 0.04, 0.14]);
+  }
+  for (let i = 0; i < 5; i += 1) {
+    const x = (i - 2) * 0.38;
+    spike(chest, i % 2 ? iron : crust, [x, 0.75 - Math.abs(i - 2) * 0.12, -0.98], [0.14, 0.5 - Math.abs(i - 2) * 0.06, 0.14], [-0.5, 0, 0]);
+  }
+  // 頸圈：胸甲上緣一圈向上的碎甲
+  for (let i = 0; i < 7; i += 1) {
+    const a = (i - 3) * 0.42;
+    spike(chest, i % 2 ? crust : ash, [Math.sin(a) * 0.82, 1.02, Math.cos(a) * 0.55 - 0.05], [0.13, 0.36, 0.13], [Math.cos(a) * 0.35, 0, -Math.sin(a) * 0.35]);
+  }
+  // 頭：嘴邊上翹的獠牙、臉頰側刺、額上的熔岩裂紋、頭後兩根短角
+  for (const side of [-1, 1]) {
+    spike(head, steel, [side * 0.36, -0.12, 0.63], [0.1, 0.4, 0.11], [0.12, 0, side * 0.1]);
+    spike(head, crust, [side * 0.86, -0.04, 0.1], [0.13, 0.36, 0.13], [0, 0, -side * 1.35]);
+    spike(head, iron, [side * 0.28, 0.44, -0.34], [0.14, 0.34, 0.14], [-0.4, 0, side * 0.3]);
+  }
+  seam(head, [[-0.44, 0.34, 0.56], [-0.24, 0.44, 0.62], [0, 0.36, 0.64], [0.22, 0.44, 0.62], [0.44, 0.34, 0.56]], 0.022);
+  // 腰甲：一排掛下來的鐵板和熔岩鉚釘
+  for (let i = 0; i < 6; i += 1) {
+    const x = (i - 2.5) * 0.36;
+    const z = 0.72 - Math.abs(i - 2.5) * 0.12;
+    mesh(box, i % 2 ? iron : ash, waist, [x, -0.38, z], [0.3, 0.46, 0.07]);
+    mesh(rock, lava, waist, [x, -0.2, z + 0.06], [0.05, 0.05, 0.04]);
+  }
+  // 腿與腳：膝刺、脛上的熔岩紋、腳尖三根岩爪
+  for (const [name, side] of [['左腿', -1], ['右腿', 1]]) {
+    const leg = root.getObjectByName(name);
+    spike(leg, iron, [0, 0.25, 0.62], [0.2, 0.5, 0.2], [Math.PI / 2.2, 0, 0]);
+    seam(leg, [[-0.3, 0.05, 0.62], [-0.05, -0.2, 0.68], [0.22, -0.45, 0.6]], 0.04);
+    spike(leg, crust, [side * 0.62, 0.3, 0], [0.16, 0.4, 0.16], [0, 0, -side * 1.25]);
+  }
+  for (const name of ['左岩足', '右岩足']) {
+    const foot = root.getObjectByName(name);
+    for (let i = 0; i < 3; i += 1) spike(foot, steel, [(i - 1) * 0.36, -0.05, 1.0], [0.12, 0.34, 0.12], [Math.PI / 2, 0, 0]);
+  }
+
   for (const material of materials) {
     material.userData.baseEmissive = { color: material.emissive.clone(), intensity: material.emissiveIntensity };
   }
