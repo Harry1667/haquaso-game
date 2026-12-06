@@ -324,6 +324,7 @@ function syncLens() {
 
 function reveal(info, weapon) {
   run.phase = 'reveal'; run.age = 0; run.info = info; run.weapon = weapon;
+  run.wallStart = performance.now(); // 自動收下用真實時間算：畫面很卡時 dt 被限制，不能讓玩家等好幾倍久
   run.element = String(weapon?.element || info?.element || '');
   color.setHex(elementColor(run.element));
   hud.dataset.phase = 'reveal';
@@ -366,7 +367,7 @@ function reveal(info, weapon) {
 // 收下：關掉鍛造台（遊戲恢復），武器飛到手上，主角舉起來，鏡頭滑回平常位置
 function beginTake(fromClose) {
   if (!run || run.phase !== 'reveal') return;
-  run.phase = 'take'; run.age = 0;
+  run.phase = 'take'; run.age = 0; run.wallStart = performance.now();
   hud.dataset.phase = 'take';
   titleBox.hidden = subEl.hidden = hintEl.hidden = againBtn.hidden = true;
   run.camFrom.copy(run.cam.position);
@@ -522,8 +523,9 @@ export function update(dt) {
       r.halo.material.opacity = 0.55 * rise;
       if (Math.random() < 0.5) sparks(p, 1, r.board.position, 0.4, color);
     }
-    hintEl.style.setProperty('--c-left', String(Math.max(0, 1 - a / AUTO_TAKE)));
-    if (a >= AUTO_TAKE) beginTake(false);
+    const wall = (performance.now() - r.wallStart) / 1000;
+    hintEl.style.setProperty('--c-left', String(Math.max(0, 1 - wall / AUTO_TAKE)));
+    if (wall >= AUTO_TAKE) beginTake(false);
   } else if (r.phase === 'take') {
     const a = r.age;
     // 鏡頭：從熔爐滑回遊戲鏡頭（遊戲鏡頭已經恢復由 camera.js 控制）
@@ -558,7 +560,8 @@ export function update(dt) {
     r.light.intensity = Math.max(0, 12 * (1 - a / TAKE_TIME));
     r.fire.material.opacity = Math.max(0, 1 - a / TAKE_TIME);
     r.runes.forEach((m) => { m.material.opacity = Math.max(0, 0.5 * (1 - a / 0.8)); });
-    if (a >= TAKE_TIME) { stepParticles(p, dt); endRitual(); return; }
+    // 正常是 1.6 秒；畫面很卡時最多等 3 秒真實時間就結束，玩家不會被卡在過場裡
+    if (a >= TAKE_TIME || performance.now() - r.wallStart > 3000) { stepParticles(p, dt); endRitual(); return; }
   }
   stepParticles(p, dt);
 }
