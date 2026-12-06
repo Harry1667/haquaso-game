@@ -73,8 +73,13 @@ const MONSTER_HIT_HALF_ANGLE = (75 * Math.PI) / 180; // 怪物攻擊判定的左
 const HURT_TIME = 0.45; // 被打中後硬直多久
 const FLASH_TIME = 0.14; // 被打中閃色多久
 const TURN_SPEED = 8; // 轉身速度（弧度/秒）
-const KNOCKBACK_WEAK = 7; // 打中弱點時把怪物打退的初速（公尺/秒）
-const KNOCKBACK_NORMAL = 2.5;
+const KNOCKBACK_DECAY = 9; // 擊退速度每秒衰減的倍率；後退距離大約是 初速 / 這個數
+const KNOCKBACK_MIN = 0.3; // 每被打一下至少退這麼遠（公尺）
+const KNOCKBACK_MAX = 0.6; // 傷害 12 以上退到這麼遠
+const LEAN_TIME = 0.28; // 受擊後仰再回正花多久
+const LEAN_NORMAL = 0.3; // 後仰角度（弧度）
+const LEAN_WEAK = 0.45;
+const LEAN_BOSS = 0.05; // 魔王只微微一晃，不位移
 const HITSTOP_WEAK = 0.11; // 打中弱點時畫面停頓幾秒（原本 0.07，加重打擊感）
 const HITSTOP_NORMAL = 0.035; // 一般命中也頓一下，才有打到東西的重量
 const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
@@ -153,7 +158,7 @@ export function update(dt) {
     m.model.mixer.update(own);
     updateFlash(m, dt);
     updateKnockback(m, dt);
-    if (m.alive) updateMonster(m, own);
+    if (m.alive) { updateLean(m, dt); updateMonster(m, own); }
     else updateCorpse(m, dt);
   }
   separateMonsters();
@@ -633,12 +638,47 @@ function reactToHit(m, multiplier, weapon) {
   setState(m, 'hurt', HURT_TIME);
 }
 
+// 受擊後退加後仰：沿攻擊方向退 0.3～0.6 公尺（依傷害），身體往後倒一下再回正。
+// 位移走 updateKnockback，裡面每格都 keepInBounds，不會被推出平台或推進障礙物。
+function flinch(m, dir, damage, weak) {
+  const boss = m.type === 'boss';
+  if (!boss) {
+    const k = Math.min(1, damage / 12);
+    const dist = Math.max(weak ? 0.5 : 0, KNOCKBACK_MIN + (KNOCKBACK_MAX - KNOCKBACK_MIN) * k);
+    m.knock = { x: dir.x * dist * KNOCKBACK_DECAY, z: dir.z * dist * KNOCKBACK_DECAY };
+  }
+  // 攻擊方向換算到怪物自己的座標（object3D 有 yaw），身體才會往「被打的反方向」倒
+  const yaw = m.object3D.rotation.y;
+  m.lean = {
+    t: 0,
+    x: dir.x * Math.sin(yaw) + dir.z * Math.cos(yaw),
+    z: -(dir.x * Math.cos(yaw) - dir.z * Math.sin(yaw)),
+    amp: boss ? LEAN_BOSS : weak ? LEAN_WEAK : LEAN_NORMAL,
+  };
+}
+
+function updateLean(m, dt) {
+  const l = m.lean;
+  if (!l) return;
+  l.t += dt;
+  const k = Math.min(1, l.t / LEAN_TIME);
+  // 很快倒過去（前三成），再慢慢回正
+  const a = l.amp * (k < 0.3 ? k / 0.3 : 1 - (k - 0.3) / 0.7);
+  m.body.rotation.x = l.x * a;
+  m.body.rotation.z = l.z * a;
+  if (k >= 1) {
+    m.body.rotation.x = 0;
+    m.body.rotation.z = 0;
+    m.lean = null;
+  }
+}
+
 // 被打退：有初速，慢慢減速停下來
 function updateKnockback(m, dt) {
   if (!m.knock) return;
   m.position.x += m.knock.x * dt;
   m.position.z += m.knock.z * dt;
-  const decay = Math.max(0, 1 - 9 * dt);
+  const decay = Math.max(0, 1 - KNOCKBACK_DECAY * dt);
   m.knock.x *= decay;
   m.knock.z *= decay;
   keepInBounds(m);
@@ -680,6 +720,7 @@ function killMonster(m, weapon, dir, multiplier = 1) {
     // 小怪不走「倒地、化成光點」，改成被轟飛再炸開（launch.js）。定格與「擊破！」大字照舊。
     m.kill = null;
     m.knock = null;
+    m.lean = null;
     // 「擊破！」大字移到畫面上方、縮小，中央留給飛出去與炸開的怪
     const texts = root.querySelectorAll('.c-kill-text');
     if (texts.length) texts[texts.length - 1].classList.add('c-kill-fly');
@@ -821,7 +862,7 @@ function playHitFx(m, weapon, multiplier, at, dir, damage = 0) {
     ring(at, 0xffd23f, { from: 0.3, to: 3.4, lifeTime: 0.4, flat: false });
     ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 4.2, lifeTime: 0.5 });
     screenFlash(at, 0xffd23f, true);
-    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
+    flinch(m, dir, damage, true);
     shake(Math.min(0.9, 0.78 + damage * 0.01), dir); // 震動跟傷害成比例
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
@@ -835,7 +876,7 @@ function playHitFx(m, weapon, multiplier, at, dir, damage = 0) {
     elementBurst(at, element, { count: 36, speed: 6.5, up: 1.6 });
     burst(at, 0xffffff, { count: 10, speed: 9, up: 0.5, dir, spread: 0.5, grav: 6, lifeTime: 0.22 });
     ring(at, color, { from: 0.2, to: 1.7, lifeTime: 0.22, flat: false, opacity: 0.8 });
-    if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
+    flinch(m, dir, damage, false);
     if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
     screenFlash(at, color, false);
     shake(Math.min(0.7, 0.45 + damage * 0.025), dir); // 一般命中也要明顯感覺得到，傷害越高越大
