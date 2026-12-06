@@ -181,7 +181,9 @@ function buildPlan(type, rest) {
     if (!bone) throw new Error(`怪物 ${type} 缺少骨頭：${boneName}`);
     const key = `${boneName}|${glow}`;
     if (!groups.has(key)) groups.set(key, { boneName, glow, geometries: [] });
-    const piece = geometry.toNonIndexed();
+    // 八面體（GEM）本來就沒有索引，toNonIndexed() 會直接回傳同一個物件；
+    // 之後的位移、縮放、上色會一直疊在共用的 GEM 上，最後縮成一個點。沒有索引的形狀要先複製。
+    const piece = geometry.index ? geometry.toNonIndexed() : geometry.clone();
     piece.deleteAttribute('uv');
     piece.applyMatrix4(matrix.compose(position, quaternion, new THREE.Vector3(...scale)));
     piece.applyMatrix4(inverse.copy(bone.matrixWorld).invert());
