@@ -11,6 +11,7 @@ import { initKillcam, playKill, updateKill, updateKillCamera, isFinalPresentatio
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 import { initEffects, updateEffects, useEffect, impactEffect, landEffect, guardDamage, THROWN_EFFECTS } from './effects.js';
+import { initLaunch, startLaunch, updateLaunch, updateChunks } from './launch.js';
 import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statusTimeScale, isRooted, isFeared, takeBlind } from './status.js';
 
 // 三隻怪，弱點各不相同。模型設定在 models.js。
@@ -101,6 +102,7 @@ export async function init(g) {
   monsterAttackFx = createMonsterAttackFx(game);
   utilityVfx = createUtilityVfx(game);
   initKillcam(game, root);
+  initLaunch(game);
   initProjectiles(game, hitMonster, landEffect);
   game.monsters = [];
   startTier = Number(game.player.zone.id.slice(4));
@@ -158,6 +160,7 @@ export function update(dt) {
   monsterAttackFx.update(dt);
   updateProjectiles(dt);
   updateEffects(dt); // 火、黑洞、陷阱
+  updateChunks(dt); // 小怪炸開的碎塊
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
   updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
@@ -662,7 +665,7 @@ function updateFlash(m, dt) {
   if (!on) m.flash = null;
 }
 
-function killMonster(m, weapon) {
+function killMonster(m, weapon, dir, multiplier = 1) {
   m.alive = false; // 血量歸零立刻設成 false
   monsterAttackFx.clear(m);
   m.state = 'dead';
@@ -672,12 +675,34 @@ function killMonster(m, weapon) {
   if (isLast) clearBossAttack(m);
   stats.killed += 1;
   playKill(m, weapon, isLast); // 定格、慢動作特寫、倒地、化成光點（killcam.js）
+  if (m.type !== 'boss') {
+    // 小怪不走「倒地、化成光點」，改成被轟飛再炸開（launch.js）。定格與「擊破！」大字照舊。
+    m.kill = null;
+    m.knock = null;
+    // 「擊破！」大字移到畫面上方、縮小，中央留給飛出去與炸開的怪
+    const texts = root.querySelectorAll('.c-kill-text');
+    if (texts.length) texts[texts.length - 1].classList.add('c-kill-fly');
+    m.model.setSpeed(1);
+    const p = game.player.position;
+    const away = dir ? tmp.set(dir.x, 0, dir.z) : tmp.set(m.position.x - p.x, 0, m.position.z - p.z);
+    if (away.lengthSq() < 0.0001) away.set(game.player.facing?.x || 0, 0, game.player.facing?.z || 1);
+    away.normalize();
+    startLaunch(m, away, multiplier > 1 ? 1.25 : 1);
+  }
   game.events.emit('monster:died', { monster: m });
   if (isLast) decideOutcome('won');
 }
 
 // 屍體：擊殺特效播完就消失
 function updateCorpse(m, dt) {
+  if (m.launch) {
+    if (!updateLaunch(m, dt)) return;
+    // 炸開了：本體連同掛在骨頭上的配件一起從場景拿掉
+    m.object3D.visible = false;
+    m.object3D.removeFromParent();
+    m.gone = true;
+    return;
+  }
   if (updateKill(m, dt)) {
     m.object3D.visible = false;
     if (m.type === 'boss') {
@@ -748,7 +773,7 @@ function hitMonster(m, weapon, point, dir, fromEffect = false) {
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   for (const note of notes) showText(m, note, 'c-status');
   if (m.hp <= 0) {
-    killMonster(m, weapon);
+    killMonster(m, weapon, flat, multiplier);
     return;
   }
   reactToHit(m, multiplier, weapon);

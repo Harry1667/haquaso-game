@@ -1253,6 +1253,31 @@ export async function init(g) {
       sound({ frequency: 350, duration: 0.18, volume: 0.024, filter: 1400, delay: 0.025 });
     });
   });
+  // 小怪被轟飛、落地、炸開（combat/launch.js）：沿用打擊加重層的素材變速，再疊合成的風切與悶響
+  game.events.on('monster:launched', () => {
+    if (ended) return;
+    cue('launch', () => {
+      grain(2600, 0.32, 0.05, { filterEnd: 600, delay: 0.02 });
+      sound({ frequency: 420, end: 150, duration: 0.3, volume: 0.03, type: 'triangle', filter: 1800, delay: 0.02 });
+    });
+  });
+  game.events.on('monster:landed', () => {
+    if (ended) return;
+    impactPlayer.play('punch', { gain: 0.3, playbackRate: 0.7 });
+    cue('land', () => {
+      thud(82, 0.09, 0.22);
+      grain(700, 0.14, 0.04);
+    });
+  });
+  game.events.on('monster:exploded', () => {
+    if (ended) return;
+    impactPlayer.play('burst', { gain: 0.5, playbackRate: 1.18 });
+    impactPlayer.play('shatter', { gain: 0.4, playbackRate: 0.9, delay: 0.02 });
+    cue('explode', () => {
+      thud(64, 0.1, 0.3);
+      grain(3200, 0.3, 0.06, { filterEnd: 500 });
+    });
+  });
   game.events.on('player:hurt', () => cue('hurt', () => {
     duckMusic('hurt');
     if (damagePlayer.play()) thud(74, 0.035, 0.1, { priority: 2 });
