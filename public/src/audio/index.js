@@ -1278,6 +1278,19 @@ export async function init(g) {
       grain(3200, 0.3, 0.06, { filterEnd: 500 });
     });
   });
+  // 清場（這一層最後一隻小怪被打死）：比一般擊殺更重的一記。這個事件比 monster:died 早發，會先占到爆裂聲
+  game.events.on('combat:cleared', () => {
+    if (ended) return;
+    duckMusic('weak');
+    impactPlayer.play('burst', { gain: 0.6, playbackRate: 0.62 });
+    impactPlayer.play('crit', { gain: 0.5, playbackRate: 0.55 });
+    impactPlayer.play('punch', { gain: 0.4, playbackRate: 0.5, delay: 0.05 });
+    cue('cleared', () => {
+      thud(46, 0.13, 0.55, { priority: 2 });
+      sound({ frequency: 180, end: 48, duration: 0.6, volume: 0.06, type: 'sawtooth', filter: 900, filterEnd: 200, priority: 2 });
+      grain(2400, 0.5, 0.05, { filterEnd: 300, delay: 0.04 });
+    }, 0.3);
+  });
   game.events.on('player:hurt', () => cue('hurt', () => {
     duckMusic('hurt');
     if (damagePlayer.play()) thud(74, 0.035, 0.1, { priority: 2 });

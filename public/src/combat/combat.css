@@ -241,7 +241,7 @@
 
 /* ---------- 打擊感加重（轟飛、連擊、清場） ---------- */
 /* 小怪被轟飛時，「擊破！」移到畫面上方並縮小，不擋住中央的飛行與爆炸 */
-.c-kill-text.c-kill-fly { justify-content: flex-start; padding-top: 13vh; box-sizing: border-box; }
+.c-kill-text.c-kill-fly { justify-content: flex-start; padding-top: 21vh; box-sizing: border-box; }
 .c-kill-fly .c-kill-big { font-size: clamp(40px, 6.5vw, 78px); -webkit-text-stroke: 2px #111; }
 .c-kill-fly .c-kill-sub { font-size: clamp(13px, 1.6vw, 18px); }
 

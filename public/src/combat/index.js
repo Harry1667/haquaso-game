@@ -87,6 +87,9 @@ const RESIST_SPARK_COLOR = 0xcfd6e4; // 被擋住時彈開的火花顏色
 const FOCUS_RANGE = 7; // 最近的怪在這個距離內，名牌多顯示一行「為什麼怕」
 const RESIST_STREAK_TIP = 2; // 連續被擋幾下就提示換武器
 const LOSE_DELAY = 1.8;
+const CLEAR_SLOW_SCALE = 0.25; // 清場慢動作：戰鬥這一塊的時間流速
+const CLEAR_SLOW_TIME = 0.55; // 慢多久（真實秒數，只在遊戲沒暫停時倒數）
+const CLEAR_SLOW_LIMIT = 4000; // 保險：從觸發起算超過這麼多毫秒（例如中途開了鍛造台），一律恢復
 
 let game;
 let root;
@@ -98,6 +101,8 @@ let pendingWin = null;
 const stats = { startAt: 0, broken: 0, killed: 0, weakHits: 0, resistStreak: 0 };
 const spawnedZones = new Set();
 let startTier = 1;
+let slowLeft = 0; // 清場慢動作還剩幾秒
+let slowDeadline = 0;
 const tmp = new THREE.Vector3();
 
 export async function init(g) {
@@ -146,11 +151,23 @@ export async function init(g) {
     stats.broken += 1;
   });
   stats.startAt = game.time;
+  game.combatTimeScale = 1;
+  // 復活、開鍛造台：慢動作直接結束，不留到之後
+  for (const event of ['player:revived', 'player:died', 'forge:open']) game.events.on(event, () => { slowLeft = 0; game.combatTimeScale = 1; });
   showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
 }
 
 export function update(dt) {
   updateCombo(dt);
+  // 清場慢動作：只放慢乙這一塊（怪物、粒子、碎塊、飛行物），主角與鏡頭照常，所以不會卡住別的模組。
+  // 每一格都重新算流速：倒數完、超過保險時間、主角死亡或勝負已定，都立刻回到 1。
+  const realDt = dt;
+  if (slowLeft > 0) {
+    slowLeft -= realDt;
+    if (slowLeft <= 0 || performance.now() > slowDeadline || !game.player.alive || outcome) slowLeft = 0;
+  }
+  game.combatTimeScale = slowLeft > 0 ? CLEAR_SLOW_SCALE : 1;
+  dt = realDt * game.combatTimeScale;
   utilityVfx.update(dt);
   updateStatusClock(dt);
   for (const m of game.monsters) {
@@ -171,7 +188,7 @@ export function update(dt) {
   updateChunks(dt); // 小怪炸開的碎塊
   updateLabels();
   updateKillCamera(dt); // 擊殺特寫：在甲擺好鏡頭之後推近
-  updateFx(dt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
+  updateFx(dt, realDt); // 放最後：鏡頭震動要加在甲設定好的鏡頭位置上
   // 屍體與完整魔王分鏡都完成才結算；分鏡長度由 killcam 管理，這裡不另設秒數。
   if (pendingWin && !isFinalPresentationActive() && game.monsters.filter((m) => m.type === 'boss').every((m) => m.gone)) {
     const { seconds } = pendingWin;
@@ -732,7 +749,19 @@ function killMonster(m, weapon, dir, multiplier = 1) {
     const away = dir ? tmp.set(dir.x, 0, dir.z) : tmp.set(m.position.x - p.x, 0, m.position.z - p.z);
     if (away.lengthSq() < 0.0001) away.set(game.player.facing?.x || 0, 0, game.player.facing?.z || 1);
     away.normalize();
-    startLaunch(m, away, multiplier > 1 ? 1.25 : 1);
+    // 這一層最後一隻小怪：轟得更遠、炸得更大，戰鬥放慢一下
+    const cleared = !game.monsters.some((x) => x.alive && x.type !== 'boss' && x.zone === m.zone);
+    startLaunch(m, away, cleared ? 1.5 : multiplier > 1 ? 1.25 : 1);
+    if (cleared) {
+      slowLeft = CLEAR_SLOW_TIME;
+      slowDeadline = performance.now() + CLEAR_SLOW_LIMIT;
+      const c = new THREE.Vector3(m.position.x, m.position.y + m.height - m.size * 0.5, m.position.z);
+      burst(c, 0xffe27a, { count: 90, speed: 13, up: 2.5, grav: 6, lifeTime: 0.9 });
+      burst(c, 0xffffff, { count: 50, speed: 16, up: 1, dir: away, spread: 0.7, grav: 3, lifeTime: 0.5 });
+      ring(c, 0xffe27a, { from: 0.4, to: 6.5, lifeTime: 0.55, flat: false });
+      ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), 0xffffff, { from: 0.6, to: 7, lifeTime: 0.6 });
+      game.events.emit('combat:cleared', { zone: m.zone });
+    }
   }
   game.events.emit('monster:died', { monster: m });
   if (isLast) decideOutcome('won');

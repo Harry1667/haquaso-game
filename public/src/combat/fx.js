@@ -463,7 +463,8 @@ export function hitstop(seconds) {
   }, until - now);
 }
 
-export function updateFx(dt) {
+// realDt：沒被清場慢動作放慢的時間，只給鏡頭震動用（慢動作時震動不能跟著拖長）
+export function updateFx(dt, realDt = dt) {
   points.material.uniforms.pointScale.value = (typeof innerHeight === 'number' ? innerHeight : 800) * Math.min(game.renderer?.getPixelRatio?.() || 1, 2) * 0.5;
   // 曲線帶直接改預配置頂點，留下連續刀光；不是每格新增獨立扇形或 geometry。
   for (const trail of trails) {
@@ -567,12 +568,12 @@ export function updateFx(dt) {
   // 鏡頭震動：甲每一格都會重新設定鏡頭位置，所以這裡直接加上偏移就好，不會累積
   if (reducedMotion()) trauma = 0;
   if (trauma > 0) {
-    shakePhase += dt;
+    shakePhase += realDt;
     const s = Math.min(0.22, trauma * trauma * 0.4); // 幅度加大（原本 0.2 / 0.28），一般命中也看得出來
     const recoil = Math.cos(shakePhase * 42) * s;
     game.camera.position.x += shakeDirection.x * recoil + Math.sin(shakePhase * 73) * s * 0.32;
     game.camera.position.y += shakeDirection.y * recoil + Math.sin(shakePhase * 91 + 1) * s * 0.45;
     game.camera.position.z += shakeDirection.z * recoil + Math.cos(shakePhase * 67) * s * 0.32;
-    trauma = Math.max(0, trauma - dt * shakeDecay);
+    trauma = Math.max(0, trauma - realDt * shakeDecay);
   }
 }
