@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLAYER_ACTIONS } from '../core/rules.js';
 import { applyToonMaterial } from './toon.js';
+import { addHeroGear } from './hero-gear.js';
 
 const MODEL_URL = '/assets/models/hero/Apprentice.glb';
 const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
@@ -44,6 +45,9 @@ export async function loadHero() {
     part.castShadow = true;
     for (const material of [part.material].flat()) bodyMaterials.add(material);
   });
+
+  // 護肩、護臂、膝甲、髮束、寶石、披風（掛在骨頭上，跟著動畫動）；受傷閃色也一起閃
+  for (const material of addHeroGear(model).materials) bodyMaterials.add(material);
 
   const handSlot = new THREE.Group();
   handSlot.scale.setScalar(1 / MODEL_SCALE);
