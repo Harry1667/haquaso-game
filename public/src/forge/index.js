@@ -20,12 +20,12 @@ const DEV_WEAPONS = [
   { name: '星願筆杖', kind: '法杖', element: '魔法', attackStyle: 'magic', attack: 6, skillName: '許願流星', imageUrl: '/assets/weapons/dev-staff.png', modelUrl: '/assets/weapons/dev-staff.glb' },
 ];
 
-// 開場就帶在身上的兩樣：一根很弱的木棒（不至於完全打不了），和一把敲兩下就碎的石鎚。
+// 開場就帶在身上的兩樣：一根很弱的木棒（不至於完全打不了），和一把敲三下就碎的石鎚（剛好夠敲開第一層的裂石）。
 // 石鎚碎掉的那一刻就是在告訴玩家：去鍛造爐做一把自己的鎚子。網址帶 ?empty=1 可以完全空手開始。
 const STARTER_WEAPONS = [
   { name: '路邊撿的木棒', kind: '木棒', element: '草', attackStyle: 'slash', attack: 2, skillName: '隨手一揮', durability: 30,
     imageUrl: '/assets/weapons/starter-stick.png', modelUrl: '/assets/weapons/starter-stick.glb' },
-  { name: '快碎掉的石鎚', kind: '石鎚', element: '土', attackStyle: 'smash', attack: 5, skillName: '最後兩下', durability: 2,
+  { name: '快碎掉的石鎚', kind: '石鎚', element: '土', attackStyle: 'smash', attack: 5, skillName: '最後三下', durability: 3,
     imageUrl: '/assets/weapons/starter-stonehammer.png', modelUrl: '/assets/weapons/starter-stonehammer.glb',
     breakTip: '💥 石鎚碎了！到發橘光的鍛造爐按 F，畫一把你自己的鎚子' },
 ];
