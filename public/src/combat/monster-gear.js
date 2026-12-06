@@ -4,6 +4,7 @@
 // 同一種怪物的配件幾何只算一次（快取），每隻怪物只建自己的材質，被打中閃色時才不會整群一起閃。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addMoreDetails } from './monster-gear-more.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const CONE = new THREE.ConeGeometry(1, 1, 7);
@@ -210,6 +211,8 @@ function buildPlan(type, rest) {
   void one;
   const star = (boneName, center, size, color, flip = 0) => starParts(part, boneName, center, size, color, flip);
   recipe({ part, star });
+  // 第二層細節（護甲片、鎖鏈、爪子、昆蟲腿等）放在另一個檔案
+  addMoreDetails(type, { part, star, S: { CONE, BOX, CYL, SPHERE, DOME, TORUS, GEM, v, quatOf, none } });
   return [...groups.values()].map(({ boneName, glow, geometries }) => ({ boneName, glow, geometry: mergeGeometries(geometries, false) }));
 }
 
