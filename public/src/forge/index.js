@@ -24,7 +24,7 @@ const DEV_WEAPONS = [
 // 開場就帶在身上的兩樣：一根很弱的木棒（不至於完全打不了），和一把敲三下就碎的石鎚（剛好夠敲開第一層的裂石）。
 // 石鎚碎掉的那一刻就是在告訴玩家：去鍛造爐做一把自己的鎚子。網址帶 ?empty=1 可以完全空手開始。
 const STARTER_WEAPONS = [
-  { name: '路邊撿的木棒', kind: '木棒', element: '草', attackStyle: 'slash', attack: 2, skillName: '隨手一揮', durability: 30,
+  { name: '路邊撿的木棒', kind: '木棒', element: '草', attackStyle: 'slash', attack: 2, skillName: '隨手一揮', durability: 30, breakable: true, // 開場的木棒照原本的設計會壞（打中 30 下）
     imageUrl: '/assets/weapons/starter-stick.png', modelUrl: '/assets/weapons/starter-stick.glb' },
   { name: '快碎掉的石鎚', kind: '石鎚', element: '土', attackStyle: 'smash', attack: 5, skillName: '最後三下', durability: 3,
     imageUrl: '/assets/weapons/starter-stonehammer.png', modelUrl: '/assets/weapons/starter-stonehammer.glb',
@@ -270,6 +270,7 @@ export function makeWeapon(data) {
     skillName: data.skillName || '',
     use: data.use || 'weapon', // 'weapon' 武器｜'glide' 滑翔道具｜'bounce' 上升道具
     breakTip: data.breakTip || '', // 壞掉時要跟玩家說的話（開場的石鎚用）
+    breakable: Boolean(data.breakable || data.breakTip), // 會不會壞：只有開場送的木棒和石鎚會，鍛造出來的都不會
     effect, // '' 一般武器｜explode｜burn｜pull｜dud｜trap｜heal｜guard，見 core/rules.js
     soft: softType(data), // '' 硬的｜whip 鞭子｜chain 鎖鏈｜flail 流星錘：會甩動，見 soft.js
     // 怎麼拿、怎麼用：grip 握柄｜palm 手掌｜overhead 舉在頭上｜back 背在背上｜place 放在地上｜climb 靠牆攀爬
@@ -570,8 +571,8 @@ function createInventory() {
     },
     // 用一下：扣耐久，用完就壞掉
     use(weapon) {
-      // 武器不會壞（core/rules.js 的 WEAPONS_BREAK 是 false）：耐久不扣。只有開場那把石鎚（有 breakTip）照樣會碎，逼玩家去鍛造
-      if (weapon === FIST || ((demoMode || !WEAPONS_BREAK) && !weapon.breakTip)) return;
+      // 武器不會壞（core/rules.js 的 WEAPONS_BREAK 是 false）：耐久不扣。只有開場送的兩把（breakable）照原本的設計會壞：石鎚 3 下、木棒 30 下
+      if (weapon === FIST || (demoMode && !weapon.breakTip) || (!WEAPONS_BREAK && !weapon.breakable)) return;
       weapon.durability -= 1;
       if (weapon.durability > 0) {
         renderBar();
@@ -667,7 +668,7 @@ function renderBar() {
       slot.querySelector('.f-style').textContent = w.effect ? (w.effect === 'heal' ? `+${healAmount(w)}` : EFFECT_LABEL[w.effect])
         : w.use === 'weapon' ? String(w.attack) : '道具';
       // 不會壞的武器不顯示耐久條（只有會碎的石鎚看得到）
-      if (!WEAPONS_BREAK && !w.breakTip) slot.querySelector('.f-dur').hidden = true;
+      if (!WEAPONS_BREAK && !w.breakable) slot.querySelector('.f-dur').hidden = true;
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
       slot.title = w.effect ? `${w.name}（${EFFECT_LABEL[w.effect]}）` : `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
       if (w.modelPending) {
