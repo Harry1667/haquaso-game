@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonMaterial } from './toon.js';
-import { createSway } from './mountain-decor.js';
 
 // ───────────── 鍛造學徒的裝備細節（原創設計）─────────────
 // 模型本體是一個帶骨架的 GLB，沒辦法直接改網格，所以把護甲、髮束、寶石、披風做成小零件，
@@ -235,73 +234,200 @@ export function addHeroGear(model, backSlot) {
     bone.add(mesh);
   }
 
-  // ── 披風：左肩垂下來的半截披風，會隨風擺（和場景的布共用擺動時鐘）──
-  const capeGeometry = buildCape();
-  const cape = new THREE.Mesh(capeGeometry, createSway(capeGeometry, { amp: 0.045, speed: 2.1, leaf: true }));
-  cape.name = '主角披風';
-  cape.castShadow = true;
-  cape.frustumCulled = false;
-  const shoulder = at('upperarml');
-  // 幾何的根在 y=0、尖端在 y=1，繞 z 轉 π 就變成根在上、往下垂；放在背中央、左右對稱，不再歪
-  cape.position.set(0, shoulder.y + 0.05, -0.115);
-  cape.rotation.set(0.05, 0, Math.PI);
-  cape.scale.set(0.36, 0.56, 1);
-  model.add(cape);
+  // ── 披風：真正的布料模擬（verlet），會被身體和手臂擋住，不穿模 ──
+  const cape = createCape(model, bones, backSlot, toon);
+
+  return { materials, step: cape.step };
+}
+
+// ───────────── 披風的布料模擬 ─────────────
+// 一塊 7×10 個點的布：最上面一排釘在胸骨上（跟著身體走），其餘的點受重力、空氣阻力和一點風，
+// 相鄰的點用固定距離連在一起（含斜向和跨一格的彎曲限制，布才不會縮成一團）。
+// 每次迭代都把點推出身體（軀幹、手臂、大腿）的膠囊碰撞體之外，所以披風不會穿進身體裡。
+// 在世界座標裡算，所以主角跑、跳、轉身時，披風會因為慣性自然甩起來、落下。
+const CAPE_COLS = 7;
+const CAPE_ROWS = 10;
+const CAPE_W = 0.36;
+const CAPE_L = 0.56;
+const CAPE_COLOR = 0xa8321f;
+const CAPE_TRIM = 0xe0a43e;
+
+function createCape(model, bones, backSlot, toon) {
+  const count = CAPE_COLS * CAPE_ROWS;
+  const index = (r, c) => r * CAPE_COLS + c;
+  const rest = [];
+  const colors = [];
+  const color = new THREE.Color();
+  for (let r = 0; r < CAPE_ROWS; r += 1) {
+    for (let c = 0; c < CAPE_COLS; c += 1) {
+      const u = c / (CAPE_COLS - 1) - 0.5;
+      let v = r / (CAPE_ROWS - 1);
+      // 下緣做成三個尖角
+      if (r === CAPE_ROWS - 1) v -= [0.2, 0.02, 0.2, 0.02, 0.2, 0.02, 0.2][c];
+      rest.push(new THREE.Vector3(u * CAPE_W, -v * CAPE_L, 0));
+      const edge = Math.abs(u) > 0.43 || r === CAPE_ROWS - 1;
+      color.set(edge ? CAPE_TRIM : CAPE_COLOR).multiplyScalar((1 - v * 0.35) * (1 + 0.12 * Math.sin(u * 17)));
+      colors.push(color.r, color.g, color.b);
+    }
+  }
+  const links = [];
+  const link = (a, b) => links.push([a, b, rest[a].distanceTo(rest[b])]);
+  for (let r = 0; r < CAPE_ROWS; r += 1) {
+    for (let c = 0; c < CAPE_COLS; c += 1) {
+      if (c + 1 < CAPE_COLS) link(index(r, c), index(r, c + 1));
+      if (r + 1 < CAPE_ROWS) link(index(r, c), index(r + 1, c));
+      if (r + 1 < CAPE_ROWS && c + 1 < CAPE_COLS) {
+        link(index(r, c), index(r + 1, c + 1));
+        link(index(r, c + 1), index(r + 1, c));
+      }
+      if (r + 2 < CAPE_ROWS) link(index(r, c), index(r + 2, c));
+    }
+  }
+  const triangles = [];
+  for (let r = 0; r < CAPE_ROWS - 1; r += 1) {
+    for (let c = 0; c < CAPE_COLS - 1; c += 1) {
+      const a = index(r, c);
+      triangles.push(a, a + CAPE_COLS, a + 1, a + 1, a + CAPE_COLS, a + CAPE_COLS + 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(count * 3);
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(triangles);
+  const material = toonMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = '主角披風';
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  model.add(mesh);
+
+  // 披風上緣釘在胸骨：用胸骨的局部座標記住（站姿下，在背中央、肩膀的高度）
+  const chest = bones.get('chest');
   model.updateMatrixWorld(true);
-  bones.get('chest').attach(cape);
-  // 背上有火箭背包這類東西時把披風收起來，避免兩個東西穿在一起
-  const occupied = () => {
+  const shoulderY = bones.get('upperarml').getWorldPosition(new THREE.Vector3()).y + 0.05;
+  const anchorsLocal = [];
+  for (let c = 0; c < CAPE_COLS; c += 1) {
+    const world = new THREE.Vector3(rest[c].x, shoulderY, -0.115 - 0.015 * Math.abs(rest[c].x / CAPE_W) * 2);
+    anchorsLocal.push(chest.worldToLocal(world.clone()));
+  }
+
+  // 碰撞體：軀幹、兩隻手臂、兩條大腿（都是兩端點加半徑的膠囊）
+  const joint = (name) => bones.get(name);
+  const capsules = [
+    { a: 'hips', b: 'chest', ra: 0.125, rb: 0.125, lift: [0, 0, 0], top: [0, 0.2, 0] },
+    { a: 'upperarml', b: 'lowerarml', ra: 0.07, rb: 0.062 },
+    { a: 'upperarmr', b: 'lowerarmr', ra: 0.07, rb: 0.062 },
+    { a: 'upperlegl', b: 'lowerlegl', ra: 0.1, rb: 0.085 },
+    { a: 'upperlegr', b: 'lowerlegr', ra: 0.1, rb: 0.085 },
+  ].map((spec) => ({ ...spec, pa: new THREE.Vector3(), pb: new THREE.Vector3() }));
+
+  const points = Array.from({ length: count }, () => new THREE.Vector3());
+  const previous = Array.from({ length: count }, () => new THREE.Vector3());
+  const anchorsWorld = anchorsLocal.map(() => new THREE.Vector3());
+  let initialised = false;
+  let lastTime = performance.now();
+  let clock = 0;
+  const gravity = new THREE.Vector3(0, -9.8, 0);
+  const wind = new THREE.Vector3();
+  const temp = new THREE.Vector3();
+  const closest = new THREE.Vector3();
+  const delta = new THREE.Vector3();
+  const inverseModel = new THREE.Matrix4();
+  const MARGIN = 0.016; // 布的厚度，離身體保持一點點距離
+
+  function backItemEquipped() {
     let found = false;
     backSlot?.traverseVisible((object) => { if (object.isMesh || object.isInstancedMesh) found = true; });
     return found;
-  };
-  const updateMatrixWorld = cape.updateMatrixWorld.bind(cape);
-  cape.updateMatrixWorld = (force) => {
-    cape.visible = !occupied();
-    updateMatrixWorld(force);
-  };
+  }
 
-  return { materials };
+  function pushOutOfCapsules(p) {
+    for (const { pa, pb, ra, rb } of capsules) {
+      delta.copy(pb).sub(pa);
+      const length2 = delta.lengthSq() || 1e-6;
+      const t = clamp(temp.copy(p).sub(pa).dot(delta) / length2, 0, 1);
+      closest.copy(pa).addScaledVector(delta, t);
+      const radius = ra + (rb - ra) * t + MARGIN;
+      temp.copy(p).sub(closest);
+      const distance = temp.length();
+      if (distance < radius) {
+        if (distance < 1e-5) temp.set(0, 0, -1);
+        else temp.multiplyScalar(1 / distance);
+        p.copy(closest).addScaledVector(temp, radius);
+      }
+    }
+  }
+
+  function step() {
+    const now = performance.now();
+    const dt = Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+    clock += dt;
+    mesh.visible = !backItemEquipped();
+    if (!mesh.visible) return;
+    // 目前這一格的錨點與碰撞體位置（世界座標）
+    for (let c = 0; c < CAPE_COLS; c += 1) anchorsWorld[c].copy(anchorsLocal[c]).applyMatrix4(chest.matrixWorld);
+    for (const cap of capsules) {
+      joint(cap.a).getWorldPosition(cap.pa);
+      joint(cap.b).getWorldPosition(cap.pb);
+      if (cap.top) { cap.pa.y += 0.0; cap.pb.add(temp.set(...cap.top).applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()))); }
+    }
+    if (!initialised) {
+      // 第一次：布整片直直垂下
+      for (let r = 0; r < CAPE_ROWS; r += 1) {
+        for (let c = 0; c < CAPE_COLS; c += 1) {
+          const i = index(r, c);
+          points[i].copy(anchorsWorld[c]).add(temp.set(0, rest[i].y, 0));
+          previous[i].copy(points[i]);
+        }
+      }
+      initialised = true;
+    }
+    // 風：很輕的緩慢擺動（左右、前後），讓靜止時也有點生氣
+    wind.set(Math.sin(clock * 1.3) * 0.8 + Math.sin(clock * 3.1) * 0.3, 0, Math.cos(clock * 0.9) * 0.5);
+    const damping = 0.975;
+    for (let i = CAPE_COLS; i < count; i += 1) {
+      const p = points[i];
+      temp.copy(p).sub(previous[i]).multiplyScalar(damping);
+      previous[i].copy(p);
+      p.add(temp).addScaledVector(gravity, dt * dt).addScaledVector(wind, dt * dt);
+    }
+    for (let c = 0; c < CAPE_COLS; c += 1) {
+      previous[c].copy(points[c]);
+      points[c].copy(anchorsWorld[c]);
+    }
+    for (let iteration = 0; iteration < 5; iteration += 1) {
+      for (const [a, b, length] of links) {
+        const pa = points[a];
+        const pb = points[b];
+        delta.copy(pb).sub(pa);
+        const distance = delta.length() || 1e-6;
+        const diff = (distance - length) / distance;
+        const wa = a < CAPE_COLS ? 0 : 1;
+        const wb = b < CAPE_COLS ? 0 : 1;
+        const total = wa + wb;
+        if (!total) continue;
+        pa.addScaledVector(delta, diff * wa / total);
+        pb.addScaledVector(delta, -diff * wb / total);
+      }
+      for (let i = CAPE_COLS; i < count; i += 1) pushOutOfCapsules(points[i]);
+    }
+    // 寫回幾何（換成模型的局部座標）
+    inverseModel.copy(model.matrixWorld).invert();
+    for (let i = 0; i < count; i += 1) {
+      temp.copy(points[i]).applyMatrix4(inverseModel);
+      positions[i * 3] = temp.x;
+      positions[i * 3 + 1] = temp.y;
+      positions[i * 3 + 2] = temp.z;
+    }
+    geometry.attributes.position.needsUpdate = true;
+    geometry.computeVertexNormals();
+  }
+
+  return { mesh, step };
 }
 
-// 披風的形狀：5 列 × 7 排的布片，下緣有三個尖角，越往下顏色越深，邊緣金線
-function buildCape() {
-  const cols = 5;
-  const rows = 7;
-  const positions = [];
-  const colors = [];
-  const color = new THREE.Color();
-  const grid = [];
-  for (let r = 0; r <= rows; r += 1) {
-    for (let c = 0; c <= cols; c += 1) {
-      const u = c / cols - 0.5;
-      let v = r / rows;
-      // 最下面一排做成鋸齒尖角
-      if (r === rows) v -= [0.2, 0.02, 0.2, 0.02, 0.2, 0.02][c] ?? 0;
-      grid.push([u, v]);
-    }
-  }
-  const index = [];
-  for (let r = 0; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      const a = r * (cols + 1) + c;
-      const b = a + 1;
-      const d = a + cols + 1;
-      const e = d + 1;
-      index.push(a, d, b, b, d, e);
-    }
-  }
-  for (const [u, v] of grid) {
-    // 繞著肩膀微微彎過去，加幾道垂墜的皺褶
-    positions.push(u, v, u * u * 0.34 * (0.3 + v) + Math.sin(u * 15) * 0.012 * v);
-    const edge = Math.abs(u) > 0.42 || v > 0.9;
-    color.set(edge ? 0xe0a43e : CAPE).multiplyScalar((1 - v * 0.38) * (1 + 0.14 * Math.sin(u * 15)));
-    colors.push(color.r, color.g, color.b);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(index);
-  geometry.computeVertexNormals();
-  return geometry;
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
 }
