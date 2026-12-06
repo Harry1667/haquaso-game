@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { toonMaterial } from './toon.js';
+import { toonMaterial, toonLight } from './toon.js';
+import { addForgeDetail } from './mountain-forge.js';
 import { BLADE, buildDecor, buildTree, createSway } from './mountain-decor.js';
 
 const BOX = new THREE.BoxGeometry();
@@ -98,6 +99,7 @@ export function buildScenery(scene, root, layout) {
     boulderPosition, seaY, groundHeight, obstacles } = layout;
   const batch = createBatches(root);
   const environment = createEnvironment(scene, root, zones[3], seaY);
+  const updateForgeDetail = addForgeDetail(root, forges);
   const markers = forges.map((forge) => {
     obstacles.push({ x: forge.x, z: forge.z, r: 1.43 });
     return addForge(root, batch, forge);
@@ -204,6 +206,7 @@ export function buildScenery(scene, root, layout) {
     elapsed += dt;
     environment(elapsed, position);
     decor.update(dt, position, elapsed);
+    updateForgeDetail(elapsed);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
       icon.position.y = forge.y + 3.59 + 0.10 * Math.sin(elapsed * 2.8 + index);
@@ -569,7 +572,7 @@ function createEnvironment(scene, root, summit, seaY) {
           sky = mix(sky, vec3(.45, .65, .89), bright * .54);
           // 白天的太陽：亮盤加一圈暖光；越往山頂越暗淡
           float sd = max(dot(dir, sunDir), 0.0);
-          sky += vec3(1.0, 0.86, 0.55) * (pow(sd, 700.0) * 1.8 + pow(sd, 40.0) * 0.28) * (1.0 - dusk * 0.85);
+          sky += vec3(1.0, 0.86, 0.55) * (pow(sd, 700.0) * 2.0 + pow(sd, 60.0) * 0.34 + pow(sd, 9.0) * 0.12 + pow(sd, 3.0) * 0.04) * (1.0 - dusk * 0.85);
           // 山頂的夜空：一閃一閃的星星
           vec3 cell = floor(dir * 190.0);
           float starHash = hash(cell.xy + cell.z * 17.0);
@@ -690,6 +693,11 @@ function createEnvironment(scene, root, summit, seaY) {
     scene.fog.density = THREE.MathUtils.lerp(FOG_DAY, 0.023, shade);
     hemi.intensity = THREE.MathUtils.lerp(HEMI_DAY, 1.0, shade);
     sun.intensity = THREE.MathUtils.lerp(SUN_DAY, 1.5, shade);
+    sun.color.setHex(0xffd9a0).lerp(rimDusk, shade * 0.6);
+    // 邊緣光：白天暖白、山頂變洋紅紫
+    toonLight.rimColor.value.setHex(0xfff0cf).lerp(rimDusk, shade);
+    toonLight.rimStrength.value = THREE.MathUtils.lerp(0.3, 0.42, shade);
+    toonLight.warmShadow.value.setHex(0x7a5a9a).lerp(rimDusk, shade * 0.4);
     waves.uniforms.time.value = elapsed;
     vortex.material.uniforms.time.value = elapsed * 0.88;
     for (let i = 0; i < floats.count; i += 1) {
@@ -711,6 +719,7 @@ function createEnvironment(scene, root, summit, seaY) {
 }
 
 const sunDirection = new THREE.Vector3(-11, 22, 13);
+const rimDusk = new THREE.Color(0xd96bff);
 
 export function createFragments(root) {
   const particles = [];

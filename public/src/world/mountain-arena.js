@@ -19,7 +19,7 @@ const _forward = new THREE.Vector3(0, 0, 1);
 const _dir = new THREE.Vector3();
 
 // 兩點之間放一根細長的方盒（用來畫光束、鎖鏈）
-function segment(batch, BOX, color, a, b, thickness, material, shadow = false) {
+export function segment(batch, BOX, color, a, b, thickness, material, shadow = false) {
   _dir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const length = _dir.length();
   _quat.setFromUnitVectors(_forward, _dir.normalize());

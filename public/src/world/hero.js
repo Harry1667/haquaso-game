@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLAYER_ACTIONS } from '../core/rules.js';
 import { applyToonMaterial } from './toon.js';
+import { addHeroGear } from './hero-gear.js';
+import { addHeroMotion } from './hero-motion.js';
 
 const MODEL_URL = '/assets/models/hero/Apprentice.glb';
 const MODEL_SCALE = 1; // 鍛造學徒的模型本身就是 1.7 公尺高
@@ -51,6 +53,15 @@ export async function loadHero() {
   const backSlot = new THREE.Group();
   backSlot.name = '背部掛點';
   upperBack.add(backSlot);
+  // 護肩、護臂、膝甲、髮束、寶石、披風（掛在骨頭上，跟著動畫動）；受傷閃色也一起閃
+  const gear = addHeroGear(model, backSlot);
+  for (const material of gear.materials) bodyMaterials.add(material);
+  // 每次場景更新矩陣之後，披風的布料模擬往前走一步（骨頭位置此時最新）
+  const updateMatrixWorld = model.updateMatrixWorld.bind(model);
+  model.updateMatrixWorld = (force) => {
+    updateMatrixWorld(force);
+    gear.step();
+  };
   const poseEquipment = createEquipmentPose(model, rightHand, handSlot, upperBack, backSlot);
 
   const mixer = new THREE.AnimationMixer(model);
@@ -80,6 +91,7 @@ export async function loadHero() {
     }
     actions.set(name, { action, ...ATTACKS[name] });
   }
+  addHeroMotion(model, mixer, actions); // 跑步前傾、扭腰、攻擊蓄力、呼吸
   poseEquipment(0, 0);
   return { model, handSlot, backSlot, poseEquipment, mixer, actions, bodyMaterials };
 }

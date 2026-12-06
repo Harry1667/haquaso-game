@@ -453,6 +453,48 @@ export function createBackdrop(ctx) {
   haze.name = '地平線薄霧';
   root.add(haze);
 
+  // ── 陽光光束：從太陽方向斜斜打下來的幾道光柱（只在白天出現，微微呼吸） ──
+  const sunDir = new THREE.Vector3(-11, 22, 13).normalize();
+  const shaftPositions = [];
+  const shaftColors = [];
+  const shaftIndex = [];
+  const shaftRandom = makeRng(5577);
+  const sideVector = new THREE.Vector3().crossVectors(sunDir, new THREE.Vector3(0, 1, 0)).normalize();
+  for (let i = 0; i < 9; i += 1) {
+    const angle = shaftRandom() * 6.28;
+    const dist = 22 + shaftRandom() * 60;
+    const ox = Math.cos(angle) * dist;
+    const oz = Math.sin(angle) * dist;
+    const width = 2.5 + shaftRandom() * 4.5;
+    const strength = 0.03 + shaftRandom() * 0.04;
+    // 兩片交叉的長條，從高空一路斜到地面下方
+    for (const cross of [0, 1]) {
+      const side = cross ? new THREE.Vector3(0, 0, 1) : sideVector;
+      const base = shaftPositions.length / 3;
+      for (const [along, w, alpha] of [[85, 0.2, 0], [45, 0.65, strength * 0.7], [10, 1, strength], [-14, 1, 0]]) {
+        for (const sign of [-1, 1]) {
+          shaftPositions.push(ox + sunDir.x * along + side.x * width * w * sign, sunDir.y * along, oz + sunDir.z * along + side.z * width * w * sign);
+          shaftColors.push(1, 0.9, 0.62, alpha);
+        }
+      }
+      for (let s = 0; s < 3; s += 1) {
+        const k = base + s * 2;
+        shaftIndex.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      }
+    }
+  }
+  const shaftGeometry = new THREE.BufferGeometry();
+  shaftGeometry.setAttribute('position', new THREE.Float32BufferAttribute(shaftPositions, 3));
+  shaftGeometry.setAttribute('color', new THREE.Float32BufferAttribute(shaftColors, 4));
+  shaftGeometry.setIndex(shaftIndex);
+  const shafts = new THREE.Mesh(shaftGeometry, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  }));
+  shafts.frustumCulled = false;
+  shafts.renderOrder = 3;
+  shafts.name = '陽光光束';
+  root.add(shafts);
+
   // ── 雲：二十四朵，每朵三團，緩緩往 +x 飄；避開山頂漩渦那一帶 ──
   const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const cloudSeeds = [];
@@ -495,6 +537,9 @@ export function createBackdrop(ctx) {
     const shade = THREE.MathUtils.smoothstep(position.y, 1, 20);
     ranges.material.color.copy(white).lerp(night, shade);
     haze.position.copy(ranges.position);
+    shafts.position.set(position.x, position.y, position.z);
+    shafts.material.opacity = (1 - shade) * (0.85 + 0.15 * Math.sin(elapsed * 0.5));
+    shafts.visible = shade < 0.95;
     haze.material.color.copy(ranges.material.color);
     cloudMaterial.color.copy(white).lerp(new THREE.Color(0xc8b4e0), shade * 0.6);
     cloudSeeds.forEach((cloud, i) => {

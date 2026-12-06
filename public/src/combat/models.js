@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { addMonsterGear } from './monster-gear.js';
 
 const FADE = 0.15; // 動作切換的淡入淡出秒數
 
@@ -108,6 +109,9 @@ export async function createMonsterModel(type) {
     });
     part.material = Array.isArray(part.material) ? cloned : cloned[0];
   });
+
+  // 原創配件（角、護甲、尖刺、發光魔星）；材質也加進受擊閃色的清單
+  materials.push(...addMonsterGear(type, gltf.scene, model));
 
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
