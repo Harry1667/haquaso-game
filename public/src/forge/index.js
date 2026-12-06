@@ -3,7 +3,7 @@
 // 對外的介面（game.inventory、武器物件、事件）定義在 docs/CONTRACT.md。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DEFAULT_DURABILITY, MAX_WEAPONS, STYLE_ICON, STYLE_LABEL, EFFECT_ICON, EFFECT_LABEL, EFFECT_DURABILITY, EFFECT_TIP, healAmount } from '../core/rules.js';
+import { DEFAULT_DURABILITY, MAX_WEAPONS, WEAPONS_BREAK, STYLE_ICON, STYLE_LABEL, EFFECT_ICON, EFFECT_LABEL, EFFECT_DURABILITY, EFFECT_TIP, healAmount } from '../core/rules.js';
 import { createForgePanel } from './panel.js';
 import { softType, softify, updateSoft, softPlaneGeometry, SOFT_LENGTH, SOFT_REACH } from './soft.js';
 
@@ -564,7 +564,8 @@ function createInventory() {
     },
     // 用一下：扣耐久，用完就壞掉
     use(weapon) {
-      if (weapon === FIST || (demoMode && !weapon.breakTip)) return; // 示範模式武器不會壞（開場那把石鎚照樣碎，才演得出來）
+      // 武器不會壞（core/rules.js 的 WEAPONS_BREAK 是 false）：耐久不扣。只有開場那把石鎚（有 breakTip）照樣會碎，逼玩家去鍛造
+      if (weapon === FIST || ((demoMode || !WEAPONS_BREAK) && !weapon.breakTip)) return;
       weapon.durability -= 1;
       if (weapon.durability > 0) {
         renderBar();
@@ -659,6 +660,8 @@ function renderBar() {
       slot.querySelector('img').src = w.imageUrl;
       slot.querySelector('.f-style').textContent = w.effect ? (w.effect === 'heal' ? `+${healAmount(w)}` : EFFECT_LABEL[w.effect])
         : w.use === 'weapon' ? String(w.attack) : '道具';
+      // 不會壞的武器不顯示耐久條（只有會碎的石鎚看得到）
+      if (!WEAPONS_BREAK && !w.breakTip) slot.querySelector('.f-dur').hidden = true;
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
       slot.title = w.effect ? `${w.name}（${EFFECT_LABEL[w.effect]}）` : `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
       if (w.modelPending) {

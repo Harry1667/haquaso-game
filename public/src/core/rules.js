@@ -11,6 +11,9 @@ export const WEAK_MULTIPLIER = 2; // 打中弱點
 export const RESIST_MULTIPLIER = 0.5; // 被抵抗
 export const DEFAULT_DURABILITY = 45; // 原本 20，展示時太容易壞 // 一把武器能打中幾下（揮空不算）
 export const MAX_WEAPONS = 8; // 身上最多帶幾把
+// 12/6 隊長決定：鍛造出來的武器和道具不會壞（評審只玩幾分鐘，壞了不會想重做）。
+// false＝耐久不再減少；唯一的例外是開場那把刻意做成會碎的石鎚（有 breakTip 的武器）。改回 true 就恢復原本會壞的規則。
+export const WEAPONS_BREAK = false;
 
 // 主角可以播的動作名稱。甲負責讓這些名稱都播得出來。
 export const PLAYER_ACTIONS = ['idle', 'run', 'attack_smash', 'attack_slash', 'attack_shoot', 'attack_magic', 'hit', 'die', 'roll', 'jump', 'fall', 'glide', 'climb', 'fly', 'attack_bow'];

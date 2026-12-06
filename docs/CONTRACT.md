@@ -183,7 +183,7 @@ inventory.current    // 目前的武器。身上沒有武器時是「拳頭」�
 inventory.add(weapon)   // 加一把，滿了回傳 false
 inventory.select(i)     // 換成第 i 把
 inventory.forged     // 這一場鍛造過的全部武器和道具（包含已經用壞的），結算的「神兵圖鑑」用
-inventory.use(weapon)   // 扣一點耐久，歸零就壞掉。丙自己會在 player:attack 時呼叫，別人不用呼叫
+inventory.use(weapon)   // 用一下。12/6 起武器和道具不會壞：耐久不扣（只有開場那把石鎚例外，打中 3 下會碎）。丙自己會呼叫，別人不用呼叫
 ```
 
 武器物件：
@@ -195,7 +195,7 @@ weapon.kind          // 例如「戰錘」，AI 自由決定的文字
 weapon.element       // 例如「雷」「火」「水」，AI 自由決定的文字，可能出現沒看過的字
 weapon.attackStyle   // 'smash' | 'slash' | 'shoot' | 'magic'，規則只看這個
 weapon.attack        // 1 到 10
-weapon.durability    // 剩幾下
+weapon.durability    // 剩幾下。12/6 起不會減少（`core/rules.js` 的 `WEAPONS_BREAK` 是 false），開場的石鎚例外
 weapon.maxDurability
 weapon.skillName
 weapon.imageUrl      // 武器圖（透明背景的 PNG）
@@ -259,7 +259,7 @@ const { damage, multiplier } = calcDamage(weapon, monster);
 
 - 傷害 = 武器攻擊力 × 倍率。打中弱點 2 倍，被抵抗 0.5 倍，其他 1 倍。
 - `smash`、`slash` 是近戰，`shoot`、`magic` 是遠程。
-- 一把武器預設能用 6 下。
+- **武器和道具不會壞**（12/6 隊長決定，`WEAPONS_BREAK = false`）：`durability` 欄位還在但不再減少，消耗品（爆裂彈、補給品…）也用不完，武器欄不顯示耐久條。唯一的例外是開場送的「快碎掉的石鎚」：打中 3 下就碎（剛好敲得開第一層的裂石），碎掉時照舊發 `weapon:broken`。其他武器不會再發 `weapon:broken`。
 - 道具（`use` 不是 `'weapon'`）也能拿來打，但攻擊力固定是 1。
 
 ## 事件
@@ -299,7 +299,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 1. 玩家按 J。甲檢查主角沒有在攻擊中，取得 `game.inventory.current`，呼叫 `playAction('attack_' + weapon.attackStyle)`。
 2. 動作揮到的那一刻，甲發出 `player:attack`。
 3. 乙收到後判斷打到哪些怪，用 `calcDamage` 算傷害、扣血，發出 `monster:hit`，怪死了發出 `monster:died`。
-4. 丙收到 `player:attack` 後扣武器的耐久，壞了就發出 `weapon:broken` 並換下一把。
+4. 丙收到後記一次使用；12/6 起一般武器不扣耐久、不會壞（只有開場的石鎚會碎，碎了發 `weapon:broken` 並換下一把）。
 
 怪物打主角：乙判斷打到時呼叫 `game.player.takeDamage(amount)`，其餘由甲處理。
 
