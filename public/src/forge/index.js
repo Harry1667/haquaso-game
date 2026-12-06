@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DEFAULT_DURABILITY, MAX_WEAPONS, WEAPONS_BREAK, STYLE_ICON, STYLE_LABEL, EFFECT_ICON, EFFECT_LABEL, EFFECT_DURABILITY, EFFECT_TIP, healAmount } from '../core/rules.js';
 import { createForgePanel } from './panel.js';
+import { initRescue, updateRescue } from './rescue.js';
 import { softType, softify, updateSoft, softPlaneGeometry, SOFT_LENGTH, SOFT_REACH } from './soft.js';
 
 // 開發用的測試武器：四種攻擊方式各一把，讓甲、乙不用金鑰也能測。
@@ -126,6 +127,8 @@ export async function init(g) {
   else if (!devMode && !query.has('empty')) devSet = STARTER_WEAPONS;
   if (devMode || devSet === STARTER_WEAPONS) giveDevWeapons();
   refresh();
+  // 卡關保險（rescue.js）：在關卡前待太久又沒有能過關的東西，就送一個
+  initRescue(game, { makeWeapon, toast });
 }
 
 const CONSUMED_ON_USE = ['explode', 'burn', 'pull', 'dud', 'trap', 'heal'];
@@ -199,6 +202,7 @@ export function update(dt = 0) {
   if (input.pressed('KeyF') && !game.userPaused) toggleForge();
   else if (input.pressed('Escape')) panel.close();
   faceFlatToCamera();
+  updateRescue(dt);
   if (game.paused) return;
   // 軟的武器（鞭子、鎖鏈、流星錘）：拿在手上的那一把每一格甩動
   const rig = game.inventory.current.object3D?.userData.softRig;

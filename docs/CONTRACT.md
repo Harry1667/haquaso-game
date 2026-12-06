@@ -262,6 +262,8 @@ const { damage, multiplier } = calcDamage(weapon, monster);
 - **武器和道具不會壞**（12/6 隊長決定，`WEAPONS_BREAK = false`）：`durability` 欄位還在但不再減少，消耗品（爆裂彈、補給品…）也用不完，武器欄不顯示耐久條。唯一的例外是開場送的「快碎掉的石鎚」：打中 3 下就碎（剛好敲得開第一層的裂石），碎掉時照舊發 `weapon:broken`。其他武器不會再發 `weapon:broken`。
 - 道具（`use` 不是 `'weapon'`）也能拿來打，但攻擊力固定是 1。
 
+- **卡關保險**（丙，`forge/rescue.js`，12/6）：主角在還沒過的關卡那一層累計待滿 60 秒（暫停不算）、而且身上沒有能過這一關的東西時，丙自動送一個（第一層鎚子、第二層背負型火箭、第三層滑翔傘），照常發 `weapon:added`、`weapon:changed`。每一層最多一次。只讀 `player.zone`、`world.zones`、`world.gates[i].open`。
+
 ## 事件
 
 用法：
