@@ -675,6 +675,7 @@ function killMonster(m, weapon, dir, multiplier = 1) {
   if (isLast) clearBossAttack(m);
   stats.killed += 1;
   playKill(m, weapon, isLast); // 定格、慢動作特寫、倒地、化成光點（killcam.js）
+  shake(0.9, dir); // 擊殺震最大
   if (m.type !== 'boss') {
     // 小怪不走「倒地、化成光點」，改成被轟飛再炸開（launch.js）。定格與「擊破！」大字照舊。
     m.kill = null;
@@ -767,7 +768,7 @@ function hitMonster(m, weapon, point, dir, fromEffect = false) {
   const { damage, multiplier, notes } = beforeHit(m, weapon, calcDamage(weapon, target));
   m.hp = Math.max(0, m.hp - damage);
   if (m.type === 'boss' && m.hp > 0) syncBossWeakness(m);
-  playHitFx(m, weapon, multiplier, at, flat);
+  playHitFx(m, weapon, multiplier, at, flat, damage);
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
@@ -808,7 +809,7 @@ function escapeHtml(text) {
 }
 
 // 三種命中要一眼分得出來：弱點（大、亮、停頓、打退）、普通、被擋住（灰、彈開、怪物不痛不癢）
-function playHitFx(m, weapon, multiplier, at, dir) {
+function playHitFx(m, weapon, multiplier, at, dir, damage = 0) {
   const element = weapon.id === 'fist' ? '' : weapon.element;
   const color = elementColor(element);
   if (multiplier > 1) {
@@ -821,7 +822,7 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     ring(new THREE.Vector3(m.position.x, m.position.y + 0.06, m.position.z), color, { from: 0.5, to: 4.2, lifeTime: 0.5 });
     screenFlash(at, 0xffd23f, true);
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_WEAK, z: dir.z * KNOCKBACK_WEAK };
-    shake(0.8, dir);
+    shake(Math.min(0.9, 0.78 + damage * 0.01), dir); // 震動跟傷害成比例
     hitstop(HITSTOP_WEAK);
   } else if (multiplier < 1) {
     // 彈開：灰色火花往攻擊的反方向、往上噴
@@ -829,7 +830,7 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     burst(at, RESIST_SPARK_COLOR, { count: 16, speed: 6, up: 1, dir: back, spread: 0.6, grav: 14, lifeTime: 0.45 });
     if (element && element !== '無') elementBurst(at, element, { count: 8, speed: 3, dir: back, lifeTime: 0.3 });
     ring(at, 0x9aa4b8, { from: 0.2, to: 1.0, lifeTime: 0.2, flat: false, opacity: 0.6 });
-    shake(0.12, back);
+    shake(0.2, back);
   } else {
     elementBurst(at, element, { count: 36, speed: 6.5, up: 1.6 });
     burst(at, 0xffffff, { count: 10, speed: 9, up: 0.5, dir, spread: 0.5, grav: 6, lifeTime: 0.22 });
@@ -837,7 +838,7 @@ function playHitFx(m, weapon, multiplier, at, dir) {
     if (m.type !== 'boss') m.knock = { x: dir.x * KNOCKBACK_NORMAL, z: dir.z * KNOCKBACK_NORMAL };
     if (weapon.attackStyle === 'magic') skillFx(at, element || '魔法', { kind: 'cast', scale: 0.9 });
     screenFlash(at, color, false);
-    shake(0.4, dir);
+    shake(Math.min(0.7, 0.45 + damage * 0.025), dir); // 一般命中也要明顯感覺得到，傷害越高越大
     hitstop(HITSTOP_NORMAL);
   }
 }

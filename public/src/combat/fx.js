@@ -38,6 +38,7 @@ let spawnDirty = false; // 形狀、大小只在粒子生成或覆寫時改變
 let trauma = 0; // 鏡頭震動的強度，會自己慢慢變小
 const shakeDirection = new THREE.Vector3();
 let shakePhase = 0;
+let shakeDecay = 2.8; // 每秒衰減多少；每次震動重新算，保證單次不超過約 0.25 秒
 let motionPreference;
 const reducedMotion = () => Boolean(motionPreference?.matches);
 let forgeOpen = false;
@@ -424,6 +425,7 @@ export function shake(amount, direction) {
     shakePhase = 0;
   }
   trauma = Math.min(0.9, Math.max(trauma, amount));
+  shakeDecay = Math.max(2.8, trauma / 0.24);
 }
 
 // 打擊停頓：讓整個遊戲停一下下。用 game.paused（鍛造台開著時不動它）。
@@ -566,11 +568,11 @@ export function updateFx(dt) {
   if (reducedMotion()) trauma = 0;
   if (trauma > 0) {
     shakePhase += dt;
-    const s = Math.min(0.2, trauma * trauma * 0.28);
+    const s = Math.min(0.22, trauma * trauma * 0.4); // 幅度加大（原本 0.2 / 0.28），一般命中也看得出來
     const recoil = Math.cos(shakePhase * 42) * s;
     game.camera.position.x += shakeDirection.x * recoil + Math.sin(shakePhase * 73) * s * 0.32;
     game.camera.position.y += shakeDirection.y * recoil + Math.sin(shakePhase * 91 + 1) * s * 0.45;
     game.camera.position.z += shakeDirection.z * recoil + Math.cos(shakePhase * 67) * s * 0.32;
-    trauma = Math.max(0, trauma - dt * 2.8);
+    trauma = Math.max(0, trauma - dt * shakeDecay);
   }
 }
