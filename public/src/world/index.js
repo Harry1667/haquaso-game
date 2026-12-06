@@ -10,6 +10,7 @@ import { createHudTips } from './hud-tips.js';
 import { findBlocking, slideAlong } from './slide.js';
 import { createAutoLock } from './auto-lock.js';
 import { initWheelSelect } from './wheel-select.js';
+import { createGuideBeacon } from './guide-beacon.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -65,6 +66,7 @@ let zoneLabel;
 let hint;
 let tips;
 let autoLock;
+let guide;
 let hintTime = 0;
 let toast;
 let toastTime = 0;
@@ -84,6 +86,10 @@ export async function init(g) {
   autoLock = createAutoLock(game, player, cameraRig);
   initWheelSelect(game);
   buildHud();
+  // 要在 buildHud 之後：它會把箭頭放進 #hud-world（buildHud 會整個重寫容器）。
+  guide = createGuideBeacon(game, player, mountain.entries, document.getElementById('hud-world'));
+  // 對外只多一個唯讀欄位：目前的引導目標（CONTRACT 有寫）。
+  Object.defineProperty(game.world, 'guideTarget', { get: () => guide.target, configurable: true });
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
     if (message) showItemHint(message);
@@ -103,6 +109,7 @@ export function update(dt) {
   mountain.update(dt, player);
   cameraRig.update(dt, move);
   tips.update(dt);
+  guide.update(dt);
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {

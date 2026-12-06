@@ -127,6 +127,7 @@ game.world.zones              // 四層平台，由下到上，見下
 game.world.forges             // 鍛造爐，見下
 game.world.gates              // 擋路的關卡，見下
 game.world.radius             // 舊欄位，保留相容：目前所在那一層的半徑
+game.world.guideTarget        // 唯讀（12/6 新增）：目前光柱指的地方 { kind: 'forge' | 'gate' | 'entry' | 'boss' | null, position }
 ```
 
 **四層平台 `zones`**（每一層是平的圓形或近似圓形平台）：

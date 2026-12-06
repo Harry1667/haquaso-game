@@ -113,7 +113,7 @@ export async function init(g) {
   game.events.on('gate:hit', ({ weapon }) => { if (weapon) game.inventory.use(weapon); });
   game.events.on('weapon:broken', ({ weapon }) => { if (weapon?.breakTip) toast(weapon.breakTip); });
   // 山頂的熔爐長在魔王背上：進場時提醒一次
-  game.events.on('zone:entered', ({ zone }) => { if (zone?.id === 'tier4') toast('🔥 熔爐長在魔王背上！武器不夠用時，繞到它背後按 F 鍛造'); });
+  game.events.on('zone:entered', ({ zone }) => { if (zone?.id === 'tier4') toast('🔥 熔爐在魔王背上，繞後按 F'); });
   game.events.on('weapon:upgraded', renderBar);
   // 打贏後會顯示圖鑑，把武器欄收起來才不會蓋住
   game.events.on('game:won', () => { bar.style.display = 'none'; });
