@@ -270,12 +270,14 @@ export function createForgePanel(opts) {
   };
 
   // 現成的圖（presets.js）：手邊沒東西也不想畫的人，點一張就等同於拍了那張照片
+  let pickedPreset = '';
   const presets = createPresetRow({
     getNeed: () => opts.getNeed?.() || '',
     onPick: async (dataUrl, preset) => {
       if (busy) return;
       hintInput.value = preset.hint; // 順便告訴 AI 這是什麼，認錯的機會比較小
-      await forge(dataUrl);
+      pickedPreset = preset.id; // 告訴伺服器這是內建圖：做過一次就直接拿存好的結果，不用再等
+      try { await forge(dataUrl); } finally { pickedPreset = ''; }
       if (hintInput.value === preset.hint) hintInput.value = ''; // 鍛造失敗時不要把這個字留在輸入框裡
     },
   });
@@ -379,7 +381,7 @@ export function createForgePanel(opts) {
     }, 1500);
     opts.onStage?.('reading', {});
     try {
-      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '' }).finally(() => clearInterval(lineTimer));
+      const info = await postJson('/api/forge', { image: dataUrl, hint: hintInput.value.trim(), need: opts.getNeed?.() || '', preset: pickedPreset }).finally(() => clearInterval(lineTimer));
       // 畫面裡沒有東西：不要浪費一次畫圖，請玩家重來
       if (info.weapon_name === '空氣' || (info.source === '看不出來' && info.attack <= 1)) {
         showError(`鍛造師：「${info.reason || '我沒看到東西，拿近一點再試一次。'}」`);

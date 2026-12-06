@@ -517,6 +517,10 @@ const saveCacheIndex = () => fs.writeFile(CACHE_INDEX, JSON.stringify(cacheIndex
 const cacheKey = (item, kind) => crypto.createHash('sha1').update(`${String(item).replace(/\s+/g, '')}|${String(kind).replace(/\s+/g, '')}`).digest('hex').slice(0, 20);
 const signKey = (key) => crypto.createHmac('sha256', TICKET_SECRET).update(key).digest('hex').slice(0, 24);
 const makeTicket = (key) => `${key}.${signKey(key)}`;
+// 鍛造面板內建的現成圖：同一張圖在同一種關卡需求下，鑑定結果與武器圖做過一次就整份存起來，之後直接回傳
+const PRESET_IDS = ['hammer', 'spring', 'umbrella', 'spatula'];
+const presetKey = (preset, need) => crypto.createHash('sha1').update(`preset|${preset}|${need}`).digest('hex').slice(0, 20);
+const presetPending = new Map(); // key → 這一次的鑑定結果，等武器圖畫好才一起存
 // 憑證是 /api/forge 發的，之後畫圖和轉模型帶著它才能讀寫快取；自己亂編的憑證無效
 function readTicket(ticket) {
   const [key, sig] = String(ticket || '').split('.');
@@ -795,9 +799,16 @@ async function main() {
         return;
       }
       if (req.method === 'POST' && req.url === '/api/forge') {
-        const { image, hint, need } = JSON.parse(await readBody(req, 6 * 1024 * 1024));
+        const { image, hint, need, preset } = JSON.parse(await readBody(req, 6 * 1024 * 1024));
         if (typeof image !== 'string' || !image.startsWith('data:image/')) {
           sendJson(res, 400, { error: '請傳入 data:image 開頭的圖片' });
+          return;
+        }
+        // 內建的現成圖：做過就整份回傳（鑑定結果加憑證，武器圖之後用憑證從快取拿），不呼叫 AI、不用等
+        const pKey = PRESET_IDS.includes(preset) ? presetKey(preset, String(need || '')) : '';
+        if (pKey && cacheIndex[pKey]?.forge && await readCachedBuffer(pKey, 'png')) {
+          console.log(`[${now()}] 鍛造｜內建圖用存好的（${preset}｜${need || '無需求'}）→ ${cacheIndex[pKey].forge.weapon_name}`);
+          sendJson(res, 200, { ...cacheIndex[pKey].forge, ms: 0, ticket: makeTicket(pKey), cached: true });
           return;
         }
         const blocked = checkLimit('forge', req);
@@ -816,6 +827,12 @@ async function main() {
           const hit = cacheIndex[key];
           if (hit) Object.assign(r, { element: hit.element, attack_style: hit.attack_style, use: hit.use || 'weapon', mode: hit.mode || r.mode, effect: hit.effect || '' });
           r.ticket = makeTicket(key);
+        }
+        // 內建圖第一次做：先記著鑑定結果，等 /api/draw 畫完再一起存
+        if (pKey && r.weapon_name !== '空氣') {
+          const { ms: _ms, ticket: _ticket, ...keep } = r;
+          presetPending.set(pKey, keep);
+          r.ticket = makeTicket(pKey);
         }
         sendJson(res, 200, r);
         return;
@@ -843,7 +860,13 @@ async function main() {
         const clip = (v, n) => String(v || '').slice(0, n);
         const info = { source: clip(d.source, 10), item: clip(d.item, 60), weapon_kind: clip(d.weapon_kind, 30) || '裝備', element: clip(d.element, 10) || '無', design: clip(d.design, 300), style: clip(d.style, 20), use: USES.includes(d.use) ? d.use : 'weapon', mode: clip(d.mode, 10), effect: Object.hasOwn(EFFECTS, d.effect) ? d.effect : '' };
         const r = await drawWeapon(apiKey, info, d.image);
-        if (key && info.source === '實物') {
+        if (key && presetPending.has(key) && !r.fallback) {
+          // 內建圖：武器圖與鑑定結果一起存，下次整份直接用
+          await writeCached(key, 'png', r.image);
+          cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, mode: info.mode, effect: info.effect, model: false, at: new Date().toISOString(), forge: presetPending.get(key) };
+          presetPending.delete(key);
+          await saveCacheIndex();
+        } else if (key && info.source === '實物') {
           await writeCached(key, 'png', r.image);
           cacheIndex[key] = { item: info.item, kind: info.weapon_kind, element: info.element, attack_style: ATTACK_STYLES.includes(d.attack_style) ? d.attack_style : 'smash', use: info.use, mode: info.mode, effect: info.effect, model: false, at: new Date().toISOString() };
           await saveCacheIndex();
