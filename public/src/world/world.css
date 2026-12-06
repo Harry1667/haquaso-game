@@ -197,3 +197,16 @@ body .f-starthint .f-title, body .f-starthint br { display: none !important; }
 @keyframes w-need-bob { 50% { transform: translateY(-5px); } }
 @keyframes w-key-blink { 50% { background: #7a4a22; } }
 @media (max-width: 600px) { .w-need-icon { width: 52px; height: 52px; padding: 7px; } }
+
+/* 翻滾教學：遊戲停住時主角頭上的大鍵帽（觸控是指著「翻滾」鈕的箭頭）。 */
+.w-roll-tip { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 2px solid #ffd23f; border-radius: 12px; background: #2e1c1be6; box-shadow: 0 0 18px #ffd23f99;
+  pointer-events: none; z-index: 4; }
+.w-roll-tip[hidden] { display: none; }
+.w-roll-tip svg { display: block; width: 30px; height: 30px; }
+.w-key-big { padding: 3px 12px; border-color: #ffd23f; border-bottom-width: 5px; border-radius: 8px; color: #ffd23f;
+  font-size: 22px; animation: w-key-blink .5s steps(2, jump-none) infinite; }
+.w-roll-point { width: 0; height: 0; border-style: solid; border-width: 9px 0 9px 16px;
+  border-color: transparent transparent transparent #ffd23f; animation: w-guide-pulse .5s ease-in-out infinite; }
+.w-touch-pulse { border-color: #ffd23f !important; color: #ffd23f !important; box-shadow: 0 0 0 4px #ffd23f88, 0 0 18px #ffd23f;
+  animation: w-guide-pulse .5s ease-in-out infinite; }

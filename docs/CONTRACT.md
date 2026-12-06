@@ -291,6 +291,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `player:revived` | 甲 | `{ zone }` | 主角受到致命傷，在這一層的紀錄點復活、血量回滿（不限次數，所以平常不會發 `player:died`） |
 | `player:falling` | 甲 | `{}` | 主角確定會掉到底、開始往下掉的那一刻（每次墜落一次，音效用來播大叫） |
 | `lock:auto` | 甲 | `{ monster }` | world 自動鎖定了一隻怪（玩家沒按 Tab） |
+| `lesson:roll` | 甲 | `{ phase: 'start' \| 'rolled' \| 'timeout' }` | 翻滾教學（整場一次）：怪物第一次出招打得到主角時 world 把 `game.paused` 設成 true、亮出 Shift 鍵帽；玩家按翻滾或最多 4 秒後解除 |
 | `player:blocked` | 乙 | `{ weapon, monster, amount, reduced }` | 盾牌擋下一次攻擊。丙收到後扣耐久 |
 | `game:lost` | 乙 | `{}` | 主角死掉後 |
 | `weapon:added` | 丙 | `{ weapon }` | 身上多了一把武器 |

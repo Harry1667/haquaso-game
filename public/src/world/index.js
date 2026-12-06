@@ -12,6 +12,7 @@ import { createAutoLock } from './auto-lock.js';
 import { initWheelSelect } from './wheel-select.js';
 import { createGuideBeacon } from './guide-beacon.js';
 import { createGuideIcons } from './guide-icons.js';
+import { createRollLesson } from './roll-lesson.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -69,6 +70,7 @@ let tips;
 let autoLock;
 let guide;
 let needIcons;
+let rollLesson;
 let hintTime = 0;
 let toast;
 let toastTime = 0;
@@ -93,6 +95,9 @@ export async function init(g) {
   // 對外只多一個唯讀欄位：目前的引導目標（CONTRACT 有寫）。
   Object.defineProperty(game.world, 'guideTarget', { get: () => guide.target, configurable: true });
   needIcons = createGuideIcons(game, player, document.getElementById('hud-world'));
+  rollLesson = createRollLesson(game, player, cameraRig, document.getElementById('hud-world'));
+  // 測試用：game.world.rollLesson.reset() 可以再教一次；.active 是現在是不是停在教學。
+  game.world.rollLesson = rollLesson;
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
     if (message) showItemHint(message);
@@ -114,6 +119,7 @@ export function update(dt) {
   tips.update(dt);
   guide.update(dt);
   needIcons.update();
+  rollLesson.update();
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {

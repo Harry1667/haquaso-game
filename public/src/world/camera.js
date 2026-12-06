@@ -136,10 +136,13 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
     });
   }
   window.setInterval(() => {
-    if (!game.paused || !pointerLocked()) pausedSince = 0;
+    if (!game.paused || !pointerLocked() || keepPointer) pausedSince = 0;
     else if (!pausedSince) pausedSince = performance.now();
     else if (performance.now() - pausedSince >= POINTER_LOCK_PAUSE_RELEASE) releasePointer();
   }, 125);
+
+  // 翻滾教學停住遊戲的那幾秒設成 true：暫停再久也不放開指標。
+  let keepPointer = false;
 
   function canLock(monster) {
     return monster.alive && (monster.zone ? monster.zone === player.zone
@@ -380,6 +383,8 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
   return {
     drag, updateControls, update, clearLock,
     get yaw() { return yaw; },
+    get keepPointer() { return keepPointer; },
+    set keepPointer(value) { keepPointer = Boolean(value); },
     // 這一格的滑鼠點擊是不是用來鎖定指標的（是的話不算攻擊）。
     get swallowClick() { return swallowClick; },
     // 玩家有沒有自己轉過視角。
