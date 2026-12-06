@@ -195,6 +195,11 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
     if (player.lockTarget && !canLock(player.lockTarget)) clearLock();
     if (player.alive && input.pressed('Tab')) {
       if (player.lockTarget) {
+        // 自動鎖定的目標不在清單裡：先依距離排一次，Tab 才能從牠換到下一隻。
+        if (!lockOrder.includes(player.lockTarget)) {
+          lockOrder = game.monsters.filter(canLock)
+            .sort((a, b) => a.position.distanceToSquared(player.position) - b.position.distanceToSquared(player.position));
+        }
         const currentIndex = lockOrder.indexOf(player.lockTarget);
         const next = lockOrder.slice(currentIndex + 1).find(canLock);
         if (next && currentIndex >= 0) player.lockTarget = next;
@@ -373,7 +378,7 @@ export function createCameraRig(game, player, { cameraSolids, boulder, fadeCanop
 
   update(0);
   return {
-    drag, updateControls, update,
+    drag, updateControls, update, clearLock,
     get yaw() { return yaw; },
     // 這一格的滑鼠點擊是不是用來鎖定指標的（是的話不算攻擊）。
     get swallowClick() { return swallowClick; },

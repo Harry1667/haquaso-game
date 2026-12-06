@@ -8,6 +8,7 @@ import { canPlace, createProps } from './props.js';
 import { initTouchControls } from './touch.js';
 import { createHudTips } from './hud-tips.js';
 import { findBlocking, slideAlong } from './slide.js';
+import { createAutoLock } from './auto-lock.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -60,6 +61,7 @@ let fuelBar;
 let zoneLabel;
 let hint;
 let tips;
+let autoLock;
 let hintTime = 0;
 let toast;
 let toastTime = 0;
@@ -76,6 +78,7 @@ export async function init(g) {
   game.player = player;
   game.scene.add(player.object3D);
   cameraRig = createCameraRig(game, player, mountain);
+  autoLock = createAutoLock(game, player, cameraRig);
   buildHud();
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
@@ -91,6 +94,7 @@ export async function init(g) {
 
 export function update(dt) {
   cameraRig.updateControls(dt);
+  autoLock.update();
   props.update(dt);
   const move = player.update(dt);
   mountain.update(dt, player);

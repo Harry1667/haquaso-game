@@ -109,6 +109,8 @@ player.playAction(name)   // 播動作，回傳動作長度（秒）
 player.takeDamage(amount) // 扣血。乙的怪物打到主角時呼叫
 ```
 
+**自動鎖定（12/6 新增，`world/auto-lock.js`）**：同一層、9 公尺內、已經注意到主角（`monster.state` 不是 `idle`／`return`）的怪，world 會自動設成 `player.lockTarget`（發 `lock:auto`）；自動鎖定的目標離開 12 公尺、死亡、或主角換成彈跳／滑翔道具時自動解除。Tab 照舊可以換下一隻或解除；手動解除後，當時範圍內的怪在離開 10.5 公尺或死亡前不會再被自動鎖定。站在還沒過的岩壁、斷崖 6 公尺內不自動鎖定。`lockTarget` 的意義不變（鎖定的怪物物件或 null）。
+
 `playAction` 要支援的名稱（定義在 `core/rules.js` 的 `PLAYER_ACTIONS`）：
 
 `idle`、`run`、`attack_smash`、`attack_slash`、`attack_shoot`、`attack_magic`、`hit`、`die`、`roll`、`jump`、`fall`、`glide`、`climb`、`fly`
@@ -286,6 +288,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `player:fell` | 甲 | `{}` | 主角掉下去被放回原處 |
 | `player:revived` | 甲 | `{ zone }` | 主角受到致命傷，在這一層的紀錄點復活、血量回滿（不限次數，所以平常不會發 `player:died`） |
 | `player:falling` | 甲 | `{}` | 主角確定會掉到底、開始往下掉的那一刻（每次墜落一次，音效用來播大叫） |
+| `lock:auto` | 甲 | `{ monster }` | world 自動鎖定了一隻怪（玩家沒按 Tab） |
 | `player:blocked` | 乙 | `{ weapon, monster, amount, reduced }` | 盾牌擋下一次攻擊。丙收到後扣耐久 |
 | `game:lost` | 乙 | `{}` | 主角死掉後 |
 | `weapon:added` | 丙 | `{ weapon }` | 身上多了一把武器 |
