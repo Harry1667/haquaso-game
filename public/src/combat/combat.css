@@ -244,3 +244,18 @@
 .c-kill-text.c-kill-fly { justify-content: flex-start; padding-top: 13vh; box-sizing: border-box; }
 .c-kill-fly .c-kill-big { font-size: clamp(40px, 6.5vw, 78px); -webkit-text-stroke: 2px #111; }
 .c-kill-fly .c-kill-sub { font-size: clamp(13px, 1.6vw, 18px); }
+
+/* 連擊數字：放在畫面右側，不擋中央。--s 是放大倍率、--h 是色相（黃到紅），由 combo.js 設定 */
+.c-combo { position: absolute; right: max(26px, 4vw); top: 30%; pointer-events: none; display: flex; align-items: baseline; gap: 6px;
+  font-style: italic; font-weight: 900; color: hsl(var(--h, 52) 100% 62%); transform-origin: right center;
+  transform: scale(var(--s, 1)) skewX(-8deg); -webkit-text-stroke: 2px #111; paint-order: stroke fill;
+  text-shadow: 3px 3px 0 #111, 0 0 18px hsl(var(--h, 52) 100% 50% / .7); }
+.c-combo[hidden] { display: none; }
+.c-combo b { font-size: clamp(40px, 5.5vw, 64px); line-height: 1; }
+.c-combo span { font-size: clamp(16px, 2vw, 24px); letter-spacing: .08em; }
+.c-combo-pop { animation: c-combo-pop .18s cubic-bezier(.2, 1.5, .4, 1); }
+.c-combo-out { animation: c-combo-out .4s ease-in forwards; }
+@keyframes c-combo-pop { 0% { transform: scale(calc(var(--s, 1) * 1.45)) skewX(-8deg) rotate(-4deg); } 100% { transform: scale(var(--s, 1)) skewX(-8deg); } }
+@keyframes c-combo-out { to { opacity: 0; transform: scale(calc(var(--s, 1) * .8)) skewX(-8deg) translateX(40px); } }
+@media (prefers-reduced-motion: reduce) { .c-combo-pop { animation: none; } }
+@media (max-width: 600px) { .c-combo { top: 22%; right: 14px; } }

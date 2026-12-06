@@ -11,6 +11,7 @@ import { initKillcam, playKill, updateKill, updateKillCamera, isFinalPresentatio
 import { initHud, createLabel, updateLabel as drawLabel, showTip, showEndScreen, styleText } from './hud.js';
 import { BOSS_DEF, createBossModel, updateBoss, syncBossWeakness, clearBossAttack } from './boss.js';
 import { initEffects, updateEffects, useEffect, impactEffect, landEffect, guardDamage, THROWN_EFFECTS } from './effects.js';
+import { initCombo, comboHit, updateCombo } from './combo.js';
 import { initLaunch, startLaunch, updateLaunch, updateChunks } from './launch.js';
 import { initStatus, beforeHit, afterHit, updateStatus, updateStatusClock, statusTimeScale, isRooted, isFeared, takeBlind } from './status.js';
 
@@ -108,6 +109,7 @@ export async function init(g) {
   utilityVfx = createUtilityVfx(game);
   initKillcam(game, root);
   initLaunch(game);
+  initCombo(game, root);
   initProjectiles(game, hitMonster, landEffect);
   game.monsters = [];
   startTier = Number(game.player.zone.id.slice(4));
@@ -148,6 +150,7 @@ export async function init(g) {
 }
 
 export function update(dt) {
+  updateCombo(dt);
   utilityVfx.update(dt);
   updateStatusClock(dt);
   for (const m of game.monsters) {
@@ -812,6 +815,7 @@ function hitMonster(m, weapon, point, dir, fromEffect = false) {
   playHitFx(m, weapon, multiplier, at, flat, damage);
   showDamage(m, damage, multiplier);
   trackStreak(m, multiplier);
+  comboHit();
   game.events.emit('monster:hit', { monster: m, damage, multiplier, weapon });
   for (const note of notes) showText(m, note, 'c-status');
   if (m.hp <= 0) {

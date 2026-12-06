@@ -281,6 +281,7 @@ game.events.emit('player:attack', { weapon, origin, facing });
 | `monster:launched` | 乙 | `{ monster }` | 小怪被最後一擊轟飛（與 `monster:died` 同一格；魔王不會發） |
 | `monster:landed` | 乙 | `{ monster }` | 被轟飛的小怪落地彈起（飛出平台外就不會發） |
 | `monster:exploded` | 乙 | `{ monster }` | 被轟飛的小怪炸成碎塊，之後 `gone` 為 true、從場景移除 |
+| `combat:combo` | 乙 | `{ count }` | 連擊數變了：每命中一下加一；約 2.5 秒沒命中或主角復活時歸零（count 為 0） |
 | `game:won` | 乙 | `{}` | 魔王被打倒 |
 | `zone:entered` | 甲 | `{ zone }` | 主角第一次踏上某一層（每層只發一次；開場時第一層也會發） |
 | `gate:opened` | 甲 | `{ gate }` | 關卡被打開（岩石碎掉）或被通過 |
