@@ -52,9 +52,15 @@ export function addHeroMotion(model, mixer, actions) {
     return clamp01(action.time / action.getClip().duration);
   };
 
+  // 動畫沒控制到的骨頭不會被重設，疊上去的旋轉會一幀一幀累積、人會一直轉。
+  // 所以每次更新前，先把三根骨頭還原成「還沒疊加」的旋轉；有被動畫控制的骨頭會被動畫蓋掉，不受影響。
+  const joints = [spine, chest, head];
+  const clean = joints.map((joint) => joint.quaternion.clone());
   const update = mixer.update.bind(mixer);
   mixer.update = (dt) => {
+    joints.forEach((joint, i) => joint.quaternion.copy(clean[i]));
     update(dt);
+    joints.forEach((joint, i) => clean[i].copy(joint.quaternion));
     state.time += dt;
     const run = weightOf('run');
     const glide = Math.min(1, weightOf('glide') + weightOf('fly'));
