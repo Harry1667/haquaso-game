@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toonMaterial, toonLight } from './toon.js';
+import { addForgeDetail } from './mountain-forge.js';
 import { BLADE, buildDecor, buildTree, createSway } from './mountain-decor.js';
 
 const BOX = new THREE.BoxGeometry();
@@ -98,6 +99,7 @@ export function buildScenery(scene, root, layout) {
     boulderPosition, seaY, groundHeight, obstacles } = layout;
   const batch = createBatches(root);
   const environment = createEnvironment(scene, root, zones[3], seaY);
+  const updateForgeDetail = addForgeDetail(root, forges);
   const markers = forges.map((forge) => {
     obstacles.push({ x: forge.x, z: forge.z, r: 1.43 });
     return addForge(root, batch, forge);
@@ -204,6 +206,7 @@ export function buildScenery(scene, root, layout) {
     elapsed += dt;
     environment(elapsed, position);
     decor.update(dt, position, elapsed);
+    updateForgeDetail(elapsed);
     markers.forEach(({ icon, flame, light, forge }, index) => {
       const near = Math.hypot(position.x - forge.x, position.y - forge.y, position.z - forge.z) <= 3.5;
       icon.position.y = forge.y + 3.59 + 0.10 * Math.sin(elapsed * 2.8 + index);
