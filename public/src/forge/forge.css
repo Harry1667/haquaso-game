@@ -178,3 +178,16 @@ body:has(.f-panel:not([hidden])) .f-toast { max-width: 100%; box-sizing: border-
   body:has(.f-panel:not([hidden])) .f-toast { animation: f-in .3s ease-out, f-toast-quick .35s ease-in 1s forwards; }
 }
 @keyframes f-toast-quick { to { opacity: 0; visibility: hidden; } }
+
+/* ---------- 現成的圖（presets.js）：手邊沒東西時點一張就能鍛造 ---------- */
+.f-presets { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 13px; color: #a9b0c7; }
+.f-presetlabel { white-space: nowrap; margin-right: 2px; }
+.f-box .f-preset { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; font-size: 13px; background: #2e3350; color: #f2f2f5; border: 2px solid transparent; }
+.f-preset img { width: 34px; height: 34px; border-radius: 7px; object-fit: cover; background: #fdfdf8; flex: none; }
+.f-preset span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-box .f-preset:hover:not(:disabled) { background: #3d4470; }
+.f-box .f-presetbest { border-color: #ffd23f; }
+.f-presettag { position: absolute; top: -8px; right: -4px; padding: 1px 6px; border-radius: 999px; background: #ffd23f; color: #1b1b1b; font-size: 10px; font-style: normal; font-weight: 800; line-height: 1.4; white-space: nowrap; }
+/* 多了這一排（約 50px），畫布再矮一點，整個面板才維持一個畫面看完 */
+.f-drawwrap, .f-camwrap { max-height: max(120px, min(46vh, calc(96vh - 420px))); }
+@media (max-width: 520px) { .f-presets { flex-wrap: wrap; } .f-presetlabel { flex-basis: 100%; } }

@@ -148,9 +148,11 @@ function addForgedWeapon(info, imageUrl) {
   });
   weapon.skillDesc = info.skill_desc;
   if (inv.weapons.length >= MAX_WEAPONS) {
-    const drop = inv.weapons.reduce((a, b) => (b.durability < a.durability ? b : a));
+    // 武器不會壞了，所以不再丟「最快壞的」：丟攻擊力最低的一般武器，過關要用的道具（滑翔、上升）盡量留著
+    const plain = inv.weapons.filter((w) => w.use === 'weapon' && !w.effect);
+    const drop = (plain.length ? plain : inv.weapons).reduce((a, b) => (b.attack < a.attack ? b : a));
     inv.remove(drop);
-    toast(`武器欄滿了，丟掉了快壞的「${drop.name}」`);
+    toast(`武器欄滿了，丟掉了最弱的「${drop.name}」`);
   }
   inv.add(weapon);
   inv.select(inv.weapons.indexOf(weapon));

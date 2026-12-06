@@ -2,6 +2,7 @@
 // 流程：讀圖（約 5 秒）→ 畫武器圖（約 8 秒）→ 武器進武器欄 → 背景轉成立體模型（約 20 到 30 秒）。
 // 這個檔案只管畫面和呼叫後端；武器物件和武器欄在 index.js。
 import { STYLE_ICON, STYLE_LABEL, EFFECT_TIP } from '../core/rules.js';
+import { createPresetRow } from './presets.js';
 
 const PAPER = '#fdfdf8'; // 畫布的紙色
 const COLORS = ['#1d1d1f', '#d63b2f', '#2b62d9', '#2e9e4f', '#f2b705', '#8a5a2b', '#8e44ad', '#9aa3ad'];
@@ -267,6 +268,19 @@ export function createForgePanel(opts) {
   const setStatus = (text) => {
     $('.f-status').textContent = text || '';
   };
+
+  // 現成的圖（presets.js）：手邊沒東西也不想畫的人，點一張就等同於拍了那張照片
+  const presets = createPresetRow({
+    getNeed: () => opts.getNeed?.() || '',
+    onPick: async (dataUrl, preset) => {
+      if (busy) return;
+      hintInput.value = preset.hint; // 順便告訴 AI 這是什麼，認錯的機會比較小
+      await forge(dataUrl);
+      if (hintInput.value === preset.hint) hintInput.value = ''; // 鍛造失敗時不要把這個字留在輸入框裡
+    },
+  });
+  $('.f-tabs').after(presets.el);
+  if (!opts.canForge) presets.setDisabled(true);
 
   if (opts.devRefill) $('.f-dev').hidden = false;
   if (!opts.canForge) {
@@ -598,6 +612,7 @@ export function createForgePanel(opts) {
       if (!busy) setView('input');
       if (mode === 'cam') startCamera();
       opts.onToggle(true);
+      presets.refresh(); // 依目前這一關，把最適合的那張現成圖排到最前面
     },
     close() {
       if (el.hidden) return;
