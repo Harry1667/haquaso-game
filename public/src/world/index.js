@@ -11,6 +11,7 @@ import { findBlocking, slideAlong } from './slide.js';
 import { createAutoLock } from './auto-lock.js';
 import { initWheelSelect } from './wheel-select.js';
 import { createGuideBeacon } from './guide-beacon.js';
+import { createGuideIcons } from './guide-icons.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -67,6 +68,7 @@ let hint;
 let tips;
 let autoLock;
 let guide;
+let needIcons;
 let hintTime = 0;
 let toast;
 let toastTime = 0;
@@ -90,6 +92,7 @@ export async function init(g) {
   guide = createGuideBeacon(game, player, mountain.entries, document.getElementById('hud-world'));
   // 對外只多一個唯讀欄位：目前的引導目標（CONTRACT 有寫）。
   Object.defineProperty(game.world, 'guideTarget', { get: () => guide.target, configurable: true });
+  needIcons = createGuideIcons(game, player, document.getElementById('hud-world'));
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
     if (message) showItemHint(message);
@@ -110,6 +113,7 @@ export function update(dt) {
   cameraRig.update(dt, move);
   tips.update(dt);
   guide.update(dt);
+  needIcons.update();
   hpFill.style.width = `${100 * player.hp / player.maxHp}%`;
   zoneLabel.textContent = player.zone.name;
   if (hintTime > 0) {

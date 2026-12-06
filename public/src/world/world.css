@@ -178,3 +178,22 @@ body .f-starthint .f-title, body .f-starthint br { display: none !important; }
     transform: none !important; width: auto !important; max-width: min(200px, 48vw) !important; font-size: 12px !important;
     text-align: left !important; }
 }
+
+/* 關卡需求圖示：浮在機關上方（位置由 guide-icons.js 每格設定）。大圖示＝需要哪一類東西，下面一小排＝去鍛造或該按的鍵。 */
+.w-need { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none; }
+.w-need[hidden] { display: none; }
+.w-need-icon { display: block; width: 62px; height: 62px; box-sizing: border-box; padding: 8px; border: 2px solid #ff8a5c;
+  border-radius: 50%; background: #2e1c1bd9; box-shadow: 0 0 14px #ff6a3c99; animation: w-need-bob 1.2s ease-in-out infinite; }
+.w-need-icon.w-need-ok { border-color: #ffd23f; box-shadow: 0 0 14px #ffd23f99; }
+.w-need-icon svg, .w-need-forge svg { display: block; width: 100%; height: 100%; }
+.w-need-act { display: flex; align-items: center; gap: 4px; color: #fff0c8; font-size: 13px; font-weight: 800;
+  text-shadow: 0 1px 3px #000; }
+.w-need-act i { font-style: normal; }
+.w-need-forge { display: block; width: 20px; height: 20px; }
+.w-key-go { border-color: #ffd23f; color: #ffd23f; font-size: 13px; animation: w-key-blink .8s steps(2, jump-none) infinite; }
+/* 要按住的鍵：鍵帽下面多一條橫線 */
+.w-key-hold { box-shadow: 0 5px 0 -2px #ffd23f; }
+@keyframes w-need-bob { 50% { transform: translateY(-5px); } }
+@keyframes w-key-blink { 50% { background: #7a4a22; } }
+@media (max-width: 600px) { .w-need-icon { width: 52px; height: 52px; padding: 7px; } }
