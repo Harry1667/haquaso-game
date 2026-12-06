@@ -97,20 +97,20 @@ function makeTips({ touch = false, looked = false, cannotLock = false } = {}) {
 
 {
   const lines = (makeTips().keys.html.match(/w-keys-line/g) ?? []).length;
-  assert.equal(lines, 2, '按鍵說明應該分成兩行');
+  assert.equal(lines, 3, '按鍵說明展開時是三行');
   const h = makeTips();
   h.run(11.5);
-  assert.ok(!h.keys.hasClass('w-keys-dim'), '12 秒前不該淡掉');
+  assert.ok(!h.keys.hasClass('w-keys-dim'), '12 秒前不該收起');
   h.run(1);
-  assert.ok(h.keys.hasClass('w-keys-dim'), '12 秒後應淡成半透明');
+  assert.ok(h.keys.hasClass('w-keys-dim'), '12 秒後應收成一行');
   assert.equal(h.keys.hidden, false);
   h.game.input.press('KeyH');
   h.run(0.5);
-  assert.equal(h.keys.hidden, true, 'H 應隱藏按鍵說明');
+  assert.ok(!h.keys.hasClass('w-keys-dim'), '收起時按 H 應展開');
   h.game.input.press('KeyH');
   h.run(0.5);
-  assert.equal(h.keys.hidden, false, '再按 H 應重新顯示');
-  assert.ok(!h.keys.hasClass('w-keys-dim'), '重新顯示時回到完整亮度');
+  assert.ok(h.keys.hasClass('w-keys-dim'), '展開時按 H 應立刻收起');
+  assert.equal(h.keys.hidden, false, '電腦上按鍵說明不會整個消失');
   const t = makeTips({ touch: true });
   t.run(1);
   assert.equal(t.keys.hidden, true, '觸控裝置不顯示鍵盤說明');

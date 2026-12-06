@@ -518,14 +518,19 @@ function addSummit(batch, { center: { x, y, z } }, obstacles) {
   }
 }
 
+// 打光：環境光壓低、太陽光加強，亮面和暗面才分得開；白天的霧加濃一點，遠處會退成霧色
+const HEMI_DAY = 1.0;
+const SUN_DAY = 2.4;
+const FOG_DAY = 0.011;
+
 function createEnvironment(scene, root, summit, seaY) {
-  const skyLow = new THREE.Color(0x326dc5);
-  const skyHigh = new THREE.Color(0x162c89);
+  const skyLow = new THREE.Color(0x6f95bf);
+  const skyHigh = new THREE.Color(0x2c4a8c);
   const skyDuskLow = new THREE.Color(0x5b407c);
   const skyDuskHigh = new THREE.Color(0x201039);
-  const fogDay = new THREE.Color(0x588abe);
+  const fogDay = new THREE.Color(0x9fb3c4);
   const fogNight = new THREE.Color(0x684681);
-  scene.fog = new THREE.FogExp2(fogDay, 0.0075);
+  scene.fog = new THREE.FogExp2(fogDay, FOG_DAY);
 
   const sky = new THREE.Mesh(new THREE.SphereGeometry(230, 24, 12),
     new THREE.ShaderMaterial({
@@ -664,8 +669,8 @@ function createEnvironment(scene, root, summit, seaY) {
   root.add(floats);
   const floating = new THREE.Object3D();
 
-  const hemi = new THREE.HemisphereLight(0xe2ebff, 0xb28d82, 1.65);
-  const sun = new THREE.DirectionalLight(0xffe0b3, 2.0);
+  const hemi = new THREE.HemisphereLight(0xc9d8f2, 0x6f5a52, HEMI_DAY);
+  const sun = new THREE.DirectionalLight(0xffd9a0, SUN_DAY);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.normalBias = 0.05;
@@ -682,9 +687,9 @@ function createEnvironment(scene, root, summit, seaY) {
     sky.material.uniforms.dusk.value = shade;
     sky.material.uniforms.time.value = elapsed;
     scene.fog.color.copy(fogDay).lerp(fogNight, shade);
-    scene.fog.density = THREE.MathUtils.lerp(0.0075, 0.023, shade);
-    hemi.intensity = THREE.MathUtils.lerp(1.65, 1.28, shade);
-    sun.intensity = THREE.MathUtils.lerp(2.0, 1.12, shade);
+    scene.fog.density = THREE.MathUtils.lerp(FOG_DAY, 0.023, shade);
+    hemi.intensity = THREE.MathUtils.lerp(HEMI_DAY, 1.0, shade);
+    sun.intensity = THREE.MathUtils.lerp(SUN_DAY, 1.5, shade);
     waves.uniforms.time.value = elapsed;
     vortex.material.uniforms.time.value = elapsed * 0.88;
     for (let i = 0; i < floats.count; i += 1) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-const TOON_BANDS = [115, 187, 255];
+// 暗面壓深一點，物件才有體積感
+const TOON_BANDS = [92, 178, 255];
 const gradientMap = new THREE.DataTexture(Uint8Array.from(TOON_BANDS), TOON_BANDS.length, 1, THREE.RedFormat);
 gradientMap.magFilter = THREE.NearestFilter;
 gradientMap.minFilter = THREE.NearestFilter;

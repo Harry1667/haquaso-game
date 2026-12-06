@@ -1,19 +1,23 @@
 /* 甲的樣式。所有 class 用 w- 開頭，避免跟別人撞名。 */
-.w-hp { position: absolute; left: 20px; top: 20px; width: 240px; height: 22px; border-radius: 11px;
-  background: rgba(0, 0, 0, .45); overflow: hidden; border: 2px solid rgba(255, 255, 255, .6); }
-.w-hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff5d6c, #ff9f7a); transition: width .15s; }
-.w-hp span { position: absolute; left: 10px; top: 1px; font-size: 13px; font-weight: 800; text-shadow: 0 1px 2px #000; }
-.w-zone { position: absolute; left: 20px; top: 49px; color: #fff1cf; font-size: 15px; font-weight: 800;
+.w-hp { position: absolute; left: 20px; top: 22px; width: 220px; height: 12px; border-radius: 2px;
+  background: rgba(18, 14, 12, .6); overflow: hidden; border: 1px solid rgba(214, 180, 120, .55); }
+.w-hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #a83a34, #cf5d49); transition: width .15s; }
+.w-hp span { display: none; }
+.w-zone { position: absolute; left: 20px; top: 44px; color: #f3e8d0; font-size: 14px; font-weight: 600; letter-spacing: .12em;
   text-shadow: 0 1px 5px #1c131e, 0 1px 2px #1c131e; }
 /* 按鍵說明：最多兩行、寬度不超過畫面的 34%（也不蓋到中間上方的魔王血條），12 秒後淡成半透明。 */
 .w-keys { --w-keys-width: min(34vw, calc(50vw - 260px));
-  position: absolute; left: 20px; top: 73px; box-sizing: border-box; max-width: var(--w-keys-width);
+  position: absolute; left: 20px; top: 70px; box-sizing: border-box; max-width: var(--w-keys-width);
   /* 字級跟著寬度縮，兩行（每行約 27 個字寬）才放得下 */
   font-size: clamp(10px, calc(var(--w-keys-width) / 27), 13px); line-height: 1.55; color: #fff;
   text-shadow: 0 1px 3px #000, 0 0 4px #000; transition: opacity .8s; }
 .w-keys[hidden] { display: none; }
 .w-keys-line { display: block; }
-.w-keys-dim { opacity: .5; }
+/* 過 12 秒收成一行「H 按鍵說明」，按 H 再展開 */
+.w-keys-more { display: none; }
+.w-keys-dim { opacity: .6; }
+.w-keys-dim .w-keys-line { display: none; }
+.w-keys-dim .w-keys-more { display: block; }
 @media (max-width: 1100px) {
   /* 視窗窄時魔王血條左緣會跑到按鍵說明上方，改成放在血條下面。 */
   .w-keys { --w-keys-width: 34vw; top: 92px; }
@@ -79,9 +83,9 @@
   width: var(--w-touch-stick-size);
   height: var(--w-touch-stick-size);
   box-sizing: border-box;
-  border: 2px solid rgba(255, 255, 255, .4);
+  border: 1px solid rgba(214, 180, 120, .45);
   border-radius: 50%;
-  background: rgba(20, 24, 40, .72);
+  background: rgba(18, 14, 12, .55);
   pointer-events: auto;
 }
 .w-touch-thumb {
@@ -90,10 +94,10 @@
   left: 50%;
   width: 46px;
   height: 46px;
-  border: 2px solid rgba(255, 255, 255, .55);
+  border: 1px solid rgba(214, 180, 120, .7);
   box-sizing: border-box;
   border-radius: 50%;
-  background: #6a7186;
+  background: rgba(120, 100, 76, .85);
   transform: translate(-50%, -50%) translate(var(--w-stick-x, 0px), var(--w-stick-y, 0px));
   pointer-events: none;
 }
@@ -110,13 +114,14 @@
   width: var(--w-touch-secondary-size);
   height: var(--w-touch-secondary-size);
   padding: 0;
-  border: 2px solid rgba(255, 255, 255, .4);
+  border: 1px solid rgba(214, 180, 120, .45);
   border-radius: 50%;
-  background: rgba(20, 24, 40, .87);
-  color: #fff;
+  background: rgba(18, 14, 12, .7);
+  color: #f3e8d0;
   font: inherit;
-  font-size: 14px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .08em;
   white-space: nowrap;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
@@ -124,14 +129,14 @@
 .w-touch-attack {
   width: var(--w-touch-attack-size);
   height: var(--w-touch-attack-size);
-  border-color: #fff0ba;
-  background: #ffd23f;
-  color: #1b1b1b;
-  font-size: 20px;
+  border-color: #e2b866;
+  box-shadow: inset 0 0 0 1px #e2b866;
+  color: #e2b866;
+  font-size: 18px;
 }
 .w-touch-button:active { filter: brightness(.8); }
 .w-touch-button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.w-touch-jump { border-color: #d2c4ff; background: #453368; }
+.w-touch-jump { border-color: rgba(214, 180, 120, .7); }
 
 @media (max-width: 900px) {
   .w-touch-controls { --w-touch-bottom: calc(var(--w-touch-weapon-bar-height) + var(--w-touch-bar-gap)); }

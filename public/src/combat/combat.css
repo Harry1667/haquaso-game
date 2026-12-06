@@ -1,20 +1,22 @@
 /* 乙的樣式。所有 class 用 c- 開頭，避免跟別人撞名。 */
 .c-label { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center;
   white-space: nowrap; text-shadow: 0 1px 3px #000; pointer-events: none; }
-.c-name { font-size: 14px; font-weight: 800; }
-.c-bar { width: 110px; height: 8px; margin: 3px auto; border-radius: 4px; background: rgba(0, 0, 0, .5); overflow: hidden; }
-.c-fill { height: 100%; background: #6fe37a; transition: width .15s; }
-.c-tags { display: flex; gap: 4px; font-size: 12px; font-weight: 700; }
-.c-tag { padding: 1px 6px; border-radius: 8px; background: rgba(0, 0, 0, .45); }
-.c-tag-weak { color: #ffe27a; }
-.c-tag-resist { color: #b9c2d6; }
-.c-why { display: none; margin-top: 3px; padding: 2px 8px; border-radius: 8px; font-size: 12px; background: rgba(0, 0, 0, .5); }
+.c-name { font-size: 13px; font-weight: 600; letter-spacing: .06em; color: #fff6e2; text-shadow: 0 1px 2px #000, 0 0 5px rgba(0, 0, 0, .85); }
+.c-bar { width: 84px; height: 4px; margin: 3px auto; border-radius: 1px; background: rgba(0, 0, 0, .55); overflow: hidden; }
+.c-fill { height: 100%; background: #c8574a; transition: width .15s; }
+/* 怕什麼／擋什麼：只有玩家正在看的那隻（鎖定或最近）和魔王才顯示，其他怪只留名字和血條 */
+.c-tags { display: flex; gap: 10px; font-size: 12px; font-weight: 600; }
+.c-label:not(.c-focus):not(.c-boss-label) .c-tags { display: none; }
+.c-tag { padding: 0 1px; }
+.c-tag-weak { color: #e9d49a; }
+.c-tag-resist { color: #a9b0c0; }
+.c-why { display: none; margin-top: 3px; padding: 2px 8px; border-radius: 3px; font-size: 12px; background: rgba(18, 14, 12, .6); }
 .c-label.c-focus .c-why { display: block; }
-/* 手上的武器打這隻有效：弱點標籤亮綠色、會跳；會被擋：抵抗標籤亮紅色 */
-.c-label.c-good .c-tag-weak { color: #10240f; background: #7dff8a; text-shadow: none; animation: c-throb .8s ease-in-out infinite; }
-.c-label.c-good .c-tag-weak::after { content: ' ✔'; }
-.c-label.c-bad .c-tag-resist { color: #fff; background: #e5484d; text-shadow: none; }
-.c-label.c-bad .c-tag-resist::after { content: ' ✖'; }
+/* 手上的武器打這隻有效：弱點變綠色加勾；會被擋：抵抗變紅色加叉 */
+.c-label.c-good .c-tag-weak { color: #a9e58c; border-bottom: 1px solid #a9e58c; }
+.c-label.c-good .c-tag-weak::after { content: ' ✓'; }
+.c-label.c-bad .c-tag-resist { color: #ff9388; border-bottom: 1px solid #ff9388; }
+.c-label.c-bad .c-tag-resist::after { content: ' ✕'; }
 @keyframes c-throb { 50% { transform: scale(1.12); } }
 .c-dmg { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center;
   font-size: 26px; font-weight: 900; color: #fff; line-height: 1.05; white-space: nowrap; pointer-events: none;

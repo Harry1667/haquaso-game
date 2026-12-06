@@ -1,5 +1,5 @@
 // 乙：畫面上的資訊。怪物名牌、提示訊息、勝利和失敗畫面。全部放在 #hud-combat 裡，class 用 c- 開頭。
-import { STYLE_ICON, STYLE_LABEL, EFFECT_LABEL } from '../core/rules.js';
+import { STYLE_LABEL, EFFECT_LABEL } from '../core/rules.js';
 
 let root;
 let tipEl = null;
@@ -11,7 +11,7 @@ export function initHud(rootEl) {
   root = rootEl;
 }
 
-const styleText = (style) => `${STYLE_ICON[style] || ''}${STYLE_LABEL[style] || style}`;
+const styleText = (style) => STYLE_LABEL[style] || style;
 
 // 怪物頭上的名牌：名字、血條、怕什麼／擋什麼，靠近時多一行理由
 export function createLabel(m) {

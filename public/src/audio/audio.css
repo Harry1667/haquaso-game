@@ -1,7 +1,7 @@
 /* 音效按鈕保留右上角的觸控空間，並避開瀏海。 */
-#hud-audio { z-index: 40; --c-audio-surface: #1a202ef5; --c-audio-border: #c5a77c; --c-audio-focus: #ffe3a6; }
+#hud-audio { z-index: 40; --c-audio-surface: #120e0cc7; --c-audio-border: #d6b47873; --c-audio-focus: #ffe3a6; }
 .c-audio-toggle, .c-audio-mute, .c-audio-close {
-  min-width: 46px; min-height: 46px; border: 1px solid var(--c-audio-border); border-radius: 14px;
+  min-width: 46px; min-height: 46px; border: 1px solid var(--c-audio-border); border-radius: 4px;
   background: var(--c-audio-surface); color: #fff; font: inherit; font-size: 16px;
   cursor: pointer; pointer-events: auto; touch-action: manipulation;
   box-shadow: 0 3px 10px #0005; transition: background .15s;

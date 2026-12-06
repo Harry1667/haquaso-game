@@ -63,7 +63,7 @@ function render() {
       <p class="c-intro-subtitle" lang="en">Handy Arsenal</p>
       <p class="c-intro-tagline">畫一把、或拍下身邊的東西，鍛造成你的武器</p>
       <button class="c-intro-primary" type="button" data-action="play">開始<span aria-hidden="true"> →</span></button>
-      <p class="c-intro-footnote">${matchMedia('(pointer: coarse)').matches ? '左搖桿移動・右邊按鈕攻擊・🔨 鍛造' : 'WASD 移動・J 或左鍵攻擊・1–8 換武器・F 鍛造'}</p>`;
+      <p class="c-intro-footnote">${matchMedia('(pointer: coarse)').matches ? '左搖桿移動・右邊按鈕攻擊・點「鍛造」' : 'WASD 移動・J 或左鍵攻擊・1–8 換武器・F 鍛造'}</p>`;
   } else if (step < STORIES.length) {
     card.innerHTML = `
       <div class="c-intro-chapter"><span class="c-intro-number">0${step + 1}</span><span>${CHAPTERS[step]}</span></div>

@@ -33,6 +33,10 @@ async function start() {
   game.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   game.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   game.renderer.shadowMap.enabled = true;
+  // 電影式色調映射：把過亮、過鮮的顏色壓下來，暗部留得住，畫面不會像塑膠玩具
+  game.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  game.renderer.toneMapping = THREE.AgXToneMapping;
+  game.renderer.toneMappingExposure = 1.0;
   game.scene = new THREE.Scene();
   game.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
   game.input = createInput(canvas);

@@ -609,7 +609,7 @@ function buildHud(status, devMode) {
 
   startHint = document.createElement('div');
   startHint.className = 'f-starthint';
-  startHint.innerHTML = '<span class="f-title">隨手神兵 <small>Handy Arsenal</small></span>赤手空拳打不贏的！<br>' + (matchMedia('(pointer: coarse)').matches ? '點右下角的 <b>🔨</b>' : '按 <b>F</b> 或點 <b>🔨</b>') + '，拍一樣東西或畫一把武器';
+  startHint.innerHTML = '<span class="f-title">隨手神兵 <small>Handy Arsenal</small></span>赤手空拳打不贏的！<br>' + (matchMedia('(pointer: coarse)').matches ? '點右下角的 <b>鍛造</b>' : '按 <b>F</b> 或點 <b>鍛造</b>') + '，拍一樣東西或畫一把武器';
   root.appendChild(startHint);
 
   toasts = document.createElement('div');
@@ -657,8 +657,8 @@ function renderBar() {
       slot.dataset.i = i;
       slot.innerHTML = `<img alt=""><div class="f-style"></div><div class="f-dur"><div></div></div>`;
       slot.querySelector('img').src = w.imageUrl;
-      slot.querySelector('.f-style').textContent = w.effect ? `${EFFECT_ICON[w.effect]} ${w.effect === 'heal' ? `+${healAmount(w)}` : EFFECT_LABEL[w.effect]}`
-        : w.use === 'weapon' ? `${STYLE_ICON[w.attackStyle]} ${w.attack}` : `${USE_ICON[w.use]} 道具`;
+      slot.querySelector('.f-style').textContent = w.effect ? (w.effect === 'heal' ? `+${healAmount(w)}` : EFFECT_LABEL[w.effect])
+        : w.use === 'weapon' ? String(w.attack) : '道具';
       slot.querySelector('.f-dur > div').style.width = `${(w.durability / w.maxDurability) * 100}%`;
       slot.title = w.effect ? `${w.name}（${EFFECT_LABEL[w.effect]}）` : `${w.name}（${STYLE_LABEL[w.attackStyle]}，攻擊 ${w.attack}）`;
       if (w.modelPending) {
@@ -685,7 +685,7 @@ function renderBar() {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'f-forgebtn';
-  btn.innerHTML = '🔨<span>鍛造</span>';
+  btn.innerHTML = '<b>鍛造</b><span>F</span>';
   bar.appendChild(btn);
   // 身上沒有武器、鍛造台也沒開的時候，提醒玩家去鍛造
   updateStartHint();

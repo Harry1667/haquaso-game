@@ -14,7 +14,8 @@ export function createHudTips(game, root, cameraRig) {
   keys.innerHTML = `
     <span class="w-keys-line">WASD 移動　滑鼠 轉鏡頭　C 回正　Space 跳／滑翔</span>
     <span class="w-keys-line">J 攻擊　Shift 翻滾　Tab 鎖定　1–8 武器　F 鍛造</span>
-    <span class="w-keys-line">Esc 暫停　H 隱藏說明</span>`;
+    <span class="w-keys-line">Esc 暫停　H 收起說明</span>
+    <span class="w-keys-more">H 按鍵說明</span>`;
   const lookTip = document.createElement('div');
   lookTip.className = 'w-look-tip';
   lookTip.setAttribute('role', 'status');
@@ -22,7 +23,6 @@ export function createHudTips(game, root, cameraRig) {
   root.append(keys, lookTip);
 
   let playTime = 0;
-  let keysHidden = false;
   let keysShownAt = 0;
   let tipDone = false;
   let tipSuppressed = false;
@@ -31,7 +31,7 @@ export function createHudTips(game, root, cameraRig) {
 
   function syncKeys() {
     // 觸控裝置完全不顯示鍵盤說明（CSS 也有同樣的保險）。
-    keys.hidden = keysHidden || isTouch();
+    keys.hidden = isTouch();
     keys.classList.toggle('w-keys-dim', playTime - keysShownAt >= KEYS_DIM_AFTER);
   }
 
@@ -55,9 +55,9 @@ export function createHudTips(game, root, cameraRig) {
     update(dt) {
       playTime += dt;
       if (game.input.pressed('KeyH') && !isTouch()) {
-        keysHidden = !keysHidden;
-        // 重新打開時回到完整亮度，再過 12 秒淡掉。
-        keysShownAt = playTime;
+        // 已經收成一行就展開（再過 12 秒自己收起來），展開中就立刻收起來。
+        const collapsed = playTime - keysShownAt >= KEYS_DIM_AFTER;
+        keysShownAt = collapsed ? playTime : -KEYS_DIM_AFTER;
       }
       syncKeys();
 
