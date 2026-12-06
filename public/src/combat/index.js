@@ -137,7 +137,7 @@ export async function init(g) {
     stats.broken += 1;
   });
   stats.startAt = game.time;
-  showTip('每隻怪都有弱點：看頭上名牌寫的<b>「怕什麼」</b>，用對的武器打！', 6);
+  showTip('看名牌<b>「怕什麼」</b>', 4);
 }
 
 export function update(dt) {
@@ -774,7 +774,7 @@ function trackStreak(m, multiplier) {
   stats.resistStreak += 1;
   if (stats.resistStreak >= RESIST_STREAK_TIP) {
     stats.resistStreak = 0;
-    showTip(`換一種武器試試，或按 <b>F</b> 鍛造一把新的<br><small>${escapeHtml(m.name)} 怕 ${styleText(m.weak)}</small>`, 4);
+    showTip(`換武器，或 <b>F</b> 鍛造<br><small>${escapeHtml(m.name)} 怕 ${styleText(m.weak)}</small>`, 3);
   }
 }
 

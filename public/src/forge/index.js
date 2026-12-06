@@ -27,7 +27,7 @@ const STARTER_WEAPONS = [
     imageUrl: '/assets/weapons/starter-stick.png', modelUrl: '/assets/weapons/starter-stick.glb' },
   { name: '快碎掉的石鎚', kind: '石鎚', element: '土', attackStyle: 'smash', attack: 5, skillName: '最後兩下', durability: 2,
     imageUrl: '/assets/weapons/starter-stonehammer.png', modelUrl: '/assets/weapons/starter-stonehammer.glb',
-    breakTip: '💥 石鎚碎了！到發橘光的鍛造爐按 F，畫一把你自己的鎚子' },
+    breakTip: '💥 石鎚碎了 → 鍛造爐按 F' },
 ];
 
 // 第二組測試道具（網址帶 ?dev=2）：七種特殊效果各一個，加一把錘子過第一關

@@ -527,7 +527,7 @@ function startAttack(m, game) {
     const sector = marker(game, sectorGeometry(SLAP_RADIUS, SLAP_ANGLE), ground);
     sector.rotation.y = state.yaw;
     state.telegraphs.push(sector);
-    showTip('熔岩拍擊！離開<b>紅色扇形</b>，或按 Shift 翻滾躲開', WINDUPS.slap);
+    showTip('離開<b>紅色扇形</b>／Shift 滾', WINDUPS.slap);
   } else if (state.attack === 'bombs') {
     const p = game.player.position;
     const direction = new THREE.Vector3(p.x - m.position.x, 0, p.z - m.position.z).normalize();
@@ -535,12 +535,12 @@ function startAttack(m, game) {
     const side = new THREE.Vector3(direction.z, 0, -direction.x);
     state.landings = [-1, 0, 1].map((offset) => clampLanding(p.clone().addScaledVector(side, offset * 2.6), m.zone));
     for (const at of state.landings) state.telegraphs.push(circleMarker(game, at, BOMB_RADIUS));
-    showTip('熔渣彈！即將落在<b>三個紅圈</b>，離開落點或按 Shift 翻滾', WINDUPS.bombs + BOMB_FLIGHT);
+    showTip('離開<b>三個紅圈</b>／Shift 滾', WINDUPS.bombs + BOMB_FLIGHT);
   } else {
     const warning = marker(game, new THREE.RingGeometry(m.radius - WAVE_HALF_WIDTH, m.radius + WAVE_HALF_WIDTH, 96), ground, 0xffbd48, 0.8);
     warning.rotation.x = -Math.PI / 2;
     state.telegraphs.push(warning);
-    showTip('全場震波！光環靠近時<b>迎著光環按 Shift 翻滾</b>，或按 Space 跳過去', WINDUPS.shockwave + 3);
+    showTip('震波：<b>Shift 滾</b>／Space 跳', WINDUPS.shockwave + 3);
   }
 }
 

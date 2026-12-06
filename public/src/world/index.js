@@ -9,6 +9,7 @@ import { initTouchControls } from './touch.js';
 import { createHudTips } from './hud-tips.js';
 import { findBlocking, slideAlong } from './slide.js';
 import { createAutoLock } from './auto-lock.js';
+import { initWheelSelect } from './wheel-select.js';
 
 const MOVE_SPEED = 5;
 const MOVE_ACCELERATION = MOVE_SPEED / 0.1;
@@ -44,11 +45,13 @@ const CHECKPOINT_RANGE = 3.5;
 const REVIVE_HP_RATIO = 0.5;
 const REVIVE_INVULNERABLE = 2;
 const SAFE_RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
+// 道具用法：鍵帽＋一兩個字，不寫句子。[攻]、[跳]、[前] 會換成鍵帽（鍵盤是 J／Space／W，觸控是按鈕上的字）。
 const ITEM_HINTS = {
-  place: '按攻擊鍵把道具放在地上，再踩上去',
-  climb: '面對岩壁按攻擊鍵架梯子，再按住前進攀爬',
-  back: '按住空白鍵往上飛，燃料用完繼續按住會慢慢飄下來',
+  place: '[攻] 放　→ 踩上去',
+  climb: '[攻] 架梯　[前] 爬',
+  back: '按住 [跳] 飛',
 };
+const HINT_KEYS = { keyboard: { 攻: 'J', 跳: 'Space', 前: 'W' }, touch: { 攻: '攻擊', 跳: '跳', 前: '↑' } };
 
 let game;
 let player;
@@ -79,11 +82,11 @@ export async function init(g) {
   game.scene.add(player.object3D);
   cameraRig = createCameraRig(game, player, mountain);
   autoLock = createAutoLock(game, player, cameraRig);
+  initWheelSelect(game);
   buildHud();
   game.events.on('weapon:changed', ({ weapon }) => {
     const message = weapon.use === 'bounce' && ITEM_HINTS[weapon.mode];
-    if (message) showItemHint(weapon.mode === 'back' && hint.parentElement.classList.contains('w-touch-enabled')
-      ? '按住跳躍鈕往上飛，落地後可以再用' : message);
+    if (message) showItemHint(message);
     else if (hint.classList.contains('w-hint-item')) {
       hintTime = 0;
       hint.hidden = true;
@@ -188,7 +191,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
     if (checkpoint.zone === zone) return;
     checkpoint.zone = zone;
     checkpoint.position.copy(mountain.entries[game.world.zones.indexOf(zone)]);
-    showToast(`已記錄紀錄點：${zone.name}`);
+    showToast('紀錄點 ✓');
   }
 
   function updateCheckpoint() {
@@ -481,7 +484,7 @@ function createPlayer({ model, handSlot, backSlot, poseEquipment, mixer, actions
         p.lockTarget = null;
         flashTime = 0.15;
         flash(true);
-        showToast(`你倒下了！鍛造精靈讓你在「${checkpoint.zone.name}」復活，血量回滿`, 4);
+        showToast('復活 ♥ 血量回滿', 3);
         game.events.emit('player:revived', { zone: checkpoint.zone });
         game.events.emit('player:hurt', { amount, hp: p.hp });
         p.playAction('hit');
@@ -750,7 +753,8 @@ function findAttackTarget(player, attackStyle) {
 }
 
 function showHint(message, ambient = false) {
-  if (ambient && hintTime > 0 && hint.classList.contains('w-hint-item')) return;
+  // 走近岩壁、斷崖的文字提示不再顯示：改由機關上方的圖示說明（world/guide-icons.js）。
+  if (ambient) return;
   hint.classList.remove('w-hint-item');
   revealHint(message);
 }
@@ -761,7 +765,20 @@ function showItemHint(message) {
 }
 
 function revealHint(message) {
-  hint.textContent = message;
+  // 訊息裡的 [攻]、[跳]、[前] 畫成鍵帽；其他文字照原樣（沒有鍵帽的訊息 textContent 不變，檢查腳本照舊比對得到）。
+  const keys = HINT_KEYS[document.getElementById('hud-world').classList.contains('w-touch-enabled') ? 'touch' : 'keyboard'];
+  hint.textContent = '';
+  for (const part of message.split(/(\[[攻跳前]\])/)) {
+    const key = /^\[[攻跳前]\]$/.test(part) && keys[part[1]];
+    if (!key) {
+      hint.append(part);
+      continue;
+    }
+    const cap = document.createElement('kbd');
+    cap.className = 'w-key';
+    cap.textContent = key;
+    hint.append(cap);
+  }
   hint.hidden = false;
   hintTime = 2;
 }
@@ -778,8 +795,10 @@ function buildHud() {
     <div class="w-hp"><div class="w-hp-fill"></div><span>HP</span></div>
     <div class="w-zone"></div>
     <div class="w-fuel" hidden><label>燃料 <progress max="1" value="1"></progress></label></div>
-    <div class="w-hint" role="status" hidden></div>
-    <div class="w-toast" role="status" hidden></div>`;
+    <div class="w-notes">
+      <div class="w-hint" role="status" hidden></div>
+      <div class="w-toast" role="status" hidden></div>
+    </div>`;
   hpFill = root.querySelector('.w-hp-fill');
   zoneLabel = root.querySelector('.w-zone');
   zoneLabel.textContent = player.zone.name;

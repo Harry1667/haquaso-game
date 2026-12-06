@@ -5,41 +5,41 @@
 .w-hp span { display: none; }
 .w-zone { position: absolute; left: 20px; top: 44px; color: #f3e8d0; font-size: 14px; font-weight: 600; letter-spacing: .12em;
   text-shadow: 0 1px 5px #1c131e, 0 1px 2px #1c131e; }
-/* 按鍵說明：最多兩行、寬度不超過畫面的 34%（也不蓋到中間上方的魔王血條），12 秒後淡成半透明。 */
-.w-keys { --w-keys-width: min(34vw, calc(50vw - 260px));
-  position: absolute; left: 20px; top: 70px; box-sizing: border-box; max-width: var(--w-keys-width);
-  /* 字級跟著寬度縮，兩行（每行約 27 個字寬）才放得下 */
-  font-size: clamp(10px, calc(var(--w-keys-width) / 27), 13px); line-height: 1.55; color: #fff;
+/* 按鍵說明：鍵帽＋一個字，兩欄收在左下角；12 秒後收成一顆「H」鍵帽，按 H 再展開。 */
+.w-key { display: inline-block; box-sizing: border-box; min-width: 1.7em; padding: 0 5px; border: 1px solid #e9d6a8;
+  border-bottom-width: 3px; border-radius: 5px; background: #2e1c1bd9; color: #fff0c8;
+  font: 700 11px/1.5 ui-monospace, Menlo, Consolas, monospace; text-align: center; white-space: nowrap; vertical-align: middle; }
+.w-keys { position: absolute; left: 16px; bottom: 16px; display: grid; grid-template-columns: auto auto; gap: 4px 10px;
+  justify-content: start; max-width: 190px; color: #fff; font-size: 12px; font-weight: 700; pointer-events: none;
   text-shadow: 0 1px 3px #000, 0 0 4px #000; transition: opacity .8s; }
 .w-keys[hidden] { display: none; }
-.w-keys-line { display: block; }
-/* 過 12 秒收成一行「H 按鍵說明」，按 H 再展開 */
+.w-keys-line, .w-keys-more { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.w-keys b { font-weight: 700; }
 .w-keys-more { display: none; }
 .w-keys-dim { opacity: .6; }
 .w-keys-dim .w-keys-line { display: none; }
-.w-keys-dim .w-keys-more { display: block; }
-@media (max-width: 1100px) {
-  /* 視窗窄時魔王血條左緣會跑到按鍵說明上方，改成放在血條下面。 */
-  .w-keys { --w-keys-width: 34vw; top: 92px; }
-  .w-fuel { top: 138px; }
+.w-keys-dim .w-keys-more { display: flex; }
+@media (max-width: 980px) {
+  /* 視窗窄時武器欄會伸到左下角，按鍵說明往上讓。 */
+  .w-keys { bottom: 132px; }
 }
-/* 第一次進遊戲的鏡頭提示 */
-.w-look-tip { position: absolute; left: 50%; top: 66%; transform: translateX(-50%); width: max-content; max-width: 86vw;
-  box-sizing: border-box; padding: 8px 16px; border: 1px solid #b58250; border-radius: 8px; background: #2e1c1bd9;
-  color: #fff0c8; font-size: 15px; font-weight: 750; text-align: center; pointer-events: none;
-  box-shadow: 0 2px 10px #170e17a6; }
-.w-look-tip[hidden] { display: none; }
-.w-hint { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85vw;
-  padding: 8px 16px; border: 1px solid #b58250; border-radius: 8px; background: #2e1c1b; color: #fff0c8;
-  font-size: 15px; font-weight: 750; box-shadow: 0 2px 10px #170e17a6; }
-/* 武器欄上方的武器名稱（forge 的 .f-name）約佔離底部 106–126px，提示框放在它上面。 */
-.w-hint-item { top: auto; bottom: 144px; box-sizing: border-box; text-align: center; }
-/* 紀錄點與復活的提示，放在一般提示下面，兩者同時出現也不重疊。 */
-.w-toast { position: absolute; top: 31%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85vw;
-  box-sizing: border-box; padding: 7px 16px; border: 1px solid #ffd23f; border-radius: 8px; background: #2e1c1be6;
-  color: #ffe9a8; font-size: 15px; font-weight: 750; text-align: center; pointer-events: none;
-  box-shadow: 0 2px 10px #170e17a6; }
-.w-toast[hidden] { display: none; }
+/* 小圖示：滑鼠（w-ico-wheel 是滾輪加粗的版本）、手指 */
+.w-ico-mouse { display: inline-block; position: relative; width: 9px; height: 13px; border: 1.5px solid #fff0c8;
+  border-radius: 5px; vertical-align: middle; }
+.w-ico-mouse::after { content: ''; position: absolute; left: 50%; top: 2px; width: 1.5px; height: 4px; margin-left: -.75px;
+  background: #fff0c8; }
+.w-ico-wheel::after { top: 1.5px; width: 3px; height: 6px; margin-left: -1.5px; border-radius: 2px; background: #ffd23f; }
+.w-ico-finger { display: inline-block; width: 9px; height: 14px; border: 1.5px solid #fff0c8; border-radius: 5px 5px 3px 3px;
+  vertical-align: middle; }
+/* 提示（關卡、道具、紀錄點、鏡頭）：全部收在左上角血條下面，小字、最多一兩個詞，不蓋住畫面中間。 */
+.w-notes { position: absolute; left: 16px; top: 150px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  max-width: min(190px, 46vw); pointer-events: none; }
+.w-hint, .w-toast, .w-look-tip { box-sizing: border-box; padding: 4px 9px; border: 1px solid #b58250; border-radius: 7px;
+  background: #2e1c1bd9; color: #fff0c8; font-size: 12px; font-weight: 750; line-height: 1.6;
+  box-shadow: 0 2px 8px #170e17a6; }
+.w-toast { border-color: #ffd23f; color: #ffe9a8; }
+.w-look-tip > span { margin-right: 6px; }
+.w-hint[hidden], .w-toast[hidden], .w-look-tip[hidden] { display: none; }
 .w-fuel { position: absolute; left: 20px; top: 118px; padding: 4px 8px; border: 1px solid #b58250;
   border-radius: 8px; background: #2e1c1b; color: #fff0c8; font-size: 12px; font-weight: 750; }
 .w-fuel label { display: flex; align-items: center; gap: 7px; }
@@ -49,6 +49,7 @@
 .w-fuel progress::-webkit-progress-value { background: #ffd23f; }
 .w-fuel progress::-moz-progress-bar { background: #ffd23f; }
 .w-touch-enabled .w-fuel { top: 73px; }
+.w-touch-enabled .w-notes { top: 106px; }
 .w-touch-enabled .w-keys,
 .w-touch-controls[hidden] { display: none; }
 @media (pointer: coarse) { .w-keys { display: none; } }
@@ -140,12 +141,20 @@
 
 @media (max-width: 900px) {
   .w-touch-controls { --w-touch-bottom: calc(var(--w-touch-weapon-bar-height) + var(--w-touch-bar-gap)); }
-  .w-touch-enabled .w-hint-item { bottom: calc(310px + env(safe-area-inset-bottom, 0px)); }
-}
-@media (max-width: 520px) {
-  /* 直式手機：武器名稱縮在離底部約 76–96px，提示框貼在它上方。 */
-  .w-hint-item { bottom: 112px; }
 }
 @media (max-width: 420px) {
   .w-touch-controls { --w-touch-inset: 12px; --w-touch-stick-size: 96px; --w-touch-attack-size: 72px; }
 }
+
+/* 別的模組的通知橫幅（乙的 .c-tip、丙的 .f-toasts）原本壓在畫面正上方中央，擋住主角和怪物。
+   隊長 12/6 決定：統一收到右上角靜音鈕下面，縮小成小字條。只蓋位置與大小，內容與顯示時機仍由原模組決定；
+   鍛造面板開著時丙自己有另一套位置（forge.css），這裡不動它。 */
+body .c-tip { left: auto !important; right: 14px !important; top: 68px !important; transform: none !important;
+  width: auto !important; max-width: min(200px, 48vw) !important; padding: 4px 9px !important; border-width: 1px !important;
+  border-radius: 7px !important; font-size: 12px !important; font-weight: 750 !important; line-height: 1.5 !important;
+  text-align: left !important; }
+body .c-tip small { font-size: 11px !important; }
+body:not(:has(.f-panel:not([hidden]))) .f-toasts { left: auto; right: 14px; top: 142px; transform: none;
+  align-items: flex-end; pointer-events: none; }
+body:not(:has(.f-panel:not([hidden]))) .f-toast { max-width: min(200px, 48vw); box-sizing: border-box; padding: 4px 9px;
+  border-width: 1px; border-radius: 7px; font-size: 12px; line-height: 1.5; }
