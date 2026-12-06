@@ -5,3 +5,4 @@ server.log
 public/assets/models/_test
 cache
 __pycache__/
+.claude/
