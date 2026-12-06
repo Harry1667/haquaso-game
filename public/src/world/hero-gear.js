@@ -25,7 +25,7 @@ const BOX = new THREE.BoxGeometry(1, 1, 1);
 const SPHERE = new THREE.SphereGeometry(1, 10, 8);
 const GEM = new THREE.OctahedronGeometry(1, 0);
 
-export function addHeroGear(model) {
+export function addHeroGear(model, backSlot) {
   model.updateMatrixWorld(true);
   const bones = new Map();
   model.traverse((part) => { if (part.isBone) bones.set(part.name, part); });
@@ -168,6 +168,60 @@ export function addHeroGear(model) {
     part('hips', SPHERE, EMBER, orb.clone().add(new THREE.Vector3(0, 0, 0.012)), none, [0.026, 0.026, 0.026], true);
   }
 
+  // ── 第二批細節 ──
+  // 靴子：鋼製護趾、腳踝的皮扣帶加黃銅扣
+  for (const side of ['l', 'r']) {
+    const toes = at(`toes${side}`);
+    const foot = at(`foot${side}`);
+    part(`foot${side}`, SPHERE, STEEL, toes.clone().add(new THREE.Vector3(0, 0.03, 0.025)), none, [0.058, 0.042, 0.085]);
+    part(`foot${side}`, CYL, BRASS, toes.clone().add(new THREE.Vector3(0, 0.035, -0.035)), quatOf(new THREE.Vector3(0, 0.15, 1)), [0.062, 0.012, 0.07]);
+    part(`foot${side}`, CYL, LEATHER, foot.clone().add(new THREE.Vector3(0, 0.05, 0)), none, [0.088, 0.03, 0.088]);
+    part(`foot${side}`, BOX, BRASS, foot.clone().add(new THREE.Vector3(0, 0.05, 0.085)), none, [0.03, 0.036, 0.012]);
+  }
+  // 大腿的皮綁帶與黃銅扣
+  for (const side of ['l', 'r']) {
+    const hip = at(`upperleg${side}`);
+    const knee = at(`lowerleg${side}`);
+    const q = quatOf(knee.clone().sub(hip));
+    const c = lerp(hip, knee, 0.42);
+    part(`upperleg${side}`, CYL, LEATHER, c, q, [0.1, 0.034, 0.1]);
+    part(`upperleg${side}`, BOX, BRASS, c.clone().add(new THREE.Vector3(0, 0, 0.098)), q, [0.034, 0.04, 0.012]);
+  }
+  // 手套：指節處一圈鋼環加三顆鉚釘
+  for (const side of ['l', 'r']) {
+    const wrist = at(`wrist${side}`);
+    const hand = at(`hand${side}`);
+    const dir = hand.clone().sub(wrist);
+    const q = quatOf(dir);
+    const c = hand.clone().addScaledVector(dir.clone().normalize(), 0.015);
+    part(`hand${side}`, CYL, STEEL, c, q, [0.05, 0.03, 0.05]);
+    for (let n = 0; n < 3; n += 1) {
+      const a = (n - 1) * 0.7;
+      part(`hand${side}`, SPHERE, BRASS, c.clone().add(new THREE.Vector3(Math.sin(a) * 0.05, 0.0, Math.cos(a) * 0.05)), none, [0.01, 0.01, 0.01]);
+    }
+  }
+  // 腰後：左後方一個小皮袋、右後方一串鑰匙圈
+  part('hips', BOX, LEATHER_LIGHT, new THREE.Vector3(0.15, 0.76, -0.1), none, [0.09, 0.1, 0.06]);
+  part('hips', BOX, LEATHER, new THREE.Vector3(0.15, 0.805, -0.105), none, [0.095, 0.04, 0.066]);
+  part('hips', SPHERE, BRASS, new THREE.Vector3(0.15, 0.79, -0.138), none, [0.014, 0.014, 0.008]);
+  part('hips', new THREE.TorusGeometry(1, 0.2, 6, 14), BRASS, new THREE.Vector3(-0.15, 0.8, -0.095), none, [0.03, 0.03, 0.03]);
+  for (let n = 0; n < 3; n += 1) {
+    part('hips', BOX, STEEL_LIGHT, new THREE.Vector3(-0.15 + (n - 1) * 0.022, 0.745, -0.095), none, [0.012, 0.05, 0.006]);
+  }
+  // 圍巾別針
+  part('chest', new THREE.TorusGeometry(1, 0.22, 6, 14), BRASS, new THREE.Vector3(0.02, 1.22, 0.128), none, [0.03, 0.03, 0.03]);
+  part('chest', SPHERE, EMBER, new THREE.Vector3(0.02, 1.22, 0.135), none, [0.014, 0.014, 0.01], true);
+  // 披風的黃銅搭扣：兩邊肩膀各一顆
+  for (const sx of [-1, 1]) part('chest', CYL, BRASS, new THREE.Vector3(sx * 0.1, 1.2, -0.095), quatOf(new THREE.Vector3(0, 0, -1)), [0.03, 0.014, 0.03]);
+  // 側髮：耳前垂下的兩小束
+  {
+    const center = at('head').add(new THREE.Vector3(0, 0.2, 0.01));
+    for (const sx of [-1, 1]) {
+      const dir = new THREE.Vector3(sx * 0.1, -1, 0.15).normalize();
+      part('head', CONE, HAIR[sx > 0 ? 1 : 0], center.clone().add(new THREE.Vector3(sx * 0.128, -0.02, 0.04)).addScaledVector(dir, 0.045), quatOf(dir.clone().negate()), [0.022, 0.1, 0.022]);
+    }
+  }
+
   // ── 把合併好的零件掛上骨頭 ──
   const materials = [];
   const toon = toonMaterial({ vertexColors: true });
@@ -188,13 +242,24 @@ export function addHeroGear(model) {
   cape.castShadow = true;
   cape.frustumCulled = false;
   const shoulder = at('upperarml');
-  // 幾何的根在 y=0、尖端在 y=1，繞 z 轉 π 就變成根在上、往下垂
-  cape.position.set(shoulder.x + 0.05, shoulder.y + 0.05, shoulder.z - 0.09);
-  cape.rotation.set(0.15, -0.25, Math.PI);
-  cape.scale.set(0.28, 0.56, 1);
+  // 幾何的根在 y=0、尖端在 y=1，繞 z 轉 π 就變成根在上、往下垂；放在背中央、左右對稱，不再歪
+  cape.position.set(0, shoulder.y + 0.05, -0.115);
+  cape.rotation.set(0.05, 0, Math.PI);
+  cape.scale.set(0.36, 0.56, 1);
   model.add(cape);
   model.updateMatrixWorld(true);
   bones.get('chest').attach(cape);
+  // 背上有火箭背包這類東西時把披風收起來，避免兩個東西穿在一起
+  const occupied = () => {
+    let found = false;
+    backSlot?.traverseVisible((object) => { if (object.isMesh || object.isInstancedMesh) found = true; });
+    return found;
+  };
+  const updateMatrixWorld = cape.updateMatrixWorld.bind(cape);
+  cape.updateMatrixWorld = (force) => {
+    cape.visible = !occupied();
+    updateMatrixWorld(force);
+  };
 
   return { materials };
 }

@@ -46,15 +46,14 @@ export async function loadHero() {
     for (const material of [part.material].flat()) bodyMaterials.add(material);
   });
 
-  // 護肩、護臂、膝甲、髮束、寶石、披風（掛在骨頭上，跟著動畫動）；受傷閃色也一起閃
-  for (const material of addHeroGear(model).materials) bodyMaterials.add(material);
-
   const handSlot = new THREE.Group();
   handSlot.scale.setScalar(1 / MODEL_SCALE);
   rightHand.add(handSlot);
   const backSlot = new THREE.Group();
   backSlot.name = '背部掛點';
   upperBack.add(backSlot);
+  // 護肩、護臂、膝甲、髮束、寶石、披風（掛在骨頭上，跟著動畫動）；受傷閃色也一起閃
+  for (const material of addHeroGear(model, backSlot).materials) bodyMaterials.add(material);
   const poseEquipment = createEquipmentPose(model, rightHand, handSlot, upperBack, backSlot);
 
   const mixer = new THREE.AnimationMixer(model);
